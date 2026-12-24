@@ -157,7 +157,7 @@ pub fn Body.done(b: Body) -> str { "${b.text}}" }
 pub fn iso_of(ms: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 }) }
 
 /// `2026-12-24 20:00` in local time, or `20:00` for the next time it is that late.
-pub fn moment_of(text: str, now: i64, zone: i64) -> i64 {
+pub fn moment_of(text: str, now: i64, zone: Zone) -> i64 {
     let w = std.text.trim(text).replace("T", " ").split_whitespace()
     if w.len() == 0 || w.len() > 2 { return 0 }
     let clock = w[w.len() - 1].split(":")
@@ -166,13 +166,14 @@ pub fn moment_of(text: str, now: i64, zone: i64) -> i64 {
     let m = std.num.parse_i64(clock[1]) ?? -1
     if h < 0 || h > 23 || m < 0 || m > 59 { return 0 }
     let late = (h * 60 + m) * 60_000
-    if w.len() == 2 { let day = date_at(w[0], zone); return if day == 0 { 0 } else { day + late } }
-    let today = day_of(now, zone).number * DAY - zone * 1000
-    if today + late > now { today + late } else { today + late + DAY }
+    if w.len() == 2 { let day = date_at(w[0], zone); return if day == 0 { 0 } else { zone.moment(day_of(day, zone).number * DAY + late) } }
+    let today = day_of(now, zone).number * DAY
+    let at = zone.moment(today + late)
+    if at > now { at } else { zone.moment(today + DAY + late) }
 }
 
 /// The start of a day written as `2026-12-24` or `24.12.2026`.
-pub fn date_at(text: str, zone: i64) -> i64 {
+pub fn date_at(text: str, zone: Zone) -> i64 {
     let p = text.split("-")
     if p.len() != 3 { let q = text.split("."); if q.len() != 3 { return 0 }; p = [q[2].clone(), q[1].clone(), q[0].clone()] }
     let y = std.num.parse_i64(p[0]) ?? 0
@@ -185,12 +186,12 @@ pub fn date_at(text: str, zone: i64) -> i64 {
     let yoe = yy - era * 400
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
     let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-    let at = days * DAY - zone * 1000
+    let at = zone.begins(days)
     if day_of(at, zone).day == d { at } else { 0 }
 }
 
 /// `2026-12-24 20:00`, as `moment_of` reads it.
-pub fn written(ms: i64, zone: i64) -> str {
+pub fn written(ms: i64, zone: Zone) -> str {
     if ms == 0 { return "" }
     let d = day_of(ms, zone)
     "${d.year}-${fn_two(d.month)}-${fn_two(d.day)} ${fn_two(d.hour)}:${fn_two(d.minute)}"
@@ -346,7 +347,7 @@ priv fn App.form_for(a: App, duty: Duty) -> Form {
         ] } }
         .Room { id } => a.room_form(id)
         .Thread { channel, message } => {
-            let name = if message == 0 { "" } else { flat_text(a.store, a.guild(), a.find_message(message).text) }
+            let name = if message == 0 { "" } else { flat_text(a.store, a.zone, a.guild(), a.find_message(message).text) }
             let short = if char_count(name) > 40 { "${part(name, 0, back(std.bytes.of_str(name), 40))}…" } else { name }
             let f = Form { title: "Start a thread", yes: "Start", said: "The thread is there", entries: [line("name", "Name", short, "What is it about?", true, 100)] }
             let _ = channel
@@ -600,7 +601,7 @@ priv fn App.carry_out(mut a: App) -> str {
         .Status => {
             let text = f.text("text")
             let emoji = named_emoji(f.text("emoji"))
-            let until: i64 = match f.pick("until") { "0" => 0, "day" => (day_of(a.now, a.zone).number + 1) * DAY - a.zone * 1000, n => a.now + (std.num.parse_i64(n) ?? 0) * 60_000 }
+            let until: i64 = match f.pick("until") { "0" => 0, "day" => a.zone.begins(day_of(a.now, a.zone).number + 1), n => a.now + (std.num.parse_i64(n) ?? 0) * 60_000 }
             if a.store.bot {
                 a.own_status = text.clone()
                 a.wish(.Say(status_json(a.store.status, text)))

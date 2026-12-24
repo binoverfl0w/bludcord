@@ -557,7 +557,8 @@ pub fn App.tell_time(mut a: App) needs { std.sys.Clock } {
     let t = std.sys.Clock.wall()
     a.now = t.ns / 1_000_000
     a.tick = std.sys.Clock.now()
-    a.zone = std.sys.Clock.zone_offset(t) catch { _ => 0 }
+    // Asked for once, and again when the computer is taken elsewhere.
+    if a.zone.turns.len() == 0 || a.zone.at(a.now) != ahead_at(a.now) { a.zone = zone_here(a.now) }
 }
 
 /// Where the keyboard should go now, when something asked to move it.

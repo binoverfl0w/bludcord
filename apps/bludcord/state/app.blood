@@ -403,7 +403,7 @@ pub struct App {
     pub trouble: str = ""
     pub now: i64 = 0
     /// How far the local time is ahead of UTC, in seconds.
-    pub zone: i64 = 0
+    pub zone: Zone = Zone {}
     /// Nanoseconds that only grow, for movement.
     pub tick: u64 = 0
 
@@ -622,7 +622,7 @@ pub fn App.say(mut a: App, text: str, bad: bool) {
     a.toasts.push(Toast { text: text.clone(), bad, until: a.now + if bad { 7_000 } else { 3_000 } })
 }
 
-pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, bare: a.bare, cdn: a.site.cdn.clone(), z: a.sizes() } }
+pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone.clone(), scale: a.scale, bare: a.bare, cdn: a.site.cdn.clone(), z: a.sizes() } }
 
 /// How large things are in the look that is on.
 pub fn App.sizes(a: App) -> Sizes {
@@ -764,7 +764,7 @@ priv fn strip_of(s: Store, mut laid: Map<u64, Laid>, mut widths: Widths, channel
         if laid.get_view(l.msgs[i].id) is .Some(k) { if k.rev == l.msgs[i].rev && k.epoch == s.epoch && k.top == tops[i] { continue } }
         need = std.num.min(std.num.max(need, cast_need(s, g0, mut widths, l.msgs[i])), most)
     }
-    let g = Scene { cast: need, cdn: g0.cdn.clone(), ..g0 }
+    let g = Scene { cast: need, cdn: g0.cdn.clone(), zone: g0.zone.clone(), ..g0 }
     out.cast = need
     let own: Vec<f32> = []
     let deep: Vec<f32> = []

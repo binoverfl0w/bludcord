@@ -563,7 +563,7 @@ priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
         let name = cut(mut v, if own { "yourself" } else if known == "unknown" { m.author.shown() } else { known }, 12.0, ui.FACE_SEMIBOLD, 130.0)
         tell_line(mut v, a, name, 32.0, 0.0, 150.0, ANSWER_H, Pen { size: 12.0, face: ui.FACE_SEMIBOLD, color: s.text })
         let x = 40.0 + width_of(mut v, name, 12.0, ui.FACE_SEMIBOLD)
-        let said = flat_text(a.store, a.guild(), m.text)
+        let said = flat_text(a.store, a.zone, a.guild(), m.text)
         let picked = a.chain.answer != 0 && !a.chain.kept
         let short = cut(mut v, said, 12.0, 0, fw - x - if picked { 72.0 } else { 42.0 })
         tell_line(mut v, a, short, x, 0.0, fw - x, ANSWER_H, Pen { size: 12.0, color: s.faint })

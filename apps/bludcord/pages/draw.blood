@@ -523,7 +523,7 @@ priv fn draw_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
     let name = cut(mut v, std.text.upper(a.store.title(a.open)), 26.0, FACE_TALL, w - x - tools)
     let nw = width_of(mut v, name, 26.0, FACE_TALL)
     tell_line(mut v, a, name, x, 0.0, nw + 8.0, HEAD, Pen { size: 26.0, face: FACE_TALL, color: s.text })
-    let topic = if c.kind is .Dm && c.people.len() > 0 { a.store.presence(c.people[0]).doing.clone() } else { flat_text(a.store, c.guild, c.topic) }
+    let topic = if c.kind is .Dm && c.people.len() > 0 { a.store.presence(c.people[0]).doing.clone() } else { flat_text(a.store, a.zone, c.guild, c.topic) }
     let room = w - x - nw - tools - 40.0
     if topic != "" && room > 80.0 {
         plate(mut v, x + nw + 13.0, 19.0, 1.0, 15.0, 0.0, s.raise)

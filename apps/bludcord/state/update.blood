@@ -222,7 +222,7 @@ priv fn App.effect(mut a: App, move x: Effect) {
             let from = a.store.name_in(message.guild, message.author.id)
             let group = if a.store.channels.get_view(message.channel) is .Some(c) { c.kind is .Group } else { false }
             let where = if message.guild != 0 { " · #${a.store.title(message.channel)}" } else if group { " · ${a.store.title(message.channel)}" } else { "" }
-            let text = flat_text(a.store, message.guild, message.text)
+            let text = flat_text(a.store, a.zone, message.guild, message.text)
             a.wish(.Notify { title: "$from$where", body: if text == "" { "sent a picture or a file" } else { text } })
         }
         .ChannelLost { id } => if id == a.open { a.enter(0); if a.place != 0 { let p = a.place; a.place = 0; a.go(p) } }
@@ -265,7 +265,7 @@ priv fn App.answer(mut a: App, move r: Reply) {
                 let _ = a.store.apply(.ChannelSet { channel: t.clone(), people: [] }, a.now)
                 let first = ""
                 let who = t.owner
-                for m in firsts { if m.channel == t.id { first = flat_text(a.store, t.guild, m.text); who = m.author.id; a.store.meet(m.author) } }
+                for m in firsts { if m.channel == t.id { first = flat_text(a.store, a.zone, t.guild, m.text); who = m.author.id; a.store.meet(m.author) } }
                 a.posts.retain { p => p.channel != t.id }
                 a.posts.push(Post { channel: t.id, first, who })
             }
@@ -620,8 +620,9 @@ pub fn App.search_query(a: App) -> (str, str) {
             "before" | "after" | "during" => {
                 let at = date_at(value, a.zone)
                 if at == 0 { return ("", "A day is written like 2026-12-24") }
-                if key != "after" { out = "$out&max_id=${id_at(if key == "during" { at + DAY } else { at })}" }
-                if key != "before" { out = "$out&min_id=${id_at(if key == "after" { at + DAY } else { at })}" }
+                let next = a.zone.begins(day_of(at, a.zone).number + 1)
+                if key != "after" { out = "$out&max_id=${id_at(if key == "during" { next } else { at })}" }
+                if key != "before" { out = "$out&min_id=${id_at(if key == "after" { next } else { at })}" }
             }
             "pinned" => out = "$out&pinned=${value != "no"}"
             _ => words.push(w.clone())
@@ -1493,7 +1494,7 @@ pub fn App.deed(mut a: App, d: Deed) {
         .Reply { id } => { a.chain.last = false; if a.editing != 0 { a.stop_edit() }; a.reply_to = id; a.reply_ping = a.find_message(id).author.id != a.store.me.id; a.wish(.FocusBox) }
         .Edit { id } => { a.chain.last = false; a.start_edit(id) }
         .Erase { id } => {
-            let text = flat_text(a.store, guild, a.find_message(id).text)
+            let text = flat_text(a.store, a.zone, guild, a.find_message(id).text)
             a.over = .Ask { title: "Delete this message?", text: if text == "" { "It cannot be brought back." } else { text }, yes: "Delete", then: [.EraseNow { id }] }
         }
         .EraseNow { id } => {

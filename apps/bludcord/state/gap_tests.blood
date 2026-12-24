@@ -207,18 +207,18 @@ test "a body has its commas where they belong" {
 }
 
 test "moments are read as they are written" {
-    let zone = 3600
+    let zone = steady(3600)
     let at = moment_of("2026-12-24 20:00", 0, zone)
     assert iso_of(at).starts_with("2026-12-24T19:00:00")
     assert written(at, zone) == "2026-12-24 20:00"
     assert date_at("24.12.2026", zone) == date_at("2026-12-24", zone)
-    assert date_at("2028-02-29", 0) != 0
-    for bad in ["2026-02-30", "2026-13-01", "tomorrow", "", "1-2"] { assert date_at(bad, 0) == 0 }
-    for bad in ["2026-12-24 25:00", "2026-12-24 8", "a b c", "12:77"] { assert moment_of(bad, NOW, 0) == 0 }
+    assert date_at("2028-02-29", Zone {}) != 0
+    for bad in ["2026-02-30", "2026-13-01", "tomorrow", "", "1-2"] { assert date_at(bad, Zone {}) == 0 }
+    for bad in ["2026-12-24 25:00", "2026-12-24 8", "a b c", "12:77"] { assert moment_of(bad, NOW, Zone {}) == 0 }
     // A time alone is the next one.
-    let day = date_at("2026-12-24", 0)
-    assert moment_of("10:00", day + 9 * 3_600_000, 0) == day + 10 * 3_600_000
-    assert moment_of("08:00", day + 9 * 3_600_000, 0) == day + 32 * 3_600_000
+    let day = date_at("2026-12-24", Zone {})
+    assert moment_of("10:00", day + 9 * 3_600_000, Zone {}) == day + 10 * 3_600_000
+    assert moment_of("08:00", day + 9 * 3_600_000, Zone {}) == day + 32 * 3_600_000
 }
 
 test "invitations however they are written" {
@@ -268,7 +268,7 @@ test "a search by who, where, what and when" {
     assert wrong == "" && q == "&content=old%20synth&author_id=2&channel_id=201&has=image"
     a.find = "during:2026-12-24 pinned:yes"
     let (d, _) = a.search_query()
-    let day = date_at("2026-12-24", 0)
+    let day = date_at("2026-12-24", Zone {})
     assert d == "&max_id=${id_at(day + DAY)}&min_id=${id_at(day)}&pinned=true"
     for bad in ["from:nobodyatall", "has:soul", "before:yesterday", "in:nowhere"] { a.find = bad.clone(); assert a.search_query().1 != "" }
     // An address or a time is no filter.

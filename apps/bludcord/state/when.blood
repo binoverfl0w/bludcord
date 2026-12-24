@@ -1,5 +1,4 @@
-/// Moments as people say them. All take milliseconds since 1970 and the zone's distance from UTC in
-/// seconds.
+/// Moments as people say them. All take milliseconds since 1970 and the zone they are told in.
 namespace bludcord
 
 @derive(Copy, Eq, Show)
@@ -8,8 +7,8 @@ pub struct Day { pub year: i64, pub month: i64, pub day: i64, pub week: i64, pub
 priv fn div_down(a: i64, b: i64) -> i64 { let q = a / b; if a % b < 0 { q - 1 } else { q } }
 
 /// The calendar's answer for a moment. `week` is 0 on Sunday.
-pub fn day_of(ms: i64, zone: i64) -> Day {
-    let secs = div_down(ms, 1000) + zone
+pub fn day_of(ms: i64, zone: Zone) -> Day {
+    let secs = div_down(ms, 1000) + zone.at(ms)
     let number = std.num.min(std.num.max(div_down(secs, 86_400), std.time.CIVIL_MIN_DAY), std.time.CIVIL_MAX_DAY)
     let rest = secs - div_down(secs, 86_400) * 86_400
     let d = std.time.civil_from_days(number)
@@ -22,20 +21,20 @@ const WEEK: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", 
 
 pub fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
-pub fn clock_of(ms: i64, zone: i64) -> str { let d = day_of(ms, zone); "${two(d.hour)}:${two(d.minute)}" }
+pub fn clock_of(ms: i64, zone: Zone) -> str { let d = day_of(ms, zone); "${two(d.hour)}:${two(d.minute)}" }
 
 /// `23 December 2026`.
-pub fn date_of(ms: i64, zone: i64) -> str { let d = day_of(ms, zone); "${d.day} ${MONTHS[(d.month - 1).to_u64()]} ${d.year}" }
+pub fn date_of(ms: i64, zone: Zone) -> str { let d = day_of(ms, zone); "${d.day} ${MONTHS[(d.month - 1).to_u64()]} ${d.year}" }
 
 /// For the line between two days of a conversation.
-pub fn day_name(ms: i64, now: i64, zone: i64) -> str {
+pub fn day_name(ms: i64, now: i64, zone: Zone) -> str {
     let d = day_of(ms, zone)
     let ago = day_of(now, zone).number - d.number
     if ago == 0 { "Today" } else if ago == 1 { "Yesterday" } else if ago > 0 && ago < 7 { WEEK[d.week.to_u64()].clone() } else { date_of(ms, zone) }
 }
 
 /// For the top of a message: the hour, with the day when it is not today.
-pub fn stamp_of(ms: i64, now: i64, zone: i64) -> str {
+pub fn stamp_of(ms: i64, now: i64, zone: Zone) -> str {
     let d = day_of(ms, zone)
     let ago = day_of(now, zone).number - d.number
     if ago == 0 { clock_of(ms, zone) } else if ago == 1 { "Yesterday ${clock_of(ms, zone)}" } else { "${two(d.day)}.${two(d.month)}.${d.year} ${clock_of(ms, zone)}" }
@@ -51,7 +50,7 @@ pub fn relative(ms: i64, now: i64) -> str {
 }
 
 /// How a `<t:…>` in a message is written; the letter is Discord's.
-pub fn told(ms: i64, style: str, now: i64, zone: i64) -> str {
+pub fn told(ms: i64, style: str, now: i64, zone: Zone) -> str {
     let d = day_of(ms, zone)
     match style {
         "t" | "T" => clock_of(ms, zone)
@@ -70,21 +69,21 @@ pub fn size_of(bytes: u64) -> str {
 }
 
 test "days of the calendar" {
-    assert day_of(0, 0) == Day { year: 1970, month: 1, day: 1, week: 4, hour: 0, minute: 0, number: 0 }
-    let d = day_of(1767323045678, 3600)
+    assert day_of(0, Zone {}) == Day { year: 1970, month: 1, day: 1, week: 4, hour: 0, minute: 0, number: 0 }
+    let d = day_of(1767323045678, steady(3600))
     assert (d.year, d.month, d.day) == (2026, 1, 2)
     assert (d.hour, d.minute, d.week) == (4, 4, 5)
-    let leap = day_of(1709164800000, 0)
+    let leap = day_of(1709164800000, Zone {})
     assert (leap.year, leap.month, leap.day) == (2024, 2, 29)
-    assert day_of(-1000, 0).day == 31
+    assert day_of(-1000, Zone {}).day == 31
 }
 
 test "moments in words" {
     let now = 1767323045678
-    assert day_name(now, now, 0) == "Today"
-    assert day_name(now - DAY, now, 0) == "Yesterday"
-    assert day_name(now - 3 * DAY, now, 0) == "Tuesday"
-    assert day_name(now - 30 * DAY, now, 0) == "3 December 2025"
+    assert day_name(now, now, Zone {}) == "Today"
+    assert day_name(now - DAY, now, Zone {}) == "Yesterday"
+    assert day_name(now - 3 * DAY, now, Zone {}) == "Tuesday"
+    assert day_name(now - 30 * DAY, now, Zone {}) == "3 December 2025"
     assert relative(now - 60_000, now) == "1 minute ago"
     assert relative(now + 2 * DAY, now) == "in 2 days"
     assert size_of(3_400_000) == "3.4 MB"

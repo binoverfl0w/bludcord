@@ -155,7 +155,7 @@ priv fn gather(a: App, mut n: Needs) {
         .Card { user, .. } => {
             n.user(a, user)
             if avatar_pic(a.store.user(user), 72.0, n.g) is .Some(p) { n.pics.push(p.clone()) }
-            if a.profiles.get_view(user) is .Some(p) { n.text(flat_text(a.store, a.guild(), p.bio)) }
+            if a.profiles.get_view(user) is .Some(p) { n.text(flat_text(a.store, a.zone, a.guild(), p.bio)) }
             if a.store.guilds.get_view(a.guild()) is .Some(k) { for r in k.roles { n.text(r.name) } }
             n.text(a.notes.get_cloned(user) ?? ""); n.text(a.own_status)
         }

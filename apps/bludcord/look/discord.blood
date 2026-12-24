@@ -131,7 +131,7 @@ pub fn their_tint(s: Skin, mut v: ui.View<Msg>, called: bool, from: f32, w: f32,
 }
 
 /// How `<t:…>` is written there, for someone in America: what most bots are looked at with.
-pub fn told_there(ms: i64, style: str, now: i64, zone: i64) -> str {
+pub fn told_there(ms: i64, style: str, now: i64, zone: Zone) -> str {
     let d = day_of(ms, zone)
     let half = if d.hour < 12 { "AM" } else { "PM" }
     let least = "${if d.hour % 12 == 0 { 12 } else { d.hour % 12 }}:${two(d.minute)}"
@@ -146,7 +146,7 @@ pub fn told_there(ms: i64, style: str, now: i64, zone: i64) -> str {
 }
 
 /// When a message was written, and when it says itself that it is from.
-pub fn stamp_there(ms: i64, now: i64, zone: i64) -> str {
+pub fn stamp_there(ms: i64, now: i64, zone: Zone) -> str {
     match day_of(now, zone).number - day_of(ms, zone).number { 0 => told_there(ms, "t", now, zone), 1 => "Yesterday at ${told_there(ms, "t", now, zone)}", _ => told_there(ms, "s", now, zone) }
 }
 
@@ -159,10 +159,10 @@ pub fn size_there(bytes: u64) -> str {
 
 test "a bot's times are written as Discord writes them" {
     let at: i64 = 1_700_000_000_000
-    assert told_there(at, "f", at, 0) == "November 14, 2023 at 10:13 PM" && told_there(at, "F", at, 0) == "Tuesday, November 14, 2023 at 10:13 PM"
-    assert told_there(at, "T", at, 0) == "10:13:20 PM" && told_there(at, "d", at, 0) == "11/14/2023" && told_there(0, "t", at, 0) == "12:00 AM"
-    assert stamp_there(at, at + 60_000, 0) == "10:13 PM" && stamp_there(at, at + 86_400_000, 0) == "Yesterday at 10:13 PM"
-    assert told_there(1_765_000_000_000, "d", at, 0) == "12/06/2025" && size_there(51) == "51 bytes" && size_there(3002) == "2.93 KB"
+    assert told_there(at, "f", at, Zone {}) == "November 14, 2023 at 10:13 PM" && told_there(at, "F", at, Zone {}) == "Tuesday, November 14, 2023 at 10:13 PM"
+    assert told_there(at, "T", at, Zone {}) == "10:13:20 PM" && told_there(at, "d", at, Zone {}) == "11/14/2023" && told_there(0, "t", at, Zone {}) == "12:00 AM"
+    assert stamp_there(at, at + 60_000, Zone {}) == "10:13 PM" && stamp_there(at, at + 86_400_000, Zone {}) == "Yesterday at 10:13 PM"
+    assert told_there(1_765_000_000_000, "d", at, Zone {}) == "12/06/2025" && size_there(51) == "51 bytes" && size_there(3002) == "2.93 KB"
 }
 
 test "what lies over something is mixed as a browser mixes it" {

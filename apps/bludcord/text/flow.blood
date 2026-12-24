@@ -355,7 +355,7 @@ pub fn Sheet.hide(mut s: Sheet, n: u32) {
 pub struct Scene {
     pub guild: u64 = 0
     pub now: i64 = 0
-    pub zone: i64 = 0
+    pub zone: Zone = Zone {}
     /// How many pixels one point has, so pictures come sharp.
     pub scale: f32 = 1.0
     pub cdn: str = ""

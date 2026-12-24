@@ -96,7 +96,7 @@ test "every message shape stays inside its sheet" {
 test "messages of one person in a row share a head" {
     let m = { Message { id: 1, author: User { id: 2 }, at: 1767323045678 } }
     let l = Log { top: true, msgs: [m.clone(), Message { id: 2, at: m.at + 1000, ..m.clone() }, Message { id: 3, at: m.at + 2000, author: User { id: 3 }, ..m.clone() }, Message { id: 4, at: m.at + DAY, author: User { id: 3 }, ..m.clone() }] }
-    let t = tops_of(l, 2, m.at, 0)
+    let t = tops_of(l, 2, m.at, Zone {})
     assert t[0].first
     assert t[0].day == "Today"
     assert !t[1].first
@@ -161,7 +161,7 @@ test "in the channel name, tag and time stand close against the face" {
         let need = cast_need(s, g, mut c, m)
         assert need > 0.0 && need <= CAST_MOST
         for cast in [need, CAST_MOST] {
-            let k = lay_message(s, Scene { cast, cdn: "", ..g }, mut c, m, 700.0, Top {})
+            let k = lay_message(s, Scene { cast, cdn: "", zone: Zone {}, ..g }, mut c, m, 700.0, Top {})
             assert k.words[0].text == "Annie" && words(k).contains("DRIP") && k.words[k.words.len() - 1].text == "hello"
             // Name and time end at the face, the words begin right after it, in the row of the name.
             for i in [0u64, 2] { assert (k.words[i].x + k.words[i].w - cast_end(cast)).abs() < 0.1 }
@@ -174,12 +174,12 @@ test "in the channel name, tag and time stand close against the face" {
         }
         // The column is as wide as the widest of them, not as all together, and nothing leaves the window.
         s.meet(User { id: 2, name: "ana", tag: ServerTag { told: true } })
-        let bare = lay_message(s, Scene { cast: CAST_LEAST, cdn: "", ..g }, mut c, m, 420.0, Top {})
+        let bare = lay_message(s, Scene { cast: CAST_LEAST, cdn: "", zone: Zone {}, ..g }, mut c, m, 420.0, Top {})
         assert !words(bare).contains("DRIP") && bare.words[1].y == bare.words[0].y + 20.0
         for w in bare.words { assert w.x >= 3.0 }
         // A long name is set smaller and cut, never past the edge, and told whole under the mouse.
         s.meet(User { id: 7, name: "a_very_long_name_indeed" })
-        let long = lay_message(s, Scene { cast: CAST_MOST, cdn: "", ..g }, mut c, Message { id: 10, channel: 201, guild: 100, author: User { id: 7, name: "a_very_long_name_indeed" }, text: "hello", at: 1767323045678 }, 700.0, Top {})
+        let long = lay_message(s, Scene { cast: CAST_MOST, cdn: "", zone: Zone {}, ..g }, mut c, Message { id: 10, channel: 201, guild: 100, author: User { id: 7, name: "a_very_long_name_indeed" }, text: "hello", at: 1767323045678 }, 700.0, Top {})
         assert long.words[0].x >= 7.9 && long.words[0].size < 13.0 && long.words[0].text != "a_very_long_name_indeed"
         assert long.spots[0].hint == "a_very_long_name_indeed"
     }

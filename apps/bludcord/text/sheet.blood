@@ -175,7 +175,7 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
         let n = Tally { pic: nth }
         let end = if built && z.hugs { std.num.min(right, left + parts_wish(mut c, s, g, m.parts, false)) } else { right }
         // Rows below a message stand closer there than the parts of one built of them.
-        let by = if built || !z.theirs { g } else { Scene { cdn: g.cdn.clone(), z: Sizes { apart: 6.0, ..z }, ..g } }
+        let by = if built || !z.theirs { g } else { Scene { cdn: g.cdn.clone(), zone: g.zone.clone(), z: Sizes { apart: 6.0, ..z }, ..g } }
         y = lay_parts(mut out, mut c, s, by, m, m.parts, left, end, y, mut n)
     }
     if (m.flags & FLAG_THINKING) != 0 {
@@ -424,7 +424,7 @@ priv fn header(s: Store, g: Scene, mut c: Widths, m: Message, mut out: Sheet, y:
 }
 
 /// A text on one line, for quotes and lists: marks read away, mentions by name.
-pub fn flat_text(s: Store, guild: u64, text: str) -> str {
+pub fn flat_text(s: Store, zone: Zone, guild: u64, text: str) -> str {
     let out = ""
     for b in read_mark(text) {
         if out != "" { out.push(" ") }
@@ -437,7 +437,7 @@ pub fn flat_text(s: Store, guild: u64, text: str) -> str {
                 .Role { .. } => out.push("@role")
                 .Room { id } => out.push("#${s.title(id)}")
                 .Emoji(e) => out.push(if e.id == 0 { e.name.clone() } else { ":${e.name}:" })
-                .Time { at, .. } => out.push(date_of(at, 0))
+                .Time { at, .. } => out.push(date_of(at, zone))
                 .Everyone(n) => out.push(n)
                 .Command { name, .. } => out.push("/$name")
             }
@@ -497,7 +497,7 @@ priv fn reply_line(s: Store, g: Scene, mut c: Widths, m: Message, q: Quote, mut 
     if mine { out.plates.push(Plate { x: x - 5.0, y: y + 1.5, w: w + 10.0, h: 16.0, fill: .Stamp }) }
     out.words.push(Word { x, y, w, h: 19.0, text: label, size: note, face: ui.FACE_BOLD, ink: if mine { .OnFill } else { ink } })
     if mine { x += 5.0 }
-    let flat = flat_text(s, m.guild, q.text)
+    let flat = flat_text(s, g.zone, m.guild, q.text)
     let text = c.fit(if flat == "" { "a picture or a file" } else { flat }, note, 0, right - x - w - 8.0)
     out.words.push(Word { x: x + w + 7.0, y, w: right - x - w - 7.0, h: 19.0, text: text.clone(), size: note, ink: .Dim })
     out.spots.push(Spot { x: left, y, w: std.num.min(right - left, x + w + 7.0 + c.of(text, note, 0) - left), h: 19.0, act: .Jump { channel: m.channel, message: q.id }, touch: .Plain })
@@ -995,7 +995,7 @@ priv fn said_from(s: Store, g: Scene, mut c: Widths, m: Message, mut out: Sheet,
 priv fn said_to(s: Store, g: Scene, mut c: Widths, m: Message, q: Quote, mut out: Sheet, y: f32, left: f32, right: f32) -> f32 needs { Meter } {
     let room = right - left - 26.0
     let name = if q.gone { "" } else { c.fit(writer(s, Message { id: q.id, guild: m.guild, author: q.author.clone() }).0, 12.0, ui.FACE_SEMIBOLD, room) }
-    let flat = if q.gone { "The original message was deleted" } else { flat_text(s, m.guild, q.text) }
+    let flat = if q.gone { "The original message was deleted" } else { flat_text(s, g.zone, m.guild, q.text) }
     let text = c.fit(if flat == "" { "a picture or a file" } else { flat }, 12.5, 0, std.num.min(room, 420.0))
     let w = std.num.max(c.of(name, 12.0, ui.FACE_SEMIBOLD), c.of(text, 12.5, 0)) + 26.0
     let _ = g
@@ -1035,9 +1035,9 @@ priv fn Bubble.push_over(b: Bubble, mut out: Sheet) {
 }
 
 /// How each message of a log stands to the one before it.
-pub fn tops_of(l: Log, unread_from: u64, now: i64, zone: i64) -> Vec<Top> { [top_at(l, i, unread_from, now, zone) for i in 0..l.msgs.len()] }
+pub fn tops_of(l: Log, unread_from: u64, now: i64, zone: Zone) -> Vec<Top> { [top_at(l, i, unread_from, now, zone) for i in 0..l.msgs.len()] }
 
-priv fn top_at(l: Log, i: u64, unread_from: u64, now: i64, zone: i64) -> Top {
+priv fn top_at(l: Log, i: u64, unread_from: u64, now: i64, zone: Zone) -> Top {
     let at = l.msgs[i].at
     let day = if i == 0 || day_of(l.msgs[i - 1].at, zone).number != day_of(at, zone).number { day_name(at, now, zone) } else { "" }
     let fresh = unread_from != 0 && l.msgs[i].id > unread_from && (i == 0 || l.msgs[i - 1].id <= unread_from)

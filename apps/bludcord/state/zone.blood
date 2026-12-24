@@ -1,0 +1,107 @@
+/// How far the user's clock is from UTC, and since when. It is not the same in summer and in winter, so a moment is
+/// told by what held at that moment, not by what holds now.
+namespace bludcord
+
+/// From `from` on, in milliseconds since 1970, the clock is `by` seconds ahead of UTC.
+@derive(Copy, Eq, Show)
+pub struct Turn { pub from: i64, pub by: i64 }
+
+/// Every time the clocks were or will be changed, the earliest first. Without any it is UTC.
+@derive(Eq, Show)
+pub struct Zone { pub turns: Vec<Turn> = [] }
+
+const EVER: i64 = -4_000_000_000_000_000
+const YEAR: i64 = 31_557_600_000
+/// Nowhere do the clocks go forth and back again within so long.
+const STRIDE: i64 = 1_209_600_000
+
+/// A place where the clocks are never changed.
+pub fn steady(by: i64) -> Zone { Zone { turns: [Turn { from: EVER, by }] } }
+
+/// The place this computer is in, for all that can be shown: from 1970 until twenty years from now.
+pub fn zone_here(now: i64) -> Zone needs { std.sys.Clock } {
+    let by = ahead_at(0)
+    let out = steady(by)
+    let t: i64 = 0
+    while t < now + YEAR * 20 {
+        let next = t + STRIDE
+        let then = ahead_at(next)
+        if then != by {
+            // Somewhere in between, to the second.
+            let (lo, hi) = (t / 1000, next / 1000)
+            while hi - lo > 1 { let mid = (lo + hi) / 2; if ahead_at(mid * 1000) == by { lo = mid } else { hi = mid } }
+            out.turns.push(Turn { from: hi * 1000, by: then })
+            by = then
+        }
+        t = next
+    }
+    out
+}
+
+pub fn ahead_at(ms: i64) -> i64 needs { std.sys.Clock } { std.sys.Clock.zone_offset(std.time.Timestamp { ns: ms * 1_000_000 }) catch { _ => 0 } }
+
+/// How many seconds ahead of UTC the clock was at a moment.
+pub fn Zone.at(z: Zone, ms: i64) -> i64 {
+    let (lo, hi): (u64, u64) = (0, z.turns.len())
+    while lo < hi { let mid = (lo + hi) / 2; if z.turns[mid].from <= ms { lo = mid + 1 } else { hi = mid } }
+    if lo > 0 { z.turns[lo - 1].by } else { 0 }
+}
+
+/// The moment when the clock on the wall showed `local`, counted like milliseconds since 1970. An hour that comes twice
+/// is the first of the two; one that is left out is as much later.
+pub fn Zone.moment(z: Zone, local: i64) -> i64 {
+    let (before, after) = (z.at(local - DAY), z.at(local + DAY))
+    let first = local - before * 1000
+    let second = local - after * 1000
+    if z.at(first) == before || z.at(second) != after { first } else { second }
+}
+
+/// When the day with this number begins.
+pub fn Zone.begins(z: Zone, number: i64) -> i64 { z.moment(number * DAY) }
+
+// ---- tests ----
+
+/// Berlin, as it is since 1996: forth on the last Sunday of March, back on that of October, at one o'clock UTC.
+priv fn berlin(ns: i64) -> i64 {
+    let all: [(i64, i64); 4] = [(1_774_746_000, 1_792_890_000), (1_743_296_400, 1_761_440_400), (1_711_846_800, 1_729_990_800), (1_806_195_600, 1_824_944_400)]
+    let s = ns / 1_000_000_000
+    for (from, to) in all { if s >= from && s < to { return 7200 } }
+    3600
+}
+layer InBerlin: std.sys.Clock {
+    fn now() -> u64 { 1 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_798_027_200_000_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { berlin(t.ns) }
+    fn sleep(_: std.time.Duration) {}
+}
+
+test "in winter a time in summer is told as the clock showed it then" {
+    let a = App {}
+    provide { std.sys.Clock = InBerlin } { a.tell_time() }
+    let z = a.zone.clone()
+    assert z.turns.len() == 9 && z.turns[5] == (Turn { from: 1_774_746_000_000, by: 7200 })
+    // 1 July and 1 December 2026, both at noon UTC.
+    assert clock_of(1_782_907_200_000, z) == "14:00" && clock_of(1_796_126_400_000, z) == "13:00"
+    assert z.at(1_774_745_999_999) == 3600 && z.at(1_774_746_000_000) == 7200
+    assert told_there(1_782_907_200_000, "t", a.now, z) == "2:00 PM" && told(1_782_907_200_000, "f", a.now, z) == "1 July 2026 14:00"
+    // Half past eleven in the evening of a summer's day is not yet the next day.
+    assert day_of(1_782_941_400_000, z).day == 1 && day_of(1_782_943_200_000, z).day == 2
+}
+
+test "what is written as a time of another season is meant so" {
+    let a = App {}
+    provide { std.sys.Clock = InBerlin } { a.tell_time() }
+    let z = a.zone.clone()
+    assert moment_of("2026-07-01 14:00", a.now, z) == 1_782_907_200_000 && written(1_782_907_200_000, z) == "2026-07-01 14:00"
+    // The day the clocks go forth has 23 hours, the one they go back 25.
+    let (forth, back) = (day_of(1_774_746_000_000, z).number, day_of(1_792_890_000_000, z).number)
+    assert z.begins(forth + 1) - z.begins(forth) == 23 * 3_600_000 && z.begins(back + 1) - z.begins(back) == 25 * 3_600_000
+    // Half past two is left out in spring, and comes twice in autumn.
+    assert clock_of(moment_of("2026-03-29 02:30", a.now, z), z) == "03:30" && moment_of("2026-10-25 02:30", a.now, z) == 1_792_890_000_000 - 1_800_000
+    assert date_at("2026-03-29", z) == z.begins(forth)
+}
+
+test "a place of its own hour has one turn" {
+    let z = steady(19_800)
+    assert z.at(0) == 19_800 && z.moment(0) == -19_800_000 && Zone {}.at(5) == 0
+}

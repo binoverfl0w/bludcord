@@ -147,7 +147,7 @@ priv fn draw_card(a: App, s: Skin, mut v: ui.View<Msg>, user: u64, x: f32, y: f3
     let roles: Vec<Role> = []
     if a.store.member(g, user) is .Some(m) { if a.store.guilds.get_view(g) is .Some(gd) { for r in m.roles { if gd.role(r) is .Some(k) { roles.push(k) } } } }
     let tint = if info.accent != 0 { hue(info.accent) } else { s.person(user) }
-    let bio: Vec<str> = wrap_plain(mut v, flat_text(a.store, g, info.bio), 13.0, 270.0, 4)
+    let bio: Vec<str> = wrap_plain(mut v, flat_text(a.store, a.zone, g, info.bio), 13.0, 270.0, 4)
     let shown_roles = std.num.min(roles.len(), 8)
     let role_rows = place_roles(mut v, a, s, roles, shown_roles, -1.0)
     let common = info.guilds.len() + info.friends.len()

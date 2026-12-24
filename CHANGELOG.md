@@ -31,6 +31,8 @@ What people who use bludcord will notice, newest first.
 - What is new in bots' messages is shown: parts that fold, and menus behind three dots. Forms can ask for files and for a colour.
   What bludcord does not know yet is said, where before it was left out without a word.
 - The main button of a bot no longer has the red of the one that warns.
+- In winter, times in summer are right, and the other way round; before, they were an hour off. So are times of another season
+  that you type, such as when an event starts. Dates in quotes and lists are those of your place.
 
 ## 0.2.0
 

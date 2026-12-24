@@ -159,7 +159,7 @@ pub const FIND_HINTS: u64 = 8
 /// The word at the end of the search, which is the one being written.
 pub fn find_word(text: str) -> str { let w = text.split(" "); if w.len() == 0 { "" } else { w[w.len() - 1].clone() } }
 
-pub fn day_word(ms: i64, zone: i64) -> str {
+pub fn day_word(ms: i64, zone: Zone) -> str {
     let d = day_of(ms, zone)
     "${d.year}-${if d.month < 10 { "0" } else { "" }}${d.month}-${if d.day < 10 { "0" } else { "" }}${d.day}"
 }
@@ -211,7 +211,7 @@ pub fn App.suggest_find(mut a: App) {
         "has" => for i in 0..KINDS.len() { let (kind, more, _) = KINDS[i]; if kind.starts_with(value) { found.push((i, "", Hint { label: kind.clone(), note: more.clone(), put: "has:$kind", wire: "" })) } }
         "before" | "after" | "during" => for i in 0..DAYS.len() {
             let (label, back) = DAYS[i]
-            let day = day_word(a.now - back * DAY, a.zone)
+            let day = day_word(a.zone.begins(day_of(a.now, a.zone).number - back), a.zone)
             if label.contains(value) || day.starts_with(value) { found.push((i, "", Hint { label: label.clone(), note: day.clone(), put: "$key:$day", wire: "" })) }
         }
         "pinned" => for w in ["yes", "no"] { if w.starts_with(value) { found.push((if w == "yes" { 0 } else { 1 }, "", Hint { label: w.clone(), note: "", put: "pinned:$w", wire: "" })) } }

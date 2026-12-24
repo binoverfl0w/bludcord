@@ -139,7 +139,7 @@ test "the search suggests filters and what they take" {
             a.suggest_find()
             for i in 0..a.find_hints.len() { a.find = word.clone(); a.suggest_find(); a.take_find(i); assert a.search_query().1 == "" }
         }
-        assert day_word(NOW, 0).len() == 10 && date_at(day_word(NOW, 0), 0) == NOW - NOW % DAY
+        assert day_word(NOW, Zone {}).len() == 10 && date_at(day_word(NOW, Zone {}), Zone {}) == NOW - NOW % DAY
         // Someone Discord only names now shows up without another key.
         let _ = a.update(.Find("from:zeb"))
         assert a.find_hints.len() == 0
