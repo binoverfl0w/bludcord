@@ -238,8 +238,8 @@ test "a found message has its writer's picture beside the name, answer or not" {
         a.hits = [plain.clone(), answer.clone()]
         a.arrange()
         assert a.hit_sheets.len() == 2 && a.hit_sheets[0].h == a.hit_sheets[1].h
-        for i in 0..2 { assert avatar_top_alone(a.hits[i]) == 14.0 && avatar_top_alone(a.hits[i]) + SEAT_W <= a.hit_sheets[i].h }
+        for i in 0..2 { assert Sizes {}.avatar_top_alone(a.hits[i]) == 14.0 && Sizes {}.avatar_top_alone(a.hits[i]) + Sizes {}.seat_w <= a.hit_sheets[i].h }
         // In the channel the line above still counts.
-        assert avatar_top(answer, Top {}) == 36.0
+        assert Sizes {}.avatar_top(answer, Top {}) == 36.0
     }
 }

@@ -18,24 +18,46 @@ pub fn bring_along(mut p: Preview, dir: str, scratch: str) needs { http.Client, 
     for one in all {
         let m = one.clone()
         let used: Vec<str> = []
+        if is_web(m.author.avatar) { m.author.avatar = p.hang(Picture { url: m.author.avatar.clone() }, mut b).url }
         for e in mut m.embeds {
-            if e.image is .Some(x) { used.push(x.url.clone()); e.image = .Some(p.hang(x, mut b)) }
-            if e.thumb is .Some(x) { used.push(x.url.clone()); e.thumb = .Some(p.hang(x, mut b)) }
+            for x in e.pictures() { used.push(x.url.clone()) }
+            if e.image is .Some(x) { e.image = .Some(p.hang(x, mut b)) }
+            if e.thumb is .Some(x) { e.thumb = .Some(p.hang(x, mut b)) }
+            if e.author_pic is .Some(x) { e.author_pic = .Some(p.hang(x, mut b)) }
+            if e.foot_pic is .Some(x) { e.foot_pic = .Some(p.hang(x, mut b)) }
         }
         // What an embed shows does not stand below it once more.
         let files: Vec<File> = []
         for f in one.files { if !used.contains("$SENT_ALONG${f.name}") { files.push(p.fill_in(f, mut b)) } }
+        for f in mut files { if f.is_text() && f.size > 0 { f.peek = peeked_at(f.url) } }
         m.files = move files
         m.parts = p.fill_parts(one.parts, mut b)
         p.messages.push(move m)
     }
 }
 
+/// What a text begins with: as much as is seen of it.
+priv fn peeked_at(path: str) -> str needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { _ => return "" }
+    let end = std.num.min(data.len(), PEEK)
+    while end > 0 && end < data.len() && (data[end] & 0xC0) == 0x80 { end -= 1 }
+    let lines = std.text.from_utf8_lossy(data[0..end]).replace("\r\n", "\n").split("\n")
+    std.text.join([lines[i].clone() for i in 0..std.num.min(lines.len(), 100)], "\n")
+}
+const PEEK: u64 = 4000
+
+priv fn Embed.pictures(e: Embed) -> Vec<Picture> {
+    let out: Vec<Picture> = []
+    for x in [e.image.clone(), e.thumb.clone(), e.author_pic.clone(), e.foot_pic.clone()] { if x is .Some(k) { out.push(k.clone()) } }
+    out
+}
+
 /// The pictures that lie in the web, each once.
 priv fn Preview.addresses(p: Preview) -> Vec<str> {
     let out: Vec<str> = []
     for m in p.messages {
-        for e in m.embeds { for x in [e.image.clone(), e.thumb.clone()] { if x is .Some(k) { out.push(k.url.clone()) } } }
+        out.push(m.author.avatar.clone())
+        for e in m.embeds { for x in e.pictures() { out.push(x.url.clone()) } }
         for f in m.files { if f.is_shown() { out.push(f.url.clone()) } }
         each_part(m.parts) { x => match x {
             .Aside { thumb, .. } => if thumb is .Some(k) { out.push(k.url.clone()) }
@@ -55,7 +77,7 @@ priv fn Preview.fill_parts(mut p: Preview, parts: Vec<Part>, mut b: Basket) -> V
     let out: Vec<Part> = []
     for x in parts {
         out.push(match x {
-            .Aside { text, knob, thumb } => .Aside { text: text.clone(), knob: knob.clone(), thumb: if thumb is .Some(t) { Option<Picture>.Some(p.hang(t, mut b)) } else { .None } }
+            .Aside { texts, knob, thumb } => .Aside { texts: texts.clone(), knob: knob.clone(), thumb: if thumb is .Some(t) { Option<Picture>.Some(p.hang(t, mut b)) } else { .None } }
             .Shots(all) => { let own: Vec<File> = []; for f in all { own.push(p.fill_in(f, mut b)) }; Part.Shots(own) }
             // A file in a message of parts is a file, also when it is a picture.
             .Doc(f) => { let one = p.fill_in(f, mut b); one.w = 0; one.h = 0; Part.Doc(one) }
@@ -69,13 +91,14 @@ priv fn Preview.fill_parts(mut p: Preview, parts: Vec<Part>, mut b: Basket) -> V
 
 priv fn Preview.hang(mut p: Preview, x: Picture, mut b: Basket) -> Picture needs { http.Client, std.sys.Fs } {
     let f = p.find(x.url, true, mut b)
-    Picture { url: f.path.clone(), w: f.w, h: f.h }
+    Picture { url: f.path.clone(), w: f.w, h: f.h, veiled: x.veiled }
 }
 
 priv fn Preview.fill_in(mut p: Preview, f: File, mut b: Basket) -> File needs { http.Client, std.sys.Fs } {
     let shown = f.is_shown()
     let got = p.find(if f.url != "" { f.url.clone() } else { "$SENT_ALONG${f.name}" }, shown, mut b)
     let bare = f.name.split("/")
+    if !shown && got.size == 0 && f.size == 0 { p.doubt("${f.name} is not in ${b.dir}, or empty, so how large it is stays unknown") }
     File {
         name: bare[bare.len() - 1].clone(), url: got.path.clone(), proxy: "", size: if got.size > 0 { got.size } else { f.size }
         mime: if f.mime != "" { f.mime.clone() } else { mime_of(f.name) }
@@ -145,7 +168,7 @@ priv fn fetch_some(todo: std.sync.Channel<str>, done: std.sync.Channel<(str, Vec
     loop {
         let .Ok(url) = todo.try_recv() else { return }
         let req = http.ClientRequest.get(url).with_max_response_bytes(FETCH_LIMIT).with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 6_000, total_ms: 10_000, idle_ms: 6_000 })
-        let resp = http.Client.execute(req) catch { _ => continue }
+        let resp = http.execute_with_redirects(req, http.RedirectConfig { max_redirects: 5 }) catch { _ => continue }
         if resp.status == 200 { let _ = done.try_send((url.clone(), resp.body.clone())) }
     }
 }

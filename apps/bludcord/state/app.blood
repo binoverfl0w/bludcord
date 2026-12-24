@@ -622,7 +622,16 @@ pub fn App.say(mut a: App, text: str, bad: bool) {
     a.toasts.push(Toast { text: text.clone(), bad, until: a.now + if bad { 7_000 } else { 3_000 } })
 }
 
-pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, bare: a.bare, cdn: a.site.cdn.clone() } }
+pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, bare: a.bare, cdn: a.site.cdn.clone(), z: a.sizes() } }
+
+/// How large things are in the look that is on.
+pub fn App.sizes(a: App) -> Sizes {
+    if !a.theirs() { return Sizes {} }
+    let z = their_sizes()
+    // On a phone a form is as wide as that.
+    z.form_w = std.num.min(z.form_w, std.num.max(a.w - 16.0, 240.0))
+    z
+}
 
 /// The server the open channel belongs to, 0 for private ones.
 pub fn App.guild(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { c.guild } else { 0 } }
@@ -747,9 +756,10 @@ priv fn strip_of(s: Store, mut laid: Map<u64, Laid>, mut widths: Widths, channel
     let day = day_of(g0.now, g0.zone).number
     // One width for all of them, so it has to be known before any is laid.
     let most = CAST_MOST
-    let need = if g0.cast < 0.0 { g0.cast } else { std.num.min(std.num.max(g0.cast, CAST_LEAST), most) }
+    let none = g0.cast < 0.0 || g0.z.theirs
+    let need = if none { g0.cast } else { std.num.min(std.num.max(g0.cast, CAST_LEAST), most) }
     for i in 0..n {
-        if need >= most || need < 0.0 { break }
+        if need >= most || none { break }
         if !tops[i].first { continue }
         if laid.get_view(l.msgs[i].id) is .Some(k) { if k.rev == l.msgs[i].rev && k.epoch == s.epoch && k.top == tops[i] { continue } }
         need = std.num.min(std.num.max(need, cast_need(s, g0, mut widths, l.msgs[i])), most)
@@ -776,7 +786,7 @@ priv fn strip_of(s: Store, mut laid: Map<u64, Laid>, mut widths: Widths, channel
         out.ids.push(id)
         own.push(h)
         after.push(i > 0 && !tops[i].first && l.msgs[i].is_talk() && l.msgs[i - 1].is_talk())
-        face.push(if tops[i].first && l.msgs[i].is_talk() { avatar_top(l.msgs[i], tops[i]) + SEAT_W + 5.0 } else { 0.0 })
+        face.push(if tops[i].first && l.msgs[i].is_talk() { g0.z.avatar_top(l.msgs[i], tops[i]) + g0.z.seat_w + 5.0 } else { 0.0 })
     }
     let left: f32 = 0.0
     let all = stack_up(own, deep, after)
@@ -809,7 +819,7 @@ priv fn App.arrange_log(mut a: App) needs { Meter } {
     a.rows.clear()
     a.moving = false
     a.store.relabel()
-    let g = Scene { guild: a.guild(), cast: if a.office() { BUBBLES } else { std.num.max(a.cast, 0.0) }, ..a.scene() }
+    let g = Scene { guild: a.guild(), cast: if a.office() { BUBBLES } else if a.theirs() { 0.0 } else { std.num.max(a.cast, 0.0) }, ..a.scene() }
     let l = strip_of(a.store, mut a.laid, mut a.widths, a.open, g, a.log_w, a.mark)
     let n = l.ids.len()
     a.slide_most[Pane.Log.ix()] = 0.0

@@ -25,7 +25,7 @@ pub fn draw_log(a: App, s: Skin, mut v: ui.View<Msg>) {
     v.stack("log", ui.Box { w: .Fixed { pt: a.log_w }, h: .Fixed { pt: a.log_h }, style: clip }) { mut v =>
         let .Some(l) = a.store.logs.get_view(a.open) else { return }
         if l.msgs.len() == 0 {
-            if l.busy { skeleton(s, mut v, a.log_w, a.log_h) }
+            if l.busy { skeleton(s, a.sizes(), mut v, a.log_w, a.log_h) }
             else if l.trouble != "" { nothing(a, s, mut v, a.log_w, a.log_h, "The messages could not be fetched", l.trouble) }
             else if l.top { nothing(a, s, mut v, a.log_w, a.log_h, "Nothing here yet", "Say the first word") }
             return
@@ -56,17 +56,17 @@ pub fn draw_log(a: App, s: Skin, mut v: ui.View<Msg>) {
 }
 
 /// Grey lines where messages will be.
-priv fn skeleton(s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
+priv fn skeleton(s: Skin, z: Sizes, mut v: ui.View<Msg>, w: f32, h: f32) {
     let y = h - 74.0
     let n: u64 = 0
     while y > 0.0 {
         let c = s.fade(s.raise, 0.55)
         let cast: f32 = 64.0
-        let left = gutter(cast)
+        let left = z.gutter(cast)
         let one = std.num.min(180.0 + ((n * 131) % 320).to_f32(), w - left - 40.0)
         let k = 34.0 + ((n * 37) % 30).to_f32()
         tally(mut v, cast_end(cast) - k, y + 5.0, k, 10.0, 1.0, c, c)
-        plate(mut v, seat(cast), y + 2.0, SEAT_W, SEAT_W, SEAT_W * 0.5, c)
+        plate(mut v, z.seat(cast), y + 2.0, z.seat_w, z.seat_w, z.seat_w * 0.5, c)
         tally(mut v, left, y + 5.0, one, 10.0, 1.0, c, c)
         tally(mut v, left, y + 24.0, one * 0.6, 10.0, 1.0, c, c)
         y -= 66.0
@@ -93,22 +93,28 @@ priv fn beginning(a: App, s: Skin, mut v: ui.View<Msg>) {
 
 priv fn draw_message(a: App, s: Skin, mut v: ui.View<Msg>, m: Message, k: Laid, r: Seen) {
     let h = r.h
+    let z = a.sizes()
     let lit = a.hover == m.id || (a.over is .Menu { .. } && a.menu_of == m.id)
     let from = if k.top.day != "" { 36.0 } else if k.top.fresh { 18.0 } else { 0.0 }
     if a.flash == m.id && a.now < a.flash_until { plate(mut v, 0.0, from, a.log_w, h - from, 0.0, s.fade(s.iris, 0.16)) }
     else if m.id == a.reply_to || m.id == a.editing { plate(mut v, 0.0, from, a.log_w, h - from, 0.0, s.fade(s.iris, 0.09)) }
-    else if lit && !s.office { plate(mut v, 0.0, from, a.log_w, h - from, 0.0, s.fade(s.text, 0.025)) }
+    else if lit && !s.office && !s.theirs { plate(mut v, 0.0, from, a.log_w, h - from, 0.0, s.fade(s.text, 0.025)) }
+    if s.theirs {
+        // What only the user sees, and what is meant for them, lies on a tint.
+        let mine = a.store.to_me(m)
+        if mine || (m.flags & FLAG_ONLY_ME) != 0 { their_tint(s, mut v, mine, from + if k.top.first { 17.0 } else { 0.0 }, a.log_w, h) }
+    }
     // What is meant for the user stands out from everything else on the page.
-    if a.store.to_me(m) && !s.office {
+    else if a.store.to_me(m) && !s.office {
         plate(mut v, 0.0, from, a.log_w, h - from, 0.0, s.fade(s.love, if s.dark { 0.15 } else { 0.1 }))
         plate(mut v, 0.0, from, 4.0, h - from, 0.0, s.love)
     }
     if m.is_talk() && s.office {
-        if lit && !k.top.first && !(m.author.id == a.store.me.id) { say(mut v, clock_of(m.at, a.zone), 0.0, from + 11.0, gutter(BUBBLES) - 9.0, LINE, Pen { size: 10.5, color: s.faint, end: true }) }
-    } else if m.is_talk() {
+        if lit && !k.top.first && !(m.author.id == a.store.me.id) { say(mut v, clock_of(m.at, a.zone), 0.0, from + 11.0, z.gutter(BUBBLES) - 9.0, LINE, Pen { size: 10.5, color: s.faint, end: true }) }
+    } else if m.is_talk() && !s.theirs {
         // From the face down along all they say.
-        let low = if k.top.first { avatar_top(m, k.top) + SEAT_W + 5.0 } else { std.num.max(from, r.foot) }
-        if h - low > 16.0 || h > low && (r.on || r.foot == 0.0 && !k.top.first) { plate(mut v, spine(a.cast), low, 1.0, h - low, 0.0, if a.mark != 0 && m.id > a.mark { s.love } else { s.line }) }
+        let low = if k.top.first { z.avatar_top(m, k.top) + z.seat_w + 5.0 } else { std.num.max(from, r.foot) }
+        if h - low > 16.0 || h > low && (r.on || r.foot == 0.0 && !k.top.first) { plate(mut v, z.spine(a.cast), low, 1.0, h - low, 0.0, if a.mark != 0 && m.id > a.mark { s.love } else { s.line }) }
         // Not over what the writer's own column has there.
         if lit && !k.top.first && r.over < 6.0 { say(mut v, clock_of(m.at, a.zone), 0.0, from + 1.0, cast_end(a.cast), LINE, Pen { size: 11.0, color: s.faint, end: true }) }
     }
@@ -116,9 +122,9 @@ priv fn draw_message(a: App, s: Skin, mut v: ui.View<Msg>, m: Message, k: Laid, 
     draw_sheet(a, s, mut v, k.sheet, m.id, m.delivery is .Sending)
     if a.tune.id != "" && a.tune.message == m.id { draw_tune(a, s, mut v, k.sheet) }
     if k.top.first && m.is_talk() && !(s.office && m.author.id == a.store.me.id && !m.webhook) {
-        let y = if s.office { k.sheet.seat } else { avatar_top(m, k.top) }
-        tap(mut v, "face", 0, seat(a.cast), y, SEAT_W, SEAT_W, ui.Style { radius: AVATAR * 0.5, hover_opacity: .Some(0.85) }, .Card { user: m.author.id, x: a.main_x() + gutter(a.cast), y: a.h * 0.3 }) { mut v =>
-            face(mut v, a, s, "f", 0, m.author, 0.0, 0.0, SEAT_W, AVATAR)
+        let y = if s.office { k.sheet.seat } else { z.avatar_top(m, k.top) }
+        tap(mut v, "face", 0, z.seat(a.cast), y, z.seat_w, z.seat_w, ui.Style { radius: AVATAR * 0.5, hover_opacity: .Some(0.85) }, .Card { user: m.author.id, x: a.main_x() + z.gutter(a.cast), y: a.h * 0.3 }) { mut v =>
+            face(mut v, a, s, "f", 0, m.author, 0.0, 0.0, z.seat_w, AVATAR)
             if s.office && !m.webhook { let st = a.store.presence(m.author.id).status; if !(st is .Offline | .Hidden) { office_dot(mut v, s, "dot", 0, st, 21.0, 21.0, 15.0, s.ground) } }
         }
     }
@@ -130,11 +136,9 @@ pub fn draw_sheet(a: App, s: Skin, mut v: ui.View<Msg>, k: Sheet, id: u64, pale:
         if p.fill is .Stamp { stamped(mut v, p.x, p.y, p.w, p.h, s.fill(p.fill), (id & 0xFFFF) + p.x.to_u64()); continue }
         if p.fill is .Rest | .Share | .ShareMine { tally(mut v, p.x, p.y, p.w, p.h, 1.0, s.fill(p.fill), s.fill(p.fill)); continue }
         if p.fill is .Veil { if !a.revealed(id, p.veil) { plate(mut v, p.x, p.y, p.w, p.h, p.radius, s.fill(p.fill)) }; continue }
-        if a.revealed(id, p.veil) {
-            // White on white needs an edge.
-            if s.office && p.fill is .Chip | .ChipMine { plate(mut v, p.x, p.y, p.w, p.h, p.radius, if p.fill is .Chip { hue(0xd8d8d8) } else { s.iris }); plate(mut v, p.x + 1.0, p.y + 1.0, p.w - 2.0, p.h - 2.0, p.radius - 1.0, s.fill(p.fill)); continue }
-            plate(mut v, p.x, p.y, p.w, p.h, p.radius, s.fill(p.fill))
-        }
+        if !a.revealed(id, p.veil) { continue }
+        if s.plate_edge(p) is .Some(c) { plate(mut v, p.x, p.y, p.w, p.h, p.radius, c); plate(mut v, p.x + 1.0, p.y + 1.0, p.w - 2.0, p.h - 2.0, std.num.max(p.radius - 1.0, 0.0), s.plate_fill(p)) }
+        else { plate(mut v, p.x, p.y, p.w, p.h, p.radius, s.plate_fill(p)) }
     }
     for w in k.words {
         if w.size == 0.0 || !a.revealed(id, w.veil) { continue }
@@ -150,13 +154,15 @@ pub fn draw_sheet(a: App, s: Skin, mut v: ui.View<Msg>, k: Sheet, id: u64, pale:
         if !a.revealed(id, p.veil) { continue }
         match p.what {
             .Disc => put(mut v, "disc", i, p.x, p.y, p.w, p.h, ui.Style { radius: p.w * 0.5, bg: .Some(fade(hue(0x08070d), 0.6)) }) { mut _ => }
+            .Face(u) => face(mut v, a, s, "who", i, u, p.x, p.y, p.w, AVATAR)
             .Icon(n) => icon(mut v, "mark", i, n, p.x, p.y, p.w, s.ink(p.ink))
+            .Pic(x) if p.pale => put(mut v, "pale", i, p.x, p.y, p.w, p.h, ui.Style { opacity: 0.5 }) { mut v => let _ = picture(mut v, a, "pic", 0, x, 0.0, 0.0, p.w, p.h, p.radius) }
             .Pic(x) => if !picture(mut v, a, "pic", i, x, p.x, p.y, p.w, p.h, p.radius) && p.w > 60.0 {
                 let gone = if a.pics.get_view(x.key()) is .Some(q) { q.failed } else { false }
                 put(mut v, "pic", i, p.x, p.y, p.w, p.h, ui.Style { radius: p.radius, bg: .Some(s.fade(s.raise, 0.5)) }) { mut v => if gone { icon(mut v, "gone", 0, .Warn, p.w * 0.5 - 11.0, p.h * 0.5 - 11.0, 22.0, s.faint) } }
             }
         }
-        if p.what is .Pic(_) {
+        if p.what is .Pic(_) && !p.pale {
             let film = a.film_of(p)
             if film != "" { draw_clip(a, mut v, i, film, false, p.film != "", p.x, p.y, p.w, p.h, p.radius) }
         }
@@ -167,9 +173,13 @@ pub fn draw_sheet(a: App, s: Skin, mut v: ui.View<Msg>, k: Sheet, id: u64, pale:
             if a.revealed(id, n) { continue }
             // Hidden words lie under a bar as long as they are, larger things under a lid with an eye.
             let big = p.h > 40.0
-            let lid = if big { s.raise } else { mix(s.raise, s.text, 0.14) }
+            let lid = if s.theirs { s.fill(.Veil) } else if big { s.raise } else { mix(s.raise, s.text, 0.14) }
             tap(mut v, "spot", i, p.x, p.y, p.w, p.h, ui.Style { radius: p.radius, bg: .Some(lid), hover_bg: .Some(mix(lid, s.text, 0.12)), cursor: .Some(.Pointer) }, .Act { id, act: p.act.clone() }) { mut v =>
-                if big { icon(mut v, "eye", 0, .Eye, p.w * 0.5 - 13.0, p.h * 0.5 - 13.0, 26.0, s.dim) }
+                if big && s.theirs {
+                    let w = width_of(mut v, "SPOILER", 15.0, ui.FACE_SEMIBOLD)
+                    plate(mut v, (p.w - w) * 0.5 - 12.0, p.h * 0.5 - 15.5, w + 24.0, 31.0, 15.5, hue(if s.dark { 0x29292d } else { 0x4b4c55 }))
+                    say(mut v, "SPOILER", 0.0, p.h * 0.5 - 15.5, p.w, 31.0, Pen { size: 15.0, face: ui.FACE_SEMIBOLD, color: hue(0xefeff1), mid: true })
+                } else if big { icon(mut v, "eye", 0, .Eye, p.w * 0.5 - 13.0, p.h * 0.5 - 13.0, 26.0, s.dim) }
             }
             continue
         }

@@ -837,7 +837,9 @@ def main():
             os.remove(f"{shots}/preview-3.png")
         out["preview"] = (run(f"{home}/sent.json", "--wide", "500", "--shot", f"{shots}/preview-1.png"),
                           run("-", "--files", home, "--play", f"{home}/play", "--shot", f"{shots}/preview-2.png", input=json.dumps(sent)),
-                          run("-", "--shot", f"{shots}/preview-3.png", input="nope"))
+                          run("-", "--shot", f"{shots}/preview-3.png", input="nope"),
+                          run(f"{home}/sent.json", "--wide", "500", "--look", "bludcord", "--shot", f"{shots}/preview-4.png"),
+                          run(f"{home}/sent.json", "--look", "teams", "--shot", f"{shots}/preview-3.png"))
 
     all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, shift, fresh, preview)]
     if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
@@ -952,7 +954,7 @@ def main():
         check("bots: chooses from its list", chose == [["h", "d"]], chose)
 
     if "preview" in out:
-        drawn, clicked, bad = out["preview"]
+        drawn, clicked, bad, own, odd = out["preview"]
         size = lambda name: struct.unpack(">II", open(f"{shots}/{name}", "rb").read()[16:24]) if os.path.exists(f"{shots}/{name}") else None
         tall = size("preview-1.png")
         check("preview: a picture as tall as the message, and no more", drawn.returncode == 0 and tall and tall[0] == 500 and 150 < tall[1] < 600 and drawn.stdout.strip().endswith(f"500 x {tall[1]}"), [drawn, tall])
@@ -960,6 +962,9 @@ def main():
         told = [json.loads(l) for l in clicked.stdout.splitlines() if l.startswith("{")]
         check("preview: a click tells what Discord would get", clicked.returncode == 0 and [t["data"] for t in told] == [{"component_type": 2, "custom_id": "yes"}] and size("preview-2.png")[1] >= 700, clicked)
         check("preview: what is no message ends with an error, without a picture", bad.returncode == 2 and "not JSON" in bad.stderr and not os.path.exists(f"{shots}/preview-3.png"), bad)
+        same = lambda a, b: open(f"{shots}/{a}", "rb").read() == open(f"{shots}/{b}", "rb").read()
+        check("preview: as Discord draws it, or in bludcord's own look", own.returncode == 0 and size("preview-4.png")[0] == 500 and not same("preview-1.png", "preview-4.png"), own)
+        check("preview: a look there is not ends with an error", odd.returncode == 2 and "discord, light and bludcord" in odd.stderr, odd)
         check("preview: leaves nothing behind", not os.listdir(f"{work.name}/preview/run") and not os.path.exists(f"{work.name}/preview/config"), os.listdir(f"{work.name}/preview"))
 
     if "apps" in out:

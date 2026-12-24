@@ -1,0 +1,69 @@
+/// What a menu of a bot's message offers, below the menu and as wide, as Discord opens it.
+namespace bludcord
+
+const DROP_MOST: f32 = 320.0
+
+/// Where the open one is: how far right and down, how wide and how tall. None when nothing of the kind is open.
+pub fn App.drop_at(a: App) -> Option<(f32, f32, f32, f32)> {
+    if !(a.theirs() && a.over is .Shelf) { return .None }
+    let .Select { message, n, .. } = a.shelf.stock else { return .None }
+    let .Some(at) = a.below_knob(message, n) else { return .None }
+    let (x, y, w, tall) = at
+    let h = std.num.min(a.shelf.tall, DROP_MOST) + 2.0
+    // Over the menu where there is no room below it.
+    .Some((x, if y + h + 8.0 > a.h && y - tall - 8.0 - h > 0.0 { y - tall - 8.0 - h } else { y }, w, h))
+}
+
+/// Where each choice goes. Those with a line about them are taller.
+pub fn App.sift_drop(mut a: App) {
+    let y: f32 = 8.0
+    let view: Vec<(u64, f32, f32, f32, f32)> = []
+    for i in 0..a.shelf.rows.len() {
+        let h: f32 = if a.shelf.rows[i].note != "" { 56.0 } else { 40.0 }
+        view.push((i, 8.0, y, 0.0, h))
+        y += h
+    }
+    a.shelf.view = move view
+    a.shelf.tall = std.num.max(y + 8.0, 56.0)
+    a.shelf.at = 0
+}
+
+pub fn draw_drop(a: App, s: Skin, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32) {
+    let k = a.shelf
+    floating(mut v, s, "drop", x, y, w, h, 8.0, { move ev => wheel(.Shelf, move ev) }) { mut v =>
+        if k.view.len() == 0 { say(mut v, if k.busy { "Loading..." } else { "No results found" }, 0.0, 0.0, w, h, Pen { size: 16.0, color: s.dim, mid: true }) }
+        roll(a, mut v, .Shelf, w, h - 2.0) { mut v => for j in 0..k.view.len() {
+            let (i, rx, ry, _, rh) = k.view[j]
+            let r = k.rows[i].clone()
+            let chosen = k.picked.contains(r.value)
+            let lit = if chosen { s.fade(s.text, 0.08) } else { ui.Color.clear() }
+            tap(mut v, "slip", i, rx, ry, w - rx * 2.0 - 2.0, rh, ui.Style { radius: 4.0, bg: .Some(lit), hover_bg: .Some(s.fade(s.text, 0.06)) }, .Slip { n: i }) { mut v =>
+                let left: f32 = 8.0
+                let mid = rh * 0.5
+                if r.user != 0 { face(mut v, a, s, "f", 0, a.store.user(r.user), 8.0, mid - 12.0, 24.0, AVATAR); left = 40.0 }
+                else if r.pic is .Some(p) { let _ = picture(mut v, a, "f", 0, p, 8.0, mid - 11.0, 22.0, 22.0, 0.0); left = 38.0 }
+                else if !(r.icon is .Dot) { icon(mut v, "f", 0, r.icon, 8.0, mid - 10.0, 20.0, if r.color != 0 { hue(r.color) } else { s.dim }); left = 36.0 }
+                let room = w - left - if k.most > 1 { 66.0 } else { 34.0 }
+                let two = r.note != ""
+                let label = cut(mut v, r.label, 16.0, ui.FACE_MEDIUM, room)
+                tell_line(mut v, a, label, left, if two { 8.0 } else { 0.0 }, room + 6.0, if two { 20.0 } else { rh }, Pen { size: 16.0, face: ui.FACE_MEDIUM, color: s.ink(.Strong) })
+                if two { let note = cut(mut v, r.note, 14.0, 0, room); tell_line(mut v, a, note, left, 29.0, room + 6.0, 18.0, Pen { size: 14.0, color: s.dim }) }
+                if k.most > 1 {
+                    let bx = w - 50.0
+                    plate(mut v, bx, mid - 10.0, 20.0, 20.0, 4.0, if chosen { s.fill(.Tag) } else { their_edge(s, .Hole, true) })
+                    if chosen { icon(mut v, "c", 0, .Check, bx + 3.0, mid - 7.0, 14.0, s.ink(.OnFill)) } else { plate(mut v, bx + 1.0, mid - 9.0, 18.0, 18.0, 3.0, s.card) }
+                }
+            }
+        } }
+        slider(a, s, mut v, .Shelf, w, 4.0, h - 10.0)
+    }
+}
+
+/// Whether other choices are ticked than when it was opened.
+pub fn App.drop_changed(a: App) -> bool {
+    let .Select { channel, message, n } = a.shelf.stock else { return false }
+    let was = a.select_shelf(channel, message, n).picked
+    if was.len() != a.shelf.picked.len() { return true }
+    for v in was { if !a.shelf.picked.contains(v) { return true } }
+    false
+}

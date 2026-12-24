@@ -3,7 +3,7 @@ namespace bludcord
 priv fn laid(text: str, right: f32) -> Sheet {
     provide { Meter.Fixed } {
         let c = Widths {}
-        set_mark(Store.new(), Scene {}, mut c, read_mark(text), 0.0, right, 0.0, 10.0, "")
+        set_mark(Store.new(), Scene {}, mut c, read_mark(text), 0.0, right, 0.0, Type { size: 10.0, line: 10.0 * LINE / BODY }, "")
     }
 }
 
@@ -138,15 +138,15 @@ test "in what was found, name, tag and time stand in one row beside the face" {
             let m = Message { id: 9, channel: 201, guild: 100, author: User { id: 2, name: "ana" }, text: "hello", at: 1767323045678, pinned: true }
             let k = lay_message(s, Scene { guild: 100, now: 1767323045678 }, mut c, m, width, Top {})
             assert words(k)[0] == "Annie" && words(k)[1] == "DRIP" && words(k)[3] == "hello"
-            let end = gutter(0.0)
+            let end = Sizes {}.gutter(0.0)
             for i in 0..3 { assert k.words[i].x >= end && (k.words[i].y - k.words[0].y).abs() < 3.0; end = k.words[i].x + k.words[i].w }
-            assert end < width && k.words[3].x == gutter(0.0) && k.words[3].y >= k.words[0].y + 20.0
+            assert end < width && k.words[3].x == Sizes {}.gutter(0.0) && k.words[3].y >= k.words[0].y + 20.0
             // Discord's picture of it, and the name of the server on it.
             let art: u64 = 0
             for p in k.pics { if p.what is .Pic(x) { if x.key().contains("/guild-tag-badges/100/b1.png") { art += 1 } } }
             assert art == 1
             assert [p.hint.clone() for p in k.spots if p.hint == "Blood"].len() == 1
-            assert k.h >= avatar_top(m, Top {}) + SEAT_W
+            assert k.h >= Sizes {}.avatar_top(m, Top {}) + Sizes {}.seat_w
         }
     }
 }
@@ -169,8 +169,8 @@ test "in the channel name, tag and time stand close against the face" {
             assert k.words[1].text == "DRIP" && k.words[1].x + k.words[1].w <= cast_end(cast)
             for i in 0..3 { assert k.words[i].x >= 3.0 && (i == 0 || k.words[i].y >= k.words[i - 1].y + 15.0) && k.words[i].y + 15.0 <= k.h }
             let said = k.words[k.words.len() - 1].clone()
-            assert said.x == gutter(cast) && said.y == k.words[0].y && seat(cast) - cast_end(cast) < 12.0
-            assert k.h >= avatar_top(m, Top {}) + SEAT_W
+            assert said.x == Sizes {}.gutter(cast) && said.y == k.words[0].y && Sizes {}.seat(cast) - cast_end(cast) < 12.0
+            assert k.h >= Sizes {}.avatar_top(m, Top {}) + Sizes {}.seat_w
         }
         // The column is as wide as the widest of them, not as all together, and nothing leaves the window.
         s.meet(User { id: 2, name: "ana", tag: ServerTag { told: true } })

@@ -5,7 +5,12 @@ What people who use bludcord will notice, newest first.
 ## Not released yet
 
 - `bludcord --preview reply.json --shot reply.png` draws what a bot sends, without Discord or an account, for people and agents
-  who write bots. It reads messages, answers to interactions, forms, and lists of the requests a bot made.
+  who write bots. It reads messages, answers to interactions, forms, and lists of the requests a bot made. The picture is as
+  Discord draws it, dark or light, or with `--look bludcord` as bludcord does.
+- Files and pictures that were sent as hidden are covered until you click on them.
+- Bold, links and the like work in the texts of bots' forms and in the titles of embeds.
+- Code that is marked as `ansi` or `diff` has its colours.
+- A list in a list stands further in from one space on, as in Discord, and long names of an embed's fields are no longer cut.
 - Commands of bots are told everything in the box, without a form that opens over the window: `/lend who:@Ana tool:saw days:3`.
   Each option offers its choices, people, channels, roles or what the bot suggests as you write, for the mouse and the keyboard.
   Tab goes from one option to the next. If something is missing or wrong, the caret goes there and nothing you wrote is lost.

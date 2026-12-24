@@ -10,6 +10,7 @@ letters beside the letters.
 | `pkg/ui`, `pkg/http`, `pkg/abi` | [Blood](https://github.com/anomalyco/blood) 0.0.19, changed; [pkg/README.md](pkg/README.md) says how | MIT, and [what Blood has from others](pkg/THIRD-PARTY-NOTICES.md) |
 | `assets/fonts/*.ttf` | cuts of Open Mono Kinky | SIL Open Font License 1.1 |
 | `assets/fonts/teams/` | Selawik, by Microsoft, with a slanted cut under another name | SIL Open Font License 1.1 |
+| `assets/fonts/discord/` | Noto Sans SemiCondensed and Noto Sans Mono, cut down and with the line moved | SIL Open Font License 1.1 |
 | `assets/fonts/teams/signs.ttf` | signs of Fluent UI System Icons, by Microsoft | MIT |
 
 ## Fetched when it is built

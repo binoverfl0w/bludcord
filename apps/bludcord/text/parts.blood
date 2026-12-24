@@ -2,75 +2,111 @@
 namespace bludcord
 
 /// How far the laying has come: the next picture, file and button of the message.
-pub struct Tally { pub pic: u64 = 0, pub file: u64 = 0, pub knob: u64 = 0, pub veil: u32 = 0, pub fold: u64 = 0 }
+pub struct Tally { pub pic: u64 = 0, pub file: u64 = 0, pub knob: u64 = 0, pub veil: u32 = 0, pub fold: u64 = 0
+    /// In a frame, where Discord writes smaller.
+    pub framed: bool = false
+    /// In the card that folds there share.
+    boxed: bool = false }
 
 pub fn lay_parts(mut out: Sheet, mut c: Widths, s: Store, g: Scene, m: Message, parts: Vec<Part>, left: f32, right: f32, from: f32, mut n: Tally) -> f32 needs { Meter } {
+    let z = g.z
     let y = from
-    for p in parts {
+    let past: u64 = 0
+    for i in 0..parts.len() {
+        if i < past { continue }
+        let p = parts[i].clone()
         match p {
-            .Say(text) => {
-                let t = set_mark(s, g, mut c, read_mark(text), left, right, y + 2.0, BODY, "")
-                let h = t.h
-                out.lay(move t, 0.0, 0.0)
-                y += h + 4.0
-            }
+            .Say(text) => y += lay_words(mut out, mut c, s, g, text, left, right, y, n.framed) + z.under(4.0)
             .Row(all) => y = lay_row(mut out, mut c, s, g, all, left, right, y, mut n)
-            .Aside { text, knob, thumb } => {
+            .Aside { texts, knob, thumb } => {
                 let end = right
                 let low = y
                 if thumb is .Some(p) {
-                    let (w, h) = fit_in(p.w, p.h, 76.0, 76.0)
-                    let url = if p.proxy != "" { p.proxy.clone() } else { p.url.clone() }
-                    out.pics.push(Shown { x: right - w, y: y + 4.0, w, h, radius: 8.0, what: .Pic(net(url, w, h, true, "", g)) })
-                    out.spots.push(Spot { x: right - w, y: y + 4.0, w, h, act: .Open(p.url.clone()), radius: 8.0 })
-                    end = right - 88.0
-                    low = y + h + 8.0
+                    let (w, h) = z.beside_fit(p, z.aside)
+                    if p.veiled { n.veil += 1 }
+                    let key: u32 = if p.veiled { 4000 + n.veil } else { 0 }
+                    let ty = y + z.over(4.0)
+                    out.pics.push(Shown { x: right - w, y: ty, w, h, radius: z.aside_r, what: .Pic(net(source(p), w, h, true, "", g)), veil: key })
+                    if p.veiled { out.spots.push(Spot { x: right - w, y: ty, w, h, act: .Reveal { n: key }, touch: .Glow, radius: z.aside_r, hint: "Show the hidden picture" }) }
+                    out.spots.push(Spot { x: right - w, y: ty, w, h, act: .Open(p.url.clone()), radius: z.aside_r, veil: key })
+                    end = right - 12.0 - if z.theirs { w } else { z.aside }
+                    low = ty + h + z.under(4.0)
                 }
                 if knob is .Some(k) {
-                    let w = knob_w(mut c, k, right - left)
-                    lay_knob(mut out, mut c, s, g, k, right - w, y + 3.0, w, n.knob)
+                    let w = knob_w(mut c, z, k, right - left)
+                    lay_knob(mut out, mut c, s, g, k, right - w, y + z.over(3.0), w, n.knob)
                     n.knob += 1
-                    end = right - w - 14.0
-                    low = y + 41.0
+                    end = right - w - z.aside_gap
+                    low = y + z.over(3.0) + z.knob_h + z.under(4.0)
                 }
-                let t = set_mark(s, g, mut c, read_mark(text), left, end, y + 2.0, BODY, "")
-                let h = t.h
-                out.lay(move t, 0.0, 0.0)
-                y = std.num.max(low, y + h + 4.0)
+                if !z.theirs { y = std.num.max(low, y + lay_words(mut out, mut c, s, g, std.text.join(texts, "\n"), left, end, y, n.framed) + z.under(4.0)) }
+                else {
+                    let ty = y
+                    for t in texts { ty += lay_words(mut out, mut c, s, g, t, left, end, ty, n.framed) + 4.0 }
+                    y = std.num.max(low, ty - 4.0 + z.apart)
+                }
             }
             .Shots(all) => {
                 let shots: Vec<File> = [f.clone() for f in all if f.is_picture()]
-                y = lay_shots(mut out, mut c, g, shots, left, right, y, mut n.pic)
+                y = lay_shots(mut out, mut c, g, shots, left, right, y, z.gallery_w, mut n.pic)
                 for i in 0..all.len() { if !all[i].is_picture() { y = lay_file(mut out, mut c, g, all[i], n.file + i, left, right, y) } }
                 n.file += all.len()
             }
             .Doc(f) => { y = lay_file(mut out, mut c, g, f, n.file, left, right, y); n.file += 1 }
             .Rule { line, big } => {
-                let gap: f32 = if big { 22.0 } else { 12.0 }
-                if line { out.plates.push(Plate { x: left, y: y + gap * 0.5, w: right - left, h: 1.0, fill: .Quote }) }
-                y += gap
+                let gap = if big { z.rule_big } else { z.rule } - if z.theirs && !line { 1.0 } else { 0.0 }
+                if line { out.plates.push(Plate { x: left, y: y + if z.theirs { (gap - 1.0) * 0.5 } else { gap * 0.5 }, w: right - left, h: 1.0, fill: if z.theirs { .Line } else { .Quote } }) }
+                y += gap + z.under(0.0)
             }
             .Frame { color, veiled, parts: inner } => {
                 let card = Sheet {}
-                let top = y + 5.0
-                let end = std.num.min(right, left + 520.0)
-                let low = lay_parts(mut card, mut c, s, g, m, inner, left + if color != 0 { 20.0 } else { 15.0 }, end - 15.0, top + 9.0, mut n)
-                let h = low + 9.0 - top
+                let top = y + z.over(5.0)
+                let end = std.num.min(right, left + z.frame_w)
+                let inside = n.framed
+                n.framed = true
+                let low = lay_parts(mut card, mut c, s, g, m, inner, left + z.frame_x + if color != 0 && !z.theirs { 5.0 } else { 0.0 }, end - z.frame_x, top + z.frame_y, mut n)
+                n.framed = inside
+                let h = low - z.apart + z.frame_y - top
                 let key: u32 = 0
                 if veiled {
                     n.veil += 1
                     key = 2000 + n.veil
-                    for w in mut card.words { w.veil = key }
-                    for w in mut card.pics { w.veil = key }
-                    for w in mut card.spots { w.veil = key }
+                    card.hide(key)
                 }
-                // A plain button has the card's own colour, and would be gone on it. Teams' have an edge.
-                if g.cast >= 0.0 { for p in mut card.plates { if p.fill is .Chip { p.fill = .Bit } } }
-                out.plates.push(Plate { x: left, y: top, w: end - left, h, radius: 11.0, fill: .Card })
-                if color != 0 { out.plates.push(Plate { x: left + 7.0, y: top + 10.0, w: 3.0, h: h - 20.0, radius: 1.5, fill: .Bar(color) }) }
-                if veiled { out.spots.push(Spot { x: left, y: top, w: end - left, h, act: .Reveal { n: key }, touch: .Glow, radius: 11.0, hint: "Show what is hidden" }) }
-                out.lay(move card, 0.0, 0.0)
-                y = top + h + 4.0
+                lay_card(mut out, move card, z, left, top, end - left, h, z.frame_r, if color != 0 { .Some(color) } else { .None })
+                if veiled { out.spots.push(Spot { x: left, y: top, w: end - left, h, act: .Reveal { n: key }, touch: .Glow, radius: z.frame_r, hint: "Show what is hidden" }) }
+                y = top + h + z.under(4.0)
+            }
+            .Fold { .. } if z.theirs && !n.framed && !n.boxed => {
+                // Folds in a row have one card around them; in a frame that is there already.
+                past = i + 1
+                while past < parts.len() { if parts[past] is .Fold { .. } { past += 1 } else { break } }
+                let card = Sheet {}
+                n.boxed = true
+                let low = lay_parts(mut card, mut c, s, g, m, [parts[k].clone() for k in i..past], left + z.frame_x, right - z.frame_x, y + z.frame_y, mut n)
+                n.boxed = false
+                let h = low - z.apart + z.frame_y - y
+                lay_card(mut out, move card, z, left, y, right - left, h, z.frame_r, .None)
+                y += h + z.apart
+            }
+            .Fold { label, note, open, parts: inner } if z.theirs => {
+                let nth = n.fold
+                n.fold += 1
+                if i > 0 && parts[i - 1] is .Fold { .. } { out.plates.push(Plate { x: left, y, w: right - left, h: 1.0, fill: .Line }); y += 1.0 + z.apart }
+                let x = left
+                let end = right
+                let top = y
+                let lines = if note != "" { rows_of(mut c, note, 12.0, end - x - 30.0) } else { [] }
+                let two = std.num.min(lines.len(), 2)
+                let h = 18.0 + two.to_f32() * 16.0
+                out.words.push(Word { x, y: top, w: end - x - 26.0, h: 18.0, text: c.fit(label, 14.0, ui.FACE_MEDIUM, end - x - 28.0), size: 14.0, face: ui.FACE_MEDIUM })
+                for i in 0..two { out.words.push(Word { x, y: top + 18.0 + i.to_f32() * 16.0, w: end - x - 26.0, h: 16.0, text: c.fit(part(note, lines[i].from, if i == 1 { note.len() } else { lines[i].to }), 12.0, 0, end - x - 28.0), size: 12.0, ink: .Faint }) }
+                out.pics.push(Shown { x: end - 18.0, y: top + h * 0.5 - 9.0, w: 18.0, h: 18.0, what: .Icon(if open { .Down } else { .Right }), ink: .Strong })
+                out.spots.push(Spot { x, y: top, w: end - x, h, act: .Fold { n: nth } })
+                let inside = Sheet {}
+                let low = lay_parts(mut inside, mut c, s, g, m, inner, x, end, top + h + z.apart, mut n)
+                if open { out.lay(move inside, 0.0, 0.0); h = low - z.apart - top }
+                y = top + h + z.apart
             }
             .Fold { label, note, open, parts: inner } => {
                 let nth = n.fold
@@ -109,59 +145,185 @@ pub fn lay_parts(mut out: Sheet, mut c: Widths, s: Store, g: Scene, m: Message, 
     y
 }
 
-priv fn knob_w(mut c: Widths, k: Knob, room: f32) -> f32 needs { Meter } {
-    if k.kind == 25 { return 40.0 }
-    if k.kind != 2 { return std.num.min(room, 380.0) }
-    let w = 28.0 + c.of(k.label, 13.5, ui.FACE_SEMIBOLD)
-    if k.emoji.name != "" { w += if k.label == "" { 18.0 } else { 24.0 } }
-    if k.url != "" { w += 20.0 }
-    std.num.min(std.num.max(w, 44.0), room)
+/// Words among parts. Tells how tall they came.
+pub fn lay_words(mut out: Sheet, mut c: Widths, s: Store, g: Scene, text: str, left: f32, right: f32, y: f32, framed: bool) -> f32 needs { Meter } {
+    let z = g.z
+    let all = read_mark(text)
+    let as_ = if framed { z.framed } else { z.body }
+    // The parts keep their own distance, so a heading at an end needs none.
+    let up = if all.len() > 0 && z.theirs { if all[0].shape is .Head(_) { z.head_first } else if all[0].shape is .Item { .. } { z.list_over } else { 0.0 } } else { 0.0 }
+    let down = if all.len() > 0 && z.theirs && all[all.len() - 1].shape is .Head(_) { z.head_under } else { 0.0 }
+    let t = set_mark(s, g, mut c, all, left, right, y + z.over(2.0) - up, as_, "")
+    let h = t.h - up - down
+    out.lay(move t, 0.0, 0.0)
+    h
+}
+
+/// How wide parts would like to be that are only as wide as what is in them.
+pub fn parts_wish(mut c: Widths, s: Store, g: Scene, parts: Vec<Part>, framed: bool) -> f32 needs { Meter } {
+    let z = g.z
+    let most: f32 = 0.0
+    for p in parts {
+        let w = match p {
+            .Say(text) => mark_wish(s, g, mut c, read_mark(text), if framed { z.framed } else { z.body }) + 1.0
+            .Row(all) => { let sum = 0.0 - z.knob_gap; for k in all { sum += knob_w(mut c, z, k, z.frame_w) + z.knob_gap }; sum }
+            .Aside { texts, knob, thumb } => mark_wish(s, g, mut c, read_mark(std.text.join(texts, "\n")), if framed { z.framed } else { z.body }) + 13.0 + if knob is .Some(k) { knob_w(mut c, z, k, z.frame_w) } else if thumb is .Some(p) { z.beside_fit(p, z.aside).0 } else { 0.0 }
+            .Shots(all) => if all.len() == 1 { fit_in(all[0].w, all[0].h, z.frame_w, z.shot_h).0 } else { z.frame_w }
+            .Doc(_) => z.file_w
+            .Rule { .. } => 0.0
+            .Frame { parts: inner, .. } => parts_wish(mut c, s, g, inner, true) + z.frame_x * 2.0
+            .Fold { label, note, parts: inner, .. } => std.num.max(std.num.max(c.of(label, 14.0, ui.FACE_MEDIUM), c.of(note, 12.0, 0)) + 30.0, parts_wish(mut c, s, g, inner, true)) + if framed { 0.0 } else { z.frame_x * 2.0 }
+            .Odd(_) => 420.0
+        }
+        most = std.num.max(most, w)
+    }
+    std.num.min(most, z.frame_w)
+}
+
+priv fn knob_w(mut c: Widths, z: Sizes, k: Knob, room: f32) -> f32 needs { Meter } {
+    if k.kind == 25 { return z.dots_w }
+    if k.kind != 2 { return std.num.min(room, z.list_w) }
+    let w = z.knob_x * 2.0 + c.of(k.label, z.knob, z.knob_face)
+    if k.emoji.name != "" { w += if k.label == "" { z.knob_pic } else { z.knob_pic + z.pic_gap } }
+    if k.url != "" { w += z.out_room }
+    std.num.min(std.num.max(w, z.knob_least), room)
 }
 
 priv fn lay_row(mut out: Sheet, mut c: Widths, s: Store, g: Scene, all: Vec<Knob>, left: f32, right: f32, from: f32, mut n: Tally) -> f32 needs { Meter } {
+    let z = g.z
     let x = left
-    let y = from + 5.0
+    let y = from + z.over(5.0)
+    let h: f32 = 0.0
     for k in all {
-        let w = knob_w(mut c, k, right - left)
-        if x > left && x + w > right { x = left; y += 40.0 }
+        let w = knob_w(mut c, z, k, right - left)
+        if x > left && x + w > right { x = left; y += h + z.under(6.0) }
+        h = if k.kind == 2 || k.kind == 25 { z.knob_h } else { list_tall(mut c, s, g, k, w) }
         lay_knob(mut out, mut c, s, g, k, x, y, w, n.knob)
         n.knob += 1
-        x += w + 7.0
+        x += w + z.knob_gap
     }
-    y + 40.0
+    y + h + z.under(6.0)
 }
 
-priv fn lay_knob(mut out: Sheet, mut c: Widths, s: Store, g: Scene, k: Knob, x: f32, y: f32, w: f32, at: u64) needs { Meter } {
-    let h: f32 = 34.0
+pub fn lay_knob(mut out: Sheet, mut c: Widths, s: Store, g: Scene, k: Knob, x: f32, y: f32, w: f32, at: u64) needs { Meter } {
+    let z = g.z
+    let list = k.kind != 2 && k.kind != 25
+    let h = if list { list_tall(mut c, s, g, k, w) } else { z.knob_h }
+    let radius = z.knob_r
+    let bright = k.kind == 2 && (k.style == 1 || k.style == 3 || k.style == 4)
+    let lit = bright && !k.off
+    let fill: Fill = if z.theirs && k.off { .Dull(if list { 0 } else if bright { k.style } else { 2 }) } else if z.theirs && list { .Well } else if lit { .Push(k.style) } else { .Chip }
+    out.plates.push(Plate { x, y, w, h, radius, fill, edge: true })
     if k.kind == 25 {
-        out.plates.push(Plate { x, y, w, h, radius: 9.0, fill: .Chip })
-        out.pics.push(Shown { x: x + 11.0, y: y + 8.0, w: 18.0, h: 18.0, what: .Icon(.Dots), ink: .Dim })
-        out.spots.push(Spot { x, y, w, h, act: .Press { n: at }, touch: .Glow, radius: 9.0, hint: "More" })
+        let i = z.dots
+        out.pics.push(Shown { x: x + (w - i) * 0.5, y: y + (h - i) * 0.5, w: i, h: i, what: .Icon(.Dots), ink: if z.theirs { .Strong } else { .Dim } })
+        out.spots.push(Spot { x, y, w, h, act: .Press { n: at }, touch: .Glow, radius, hint: "More" })
         return
     }
-    let lit = k.kind == 2 && !k.off && (k.style == 1 || k.style == 3 || k.style == 4)
-    out.plates.push(Plate { x, y, w, h, radius: 9.0, fill: if lit { .Push(k.style) } else { .Chip } })
-    let ink: Ink = if k.off { .Faint } else if lit { .OnFill } else { .Text }
-    if k.kind != 2 {
-        let names: Vec<str> = [o.label.clone() for o in k.choices if o.on]
+    let ink: Ink = if k.off { if z.theirs { .Off } else { .Faint } } else if lit { .OnFill } else { .Strong }
+    if list {
+        if z.theirs && lay_picked(mut out, mut c, s, g, k, x, y, w, h) {
+            if !k.off { out.spots.push(Spot { x, y, w, h, act: .Press { n: at }, touch: .Glow, radius }) }
+            return
+        }
+        let on = [o.clone() for o in k.choices if o.on]
+        let names: Vec<str> = [o.label.clone() for o in on]
         for p in k.picked { names.push(picked_name(s, g.guild, num_in(p))) }
         let now = std.text.join(names, ", ")
-        let text = if now != "" { now.clone() } else if k.label != "" { k.label.clone() } else { "Choose" }
-        out.words.push(Word { x: x + 13.0, y, w: w - 44.0, h, text: c.fit(text, 13.5, 0, w - 48.0), size: 13.5, ink: if now != "" && !k.off { .Text } else { .Dim } })
-        out.pics.push(Shown { x: x + w - 28.0, y: y + 9.0, w: 16.0, h: 16.0, what: .Icon(.Down), ink: .Faint })
+        let text = if now != "" { now.clone() } else if k.label != "" { k.label.clone() } else if z.theirs { "Make a selection" } else { "Choose" }
+        let tx = x + 13.0
+        if z.theirs && on.len() == 1 && on[0].emoji.name != "" { out.pics.push(Shown { x: tx, y: y + (h - 22.0) * 0.5, w: 22.0, h: 22.0, what: .Pic(emoji_pic(on[0].emoji, 22.0, g)), moves: on[0].emoji.animated, pale: k.off }); tx += 30.0 }
+        // Discord's list of own choices is heavier than those one can search in.
+        let face: u8 = if z.theirs && k.kind == 3 { ui.FACE_MEDIUM } else { 0 }
+        out.words.push(Word { x: tx, y, w: x + w - 31.0 - tx, h, text: c.fit(text, z.list, face, x + w - 35.0 - tx), size: z.list, face, ink: if k.off && z.theirs { if now != "" { .Off } else { .HintOff } } else if now != "" && !k.off { .Text } else if k.kind == 3 || !z.theirs { .Dim } else { .Hint } })
+        let i = z.down
+        out.pics.push(Shown { x: x + w - i - z.down_in, y: y + (h - i) * 0.5, w: i, h: i, what: .Icon(.Down), ink: if !z.theirs { .Faint } else if k.off { .Off } else { .Text } })
     } else {
-        let room = w - 28.0
-        let icon = k.emoji.name != ""
-        let tx = x + 14.0
-        if icon {
-            out.pics.push(Shown { x: tx, y: y + 8.0, w: 18.0, h: 18.0, what: .Pic(emoji_pic(k.emoji, 18.0, g)), moves: k.emoji.animated })
-            tx += 24.0
-            room -= 24.0
+        // What is in it stands in the middle, which only shows in a button that is wider than that.
+        let wide = std.num.min(c.of(k.label, z.knob, z.knob_face), w)
+        let pic = k.emoji.name != ""
+        let all = wide + (if pic { if k.label == "" { z.knob_pic } else { z.knob_pic + z.pic_gap } } else { 0.0 }) + if k.url != "" { z.out_room } else { 0.0 }
+        let room = w - z.knob_x * 2.0
+        let tx = x + if z.theirs { std.num.max((w - all) * 0.5, z.knob_x) } else { z.knob_x }
+        if pic {
+            out.pics.push(Shown { x: tx, y: y + (h - z.knob_pic) * 0.5, w: z.knob_pic, h: z.knob_pic, what: .Pic(emoji_pic(k.emoji, z.knob_pic, g)), moves: k.emoji.animated, pale: k.off })
+            tx += z.knob_pic + z.pic_gap
+            room -= z.knob_pic + z.pic_gap
         }
-        if k.url != "" { room -= 20.0; out.pics.push(Shown { x: x + w - 29.0, y: y + 10.0, w: 14.0, h: 14.0, what: .Icon(.Link), ink: .Dim }) }
-        if k.label != "" { out.words.push(Word { x: tx, y, w: room + 2.0, h, text: c.fit(k.label, 13.5, ui.FACE_SEMIBOLD, room + 1.0), size: 13.5, face: ui.FACE_SEMIBOLD, ink }) }
+        if k.url != "" {
+            room -= z.out_room
+            let i = z.out
+            out.pics.push(Shown { x: x + w - i - z.out_in, y: y + (h - i) * 0.5, w: i, h: i, what: .Icon(if z.theirs { .Out } else { .Link }), ink: if z.theirs { ink } else { .Dim } })
+        }
+        if k.label != "" { out.words.push(Word { x: tx, y, w: room + 2.0, h, text: c.fit(k.label, z.knob, z.knob_face, room + 1.0), size: z.knob, face: z.knob_face, ink }) }
     }
-    if !k.off { out.spots.push(Spot { x, y, w, h, act: .Press { n: at }, touch: .Glow, radius: 9.0, hint: if k.url != "" { k.url.clone() } else { "" } }) }
+    if !k.off { out.spots.push(Spot { x, y, w, h, act: .Press { n: at }, touch: .Glow, radius, hint: if k.url != "" { k.url.clone() } else { "" } }) }
+}
+
+/// One of what a list has chosen already, there: on a plate if it may be several.
+struct Taken { name: str, sign: Option<Icon> = .None, face: Option<User> = .None, emoji: Emoji = Emoji {}, x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0 }
+
+priv fn taken(mut c: Widths, s: Store, g: Scene, k: Knob, w: f32) -> Vec<Taken> needs { Meter } {
+    let out: Vec<Taken> = [Taken { name: o.label.clone(), emoji: o.emoji.clone() } for o in k.choices if o.on]
+    for p in k.picked {
+        let id = num_in(p)
+        let name = picked_name(s, g.guild, id)
+        if name.starts_with("#") { out.push(Taken { name: part(name, 1, name.len()), sign: .Some(.Hash) }) }
+        else if name.starts_with("@") { out.push(Taken { name: part(name, 1, name.len()), sign: .Some(.Shield) }) }
+        else { out.push(Taken { name, face: .Some(s.user(id)) }) }
+    }
+    // Where each goes, if they are plates.
+    let own = k.kind == 3
+    let x: f32 = if own { 13.0 } else { 7.0 }
+    let y: f32 = if own { 9.0 } else { 5.0 }
+    let from = x
+    for t in mut out {
+        t.w = std.num.min((if own { c.of(t.name, 16.0, ui.FACE_MEDIUM) + 16.0 } else { c.of(t.name, 14.0, ui.FACE_MEDIUM) + 42.0 }) + if own && t.emoji.name == "" { 0.0 } else { 24.0 }, w - 60.0)
+        if x > from && x + t.w > w - 48.0 { x = from; y += if own { 36.0 } else { 34.0 } }
+        t.x = x
+        t.y = y
+        x += t.w + if own { 4.0 } else { 6.0 }
+    }
+    out
+}
+
+/// How tall a list is: there it grows with what is chosen in it.
+pub fn list_tall(mut c: Widths, s: Store, g: Scene, k: Knob, w: f32) -> f32 needs { Meter } {
+    if !g.z.theirs { return g.z.list_h }
+    let all = taken(mut c, s, g, k, w)
+    if all.len() == 0 { return g.z.list_h }
+    let last = all[all.len() - 1].clone()
+    if k.most < 2 { return if k.kind == 3 { g.z.list_h } else { 42.0 } }
+    if k.kind == 3 { return last.y + 41.0 }
+    // One types behind the last one, and needs room for that.
+    last.y + if last.x + last.w + 66.0 > w - 44.0 { 73.0 } else { 41.0 }
+}
+
+/// What is chosen in a list there. Not for one of its own choices, which stands in it like any word.
+priv fn lay_picked(mut out: Sheet, mut c: Widths, s: Store, g: Scene, k: Knob, x: f32, y: f32, w: f32, h: f32) -> bool needs { Meter } {
+    let all = taken(mut c, s, g, k, w)
+    let many = k.most > 1
+    let own = k.kind == 3
+    if all.len() == 0 || (own && !many) { return false }
+    for t in all {
+        let i: f32 = if many { 16.0 } else { 24.0 }
+        let px = x + if many { t.x + if own { 8.0 } else { 9.0 } } else { 13.0 }
+        let py = if many { y + t.y + (if own { 32.0 } else { 30.0 }) * 0.5 - 8.0 } else { y + (h - 24.0) * 0.5 }
+        if many { out.plates.push(Plate { x: x + t.x, y: y + t.y, w: t.w, h: if own { 32.0 } else { 30.0 }, radius: 4.0, fill: .Chip, edge: !own }) }
+        let pic = true
+        if t.face is .Some(u) { out.pics.push(Shown { x: px, y: py, w: i, h: i, what: .Face(u.clone()) }) }
+        else if t.sign is .Some(n) { out.pics.push(Shown { x: px, y: py, w: i, h: i, what: .Icon(n), ink: .Strong }) }
+        else if t.emoji.name != "" { out.pics.push(Shown { x: px, y: py, w: i, h: i, what: .Pic(emoji_pic(t.emoji, i, g)), moves: t.emoji.animated, pale: k.off }) }
+        else { pic = false }
+        let tx = px + if pic { i + 8.0 } else { 0.0 }
+        let (size, face): (f32, u8) = if !many { (16.0, 0) } else { (if own { 16.0 } else { 14.0 }, ui.FACE_MEDIUM) }
+        let end = if many { x + t.x + t.w - if own { 8.0 } else { 33.0 } } else { x + w - 62.0 }
+        let top = if many { y + t.y } else { y }
+        out.words.push(Word { x: tx, y: top, w: end - tx + 2.0, h: if !many { h } else if own { 32.0 } else { 30.0 }, text: c.fit(t.name, size, face, end - tx + 1.0), size, face, ink: if k.off { .Off } else if many { .Strong } else { .Text } })
+        if !own { out.pics.push(Shown { x: if many { x + t.x + t.w - 25.0 } else { x + w - 47.0 }, y: if many { py } else { y + (h - 16.0) * 0.5 }, w: 16.0, h: 16.0, what: .Icon(.Cross), ink: if many { .Dim } else { .Text } }) }
+    }
+    out.pics.push(Shown { x: x + w - 27.0, y: y + (h - 18.0) * 0.5, w: 18.0, h: 18.0, what: .Icon(.Down), ink: if k.off { .Off } else { .Text } })
+    true
 }
 
 /// Someone, a role or a channel, whichever goes by this id.

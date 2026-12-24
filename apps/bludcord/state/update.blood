@@ -540,6 +540,8 @@ priv fn App.close_top(mut a: App) {
     if a.carry is .Some(_) { a.carry = .None; return }
     if a.under && a.over is .Menu { .. } | .Ask { .. } | .Form { a.over = .Shelf; a.wish(.FocusField); return }
     if a.over is .Menu { .. } && a.behind is .Some(p) { a.over = .View { shots: p.0.clone(), at: p.1 }; a.behind = .None; return }
+    // What was ticked in a menu there is sent once it shuts.
+    if a.drop_at() is .Some(_) && a.shelf.most > 1 && a.shelf.picked.len() >= a.shelf.least && a.drop_changed() { a.take_shelf(); return }
     if !(a.over is .None) { a.over = .None; a.under = false; a.wish(.FocusBox); return }
     if a.hints.len() > 0 && a.hints[0].opt is .Some(i) { a.hint_off = "told $i"; a.suggest(); return }
     if a.hints.len() > 0 { if a.edit.hint() is .Some(h) { a.hint_off = "${h.1}" }; a.hints.clear(); return }
@@ -1149,7 +1151,7 @@ priv fn files_json(files: Vec<str>, veils: Vec<str>) -> str {
 }
 
 /// A file's name as it is sent: Discord covers those whose name says so.
-pub fn sent_name(path: str, veils: Vec<str>) -> str { if veils.contains(path) { "SPOILER_${file_name(path)}" } else { file_name(path) } }
+pub fn sent_name(path: str, veils: Vec<str>) -> str { if veils.contains(path) { "$VEILED${file_name(path)}" } else { file_name(path) } }
 
 /// Shows a message at once, sends it, and keeps what it was made of until it has arrived.
 pub fn App.send_off(mut a: App, move note: Message, move body: str, move out: Outgoing) {

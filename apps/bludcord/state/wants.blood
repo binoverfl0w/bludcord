@@ -161,9 +161,11 @@ priv fn gather(a: App, mut n: Needs) {
         }
         .Form => {
             n.text(a.form.title); n.text(a.form.note)
+            for p in a.form.sheet.pics { if p.what is .Pic(x) { n.pics.push(x.clone()) } }
             for (i, _, _) in a.form.view {
                 let e = a.form.entries[i].clone()
-                n.text(e.label); n.text(e.hint)
+                n.text(e.label); n.text(e.hint); n.text(e.about)
+                for p in e.sheet.pics { if p.what is .Pic(x) { n.pics.push(x.clone()) } }
                 if e.kind is .Tall { n.text(shown_text(e.edit)) }
                 for c in e.chosen { n.text(a.pick_name(e, c)) }
                 if a.form.open == .Some(i) { for c in a.picks(e, a.form.query) { n.text(c.label); n.text(c.note); if c.emoji.name != "" { n.pics.push(emoji_pic(c.emoji, 26.0, n.g)) } } }

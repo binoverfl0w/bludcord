@@ -6,9 +6,9 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
     if a.over is .None { return }
     // Everything behind goes darker for what wants all attention, and a click beside it closes it.
     let seen = a.looking()
-    let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .View { .. } | .Settings | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
+    let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .View { .. } | .Settings | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None && a.drop_at() is .None)
     let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else { 0.55 }
-    let veil = v.style(ui.Style { overlay: true, bg: .Some(if heavy { if s.office && deep < 0.8 { fade(hue(0x000000), if a.over is .Quick { 0.0 } else { 0.4 }) } else { s.fade(hue(0x08070d), deep) } } else { ui.Color.clear() }), fade_enter: heavy })
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(if heavy { if s.office && deep < 0.8 { fade(hue(0x000000), if a.over is .Quick { 0.0 } else { 0.4 }) } else { if s.theirs && deep < 0.8 { fade(hue(0x000000), if s.dark { 0.72 } else { 0.52 }) } else { s.fade(hue(0x08070d), deep) } } } else { ui.Color.clear() }), fade_enter: heavy })
     v.stack("over", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h }, style: veil }) { mut v =>
         tap(mut v, "beside", 0, 0.0, 0.0, a.w, a.h, ui.Style { cursor: .Some(.Default) }, .Close) { mut _ => }
         if a.tray_now() is .Some(_) { draw_reach(a, s, mut v) }
@@ -26,7 +26,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
             .Film => draw_film(a, s, mut v)
             .Settings => draw_settings(a, s, mut v)
             .Ask { title, text, yes, then } => draw_ask(a, s, mut v, title, text, yes, then)
-            .Form => draw_form(a, s, mut v)
+            .Form => if s.theirs { draw_form_there(a, s, mut v) } else { draw_form(a, s, mut v) }
             .Shelf => draw_shelf(a, s, mut v)
             .None => {}
         }
@@ -39,6 +39,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
 /// The look of everything that floats.
 pub fn sheet_style(s: Skin, radius: f32) -> ui.Style {
     if s.office { return ui.Style { bg: .Some(s.card), radius: std.num.min(radius, 8.0), border_w: 1.0, border: .Some(hue(0xe0e0e0)), shadow_blur: 28.0, shadow_dy: 14.0, shadow_alpha: 0.24, fade_enter: true, clip_children: true, cursor: .Some(.Default) } }
+    if s.theirs { return ui.Style { bg: .Some(s.card), radius: std.num.min(radius, 12.0), border_w: 1.0, border: .Some(their_edge(s, .Card, true)), shadow_blur: 24.0, shadow_dy: 12.0, shadow_alpha: 0.24, fade_enter: true, clip_children: true, cursor: .Some(.Default) } }
     ui.Style { bg: .Some(s.card), border_w: 1.0, border: .Some(s.faint), fade_enter: true, clip_children: true, cursor: .Some(.Default) }
 }
 

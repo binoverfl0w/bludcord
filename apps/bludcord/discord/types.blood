@@ -196,7 +196,19 @@ pub struct File {
     /// For a voice message: how long, in milliseconds, and how loud, as Discord writes it.
     pub ms: u64 = 0
     pub wave: str = ""
+    /// How a text begins, where Discord would show that.
+    pub peek: str = ""
 }
+
+/// A file that starts so is covered until someone clicks on it.
+pub const VEILED: str = "SPOILER_"
+pub fn File.is_veiled(f: File) -> bool { f.name.starts_with(VEILED) }
+
+const TEXTS: str = " txt md markdown log csv tsv json jsonc yaml yml toml ini cfg conf xml htm html css scss less js mjs cjs jsx ts tsx py rb rs go java kt kts c h cpp hpp cc cs php lua sh bash zsh ps1 bat sql swift dart r scala ex exs erl hs clj vue svelte blood "
+const PACKS: str = " zip rar 7z tar gz tgz bz2 xz zst "
+priv fn ending(name: str) -> str { let all = name.split("."); if all.len() < 2 { "" } else { std.text.lower(all[all.len() - 1]) } }
+pub fn File.is_text(f: File) -> bool { ending(f.name) != "" && TEXTS.contains(" ${ending(f.name)} ") }
+pub fn File.is_pack(f: File) -> bool { ending(f.name) != "" && PACKS.contains(" ${ending(f.name)} ") }
 
 pub fn File.is_sound(f: File) -> bool { f.mime.starts_with("audio/") }
 pub fn File.is_picture(f: File) -> bool {
@@ -218,6 +230,7 @@ pub struct Picture {
     pub proxy: str = ""
     pub w: u64 = 0
     pub h: u64 = 0
+    pub veiled: bool = false
 }
 
 @derive(Eq, Show, std.Json)
@@ -233,7 +246,11 @@ pub struct Embed {
     pub site: str = ""
     pub author: str = ""
     pub author_url: str = ""
+    pub author_pic: Option<Picture> = .None
     pub footer: str = ""
+    pub foot_pic: Option<Picture> = .None
+    /// The time it says it is from, 0 for none.
+    pub at: i64 = 0
     pub facts: Vec<Fact> = []
     pub image: Option<Picture> = .None
     pub thumb: Option<Picture> = .None
@@ -347,8 +364,8 @@ pub struct Knob {
 pub enum Part {
     Say(str)
     Row(Vec<Knob>)
-    /// Text with a button or a small picture beside it.
-    Aside { text: str, knob: Option<Knob>, thumb: Option<Picture> }
+    /// Texts with a button or a small picture beside them.
+    Aside { texts: Vec<str>, knob: Option<Knob>, thumb: Option<Picture> }
     Shots(Vec<File>)
     Doc(File)
     Rule { line: bool, big: bool }

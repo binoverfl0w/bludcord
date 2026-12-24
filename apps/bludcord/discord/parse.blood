@@ -163,14 +163,22 @@ pub fn jms(n: std.json.DocNode, key: str) -> u64 {
     if s > 0.0 && s < 1.0e9 { (s * 1000.0).to_u64() } else { 0 }
 }
 
+/// The small picture beside a name.
+priv fn icon_of(n: std.json.DocNode) -> Option<Picture> {
+    let url = jstr(n, "icon_url")
+    if url == "" { return .None }
+    .Some(Picture { url, proxy: jstr(n, "proxy_icon_url") })
+}
+
 pub fn embed_of(n: std.json.DocNode) -> Embed {
     let e = Embed {
         kind: jstr(n, "type"), title: jstr(n, "title"), text: jstr(n, "description"), url: jstr(n, "url"), color: jnum(n, "color").to_u32(),
         image: picture_of(n, "image"), thumb: picture_of(n, "thumbnail"),
     }
     if jget(n, "provider") is .Some(p) { e.site = jstr(p, "name") }
-    if jget(n, "author") is .Some(p) { e.author = jstr(p, "name"); e.author_url = jstr(p, "url") }
-    if jget(n, "footer") is .Some(p) { e.footer = jstr(p, "text") }
+    if jget(n, "author") is .Some(p) { e.author = jstr(p, "name"); e.author_url = jstr(p, "url"); e.author_pic = icon_of(p) }
+    if jget(n, "footer") is .Some(p) { e.footer = jstr(p, "text"); e.foot_pic = icon_of(p) }
+    e.at = jtime(n, "timestamp")
     if jget(n, "video") is .Some(p) { e.video = if jstr(p, "proxy_url") != "" { jstr(p, "proxy_url") } else { jstr(p, "url") }; e.video_w = jnum(p, "width"); e.video_h = jnum(p, "height") }
     jeach(n, "fields") { f => e.facts.push(Fact { name: jstr(f, "name"), value: jstr(f, "value"), inline: jbool(f, "inline") }) }
     e
@@ -187,7 +195,7 @@ pub fn each_part(parts: Vec<Part>, body: |view Part| -> ()) {
 /// Everything a message built of parts says, in one text: for copying, quoting and notices.
 priv fn words_of(parts: Vec<Part>, mut out: str) {
     each_part(parts) { p =>
-        let said: Vec<str> = match p { .Say(t) => [t.clone()], .Aside { text, .. } => [text.clone()], .Fold { label, note, .. } => [label.clone(), note.clone()], _ => [] }
+        let said: Vec<str> = match p { .Say(t) => [t.clone()], .Aside { texts, .. } => texts.clone(), .Fold { label, note, .. } => [label.clone(), note.clone()], _ => [] }
         for t in said { if t != "" { if out != "" { out.push("\n") }; out.push(t) } }
     }
 }
@@ -288,22 +296,22 @@ pub fn parts_of(n: std.json.DocNode, key: str, deep: u64) -> Vec<Part> {
                 if row.len() > 0 { out.push(.Row(row)) }
             }
             9 => {
-                let text = ""
-                jeach(c, "components") { t => { if text != "" { text.push("\n") }; text.push(jstr(t, "content")) } }
+                let texts: Vec<str> = []
+                jeach(c, "components") { t => texts.push(jstr(t, "content")) }
                 let knob: Option<Knob> = .None
                 let thumb: Option<Picture> = .None
                 if jget(c, "accessory") is .Some(a) {
-                    if jnum(a, "type") == 11 { thumb = picture_of(a, "media") } else { knob = .Some(knob_of(a)) }
+                    if jnum(a, "type") == 11 { if picture_of(a, "media") is .Some(p) { thumb = .Some(Picture { veiled: jbool(a, "spoiler"), ..p.clone() }) } } else { knob = .Some(knob_of(a)) }
                 }
-                out.push(.Aside { text, knob, thumb })
+                out.push(.Aside { texts, knob, thumb })
             }
             10 => out.push(.Say(jstr(c, "content")))
             12 => {
                 let all: Vec<File> = []
-                jeach(c, "items") { i => all.push(File { name: if jbool(i, "spoiler") { "SPOILER_picture.png" } else { media_of(i, "media", "").name }, ..media_of(i, "media", jstr(i, "description")) }) }
+                jeach(c, "items") { i => all.push(File { name: if jbool(i, "spoiler") { "${VEILED}picture.png" } else { media_of(i, "media", "").name }, ..media_of(i, "media", jstr(i, "description")) }) }
                 out.push(.Shots(all))
             }
-            13 => { let f = media_of(c, "file", ""); out.push(.Doc(File { name: if jstr(c, "name") != "" { jstr(c, "name") } else { f.name.clone() }, size: jnum(c, "size"), w: 0, h: 0, ..f.clone() })) }
+            13 => { let f = media_of(c, "file", ""); out.push(.Doc(File { name: "${if jbool(c, "spoiler") && !f.is_veiled() { VEILED } else { "" }}${if jstr(c, "name") != "" { jstr(c, "name") } else { f.name.clone() }}", size: jnum(c, "size"), w: 0, h: 0, ..f.clone() })) }
             14 => out.push(.Rule { line: jget(c, "divider") is .None || jbool(c, "divider"), big: jnum(c, "spacing") == 2 })
             17 => out.push(.Frame { color: jnum(c, "accent_color").to_u32(), veiled: jbool(c, "spoiler"), parts: parts_of(c, "components", deep + 1) })
             24 => if jget(c, "items") is .Some(all) && all.is_array() {

@@ -8,10 +8,11 @@ pub const OWN_FACES: [(u8, str); 5] = [(19, "regular"), (20, "medium"), (21, "se
 pub const PLAIN: u8 = 128
 
 /// The look things are drawn in, with whether the letters are the program's own.
-pub fn App.look_no(a: App) -> u8 { if a.office() || a.own_letters && a.prefs.letters { a.prefs.skin } else { a.prefs.skin | PLAIN } }
+pub fn App.look_no(a: App) -> u8 { if a.office() || a.theirs() || a.own_letters && a.prefs.letters { a.prefs.skin } else { a.prefs.skin | PLAIN } }
 
 /// The face that stands in for one of the usual ones in a look. Teams has none of middling weight.
 pub fn face_in(look: u8, face: u8) -> u8 {
+    if is_theirs(look) { return their_face(face) }
     if look == OFFICE { return match face { 0 | 1 => 24, 2 => 25, 3 | FACE_TALL => 26, FACE_ITALIC => 27, FACE_BOLD_ITALIC => 28, _ => face } }
     if look >= PLAIN { return face }
     match face { 0 | ui.FACE_LIGHT => 19, 1 => 20, 2 => 21, 3 => 22, ui.FACE_MONO | ui.FACE_TABULAR_MONO => 23, _ => face }

@@ -539,7 +539,7 @@ priv fn draw_knots(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, room: f32) {
             tap_in(mut v, "knot", id, 0.0, y, w, tall, ui.Style { bg: .Some(if id == to { s.fade(s.iris, 0.09) } else { ui.Color.clear() }), hover_bg: .Some(s.fade(if id == to { s.iris } else { s.text }, if id == to { 0.13 } else { 0.04 })) }, .Side(.Pick(id)), { move ev => knot_reply(a, id, move ev) }) { mut v =>
                 if id == to { plate(mut v, 0.0, 0.0, 3.0, tall, 0.0, s.mark()) }
                 draw_sheet(a, s, mut v, a.hit_sheets[i], id, a.hits[i].delivery is .Sending)
-                if first && a.hits[i].is_talk() { face(mut v, a, s, "f", 0, a.hits[i].author, seat(0.0), avatar_top_of(a.hits[i], chain_top(a.hits, i).1), SEAT_W, AVATAR) }
+                if first && a.hits[i].is_talk() { let z = a.sizes(); face(mut v, a, s, "f", 0, a.hits[i].author, z.seat(0.0), z.avatar_top_of(a.hits[i], chain_top(a.hits, i).1), z.seat_w, AVATAR) }
             }
             if near { knob(mut v, s, "go", .Left, w - 40.0, y + 5.0, 26.0, false, "", .Act { id, act: .Jump { channel: a.open, message: id } }) }
         }

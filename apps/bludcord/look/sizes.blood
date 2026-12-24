@@ -1,0 +1,189 @@
+/// How large the things in a message and in a form are and how far apart they stand, in each look. What is laid reads
+/// its numbers here, so that a look is a table and not a second way of laying.
+namespace bludcord
+
+/// Letters of a size, on lines of a height.
+@derive(Copy, Eq, Show)
+pub struct Type { pub size: f32, pub line: f32, pub face: u8 = 0, pub ink: Ink = .Text }
+
+pub const BODY: f32 = 14.5
+pub const LINE: f32 = 21.0
+/// Lines of smaller letters stand as close as those of `BODY` do.
+const LINE_CARD: f32 = 13.5 * LINE / BODY
+const LINE_FACT: f32 = 13.0 * LINE / BODY
+const LINE_FACT_NAME: f32 = 12.5 * LINE / BODY
+
+/// As it stands here it is the program's own; `their_sizes` has Discord's.
+@derive(Copy)
+pub struct Sizes {
+    /// Drawn as Discord does it, where that is not only a matter of size.
+    pub theirs: bool = false
+
+    // ---- words ----
+    pub body: Type = Type { size: BODY, line: LINE }
+    /// In a bot's frame, and in a card.
+    pub framed: Type = Type { size: BODY, line: LINE }
+    pub card: Type = Type { size: 13.5, line: LINE_CARD }
+    /// Of headings, small print and code: what comes to the size around them, and how much of that counts.
+    pub heads: [f32; 3] = [7.0, 4.0, 1.5]
+    pub small: f32 = -2.5
+    pub code: f32 = -1.5
+    pub grows: f32 = 1.0
+    pub head_line: f32 = 1.35
+    pub small_line: f32 = 1.4
+    pub code_line: f32 = 1.45
+    pub head_face: u8 = ui.FACE_BOLD
+    /// Above a heading, above one that begins a message, and below.
+    pub head_over: f32 = 6.0
+    pub head_first: f32 = 0.0
+    pub head_under: f32 = 3.0
+    pub quote_bar: f32 = 3.0
+    pub quote_in: f32 = 13.0
+    pub quote_gap: f32 = 0.0
+    pub quote_ink: Ink = .Text
+    /// A list's sign, the space behind it, how far a list in a list stands in, and between two lines of it.
+    pub sign_w: f32 = 14.0
+    pub sign_gap: f32 = 7.0
+    pub sign_ink: Ink = .Dim
+    pub item_in: f32 = 18.0
+    pub item_gap: f32 = 1.0
+    pub list_over: f32 = 0.0
+    /// A block of code: around the text, and above and below the block.
+    pub code_x: f32 = 12.0
+    pub code_y: f32 = 10.0
+    pub code_over: f32 = 3.0
+    pub code_under: f32 = 6.0
+    pub code_wide: f32 = 1.0
+    /// Code in a line: its share of the size and what comes to that, and what it has beside it.
+    pub bit_on: f32 = 1.0
+    pub bit_by: f32 = -1.0
+    pub bit_fill: Fill = .Bit
+    pub bit_x: f32 = 5.0
+    pub chip_x: f32 = 4.0
+    pub chip_r: f32 = 5.0
+    pub emoji: f32 = 1.5
+    pub code_r: f32 = 9.0
+    pub edited: f32 = 11.0
+    pub jumbo: Type = Type { size: 40.0, line: 46.0 }
+
+    // ---- a message ----
+    /// Above the first one of somebody, and what is left free at the right.
+    pub lead: f32 = 12.0
+    pub right: f32 = 28.0
+    pub seat_x: f32 = 16.0
+    pub seat_w: f32 = 34.0
+    pub seat_gap: f32 = 12.0
+    /// Where the face begins.
+    pub seat_y: f32 = 14.0
+    pub name: Type = Type { size: 14.5, line: LINE, face: ui.FACE_BOLD }
+    pub stamp: f32 = 11.0
+    pub stamp_face: u8 = ui.FACE_REGULAR
+    /// Of the message that is answered.
+    pub note: f32 = 12.0
+    /// Pictures: as large as they get, and their corners. Then one that a link leads to.
+    pub shot_w: f32 = 460.0
+    pub shot_h: f32 = 340.0
+    pub shot_r: f32 = 10.0
+    pub shot_gap: f32 = 5.0
+    pub link_w: f32 = 4_000.0
+    pub link_h: f32 = 320.0
+    pub file_w: f32 = 380.0
+    pub file_h: f32 = 52.0
+    pub file_r: f32 = 11.0
+
+    // ---- a card ----
+    /// Things in a card or a message of parts stand this far apart, whatever they are; 0 for each as it is.
+    pub apart: f32 = 0.0
+    /// A card is as wide as what is in it.
+    pub hugs: bool = false
+    pub card_w: f32 = 440.0
+    pub card_r: f32 = 10.0
+    pub card_left: f32 = 17.0
+    pub card_right: f32 = 14.0
+    pub card_top: f32 = 11.0
+    pub card_foot: f32 = 9.0
+    pub card_under: f32 = 3.0
+    pub site: Type = Type { size: 11.5, line: 16.0, ink: .Dim }
+    pub author: Type = Type { size: 13.0, line: 18.0, face: ui.FACE_SEMIBOLD, ink: .Strong }
+    pub author_pic: f32 = 18.0
+    pub title: Type = Type { size: 14.5, line: 20.0, face: ui.FACE_BOLD, ink: .Strong }
+    pub fact_name: Type = Type { size: 12.5, line: LINE_FACT_NAME, face: ui.FACE_BOLD, ink: .Strong }
+    pub fact: Type = Type { size: 13.0, line: LINE_FACT }
+    pub fact_gap: f32 = 0.0
+    pub foot: Type = Type { size: 11.0, line: 16.0, ink: .Faint }
+    pub foot_pic: f32 = 16.0
+    pub thumb: f32 = 76.0
+    pub thumb_y: f32 = 13.0
+    pub thumb_gap: f32 = 12.0
+    pub thumb_r: f32 = 7.0
+    pub card_shot_w: f32 = 4_000.0
+    pub card_shot_h: f32 = 280.0
+    pub card_shot_r: f32 = 8.0
+
+    // ---- what bots build of ----
+    pub frame_w: f32 = 520.0
+    pub frame_r: f32 = 11.0
+    pub frame_x: f32 = 15.0
+    pub frame_y: f32 = 9.0
+    pub aside: f32 = 76.0
+    pub aside_r: f32 = 8.0
+    /// Between words and the button beside them.
+    pub aside_gap: f32 = 14.0
+    pub gallery_w: f32 = 460.0
+    pub rule: f32 = 12.0
+    pub rule_big: f32 = 22.0
+    pub knob_h: f32 = 34.0
+    pub knob_r: f32 = 9.0
+    pub knob_x: f32 = 14.0
+    pub knob_gap: f32 = 7.0
+    pub knob_least: f32 = 44.0
+    pub knob: f32 = 13.5
+    pub knob_face: u8 = ui.FACE_SEMIBOLD
+    pub knob_pic: f32 = 18.0
+    /// Between a button's emoji and its word.
+    pub pic_gap: f32 = 6.0
+    /// The button with three dots; the sign of a link in a button, how far from its end that is, and what it takes.
+    pub dots_w: f32 = 40.0
+    pub dots: f32 = 18.0
+    pub out: f32 = 14.0
+    pub out_in: f32 = 15.0
+    pub out_room: f32 = 20.0
+    pub list_w: f32 = 380.0
+    pub list_h: f32 = 34.0
+    pub list: f32 = 13.5
+    /// The sign that a list opens downwards.
+    pub down: f32 = 16.0
+    pub down_in: f32 = 12.0
+    pub react_h: f32 = 27.0
+    pub react_r: f32 = 13.5
+
+    // ---- a form ----
+    pub form_w: f32 = 460.0
+    pub form_pad: f32 = 24.0
+    pub field: f32 = 40.0
+    /// What is written in a field, and where in one of several lines it begins, which is at least so tall.
+    pub write: Type = Type { size: 14.0, line: LINE }
+    pub write_x: f32 = 12.0
+    pub write_y: f32 = 9.0
+    pub tall_least: f32 = 81.0
+}
+
+/// How far above and below a thing the next one stands, if each has its own say.
+pub fn Sizes.over(z: Sizes, own: f32) -> f32 { if z.apart > 0.0 { 0.0 } else { own } }
+pub fn Sizes.under(z: Sizes, own: f32) -> f32 { if z.apart > 0.0 { z.apart } else { own } }
+
+pub fn Sizes.field_w(z: Sizes) -> f32 { z.form_w - z.form_pad * 2.0 }
+
+/// A heading, small print or code among words of this size.
+pub fn Sizes.beside(z: Sizes, size: f32, by: f32) -> f32 { size * z.grows + by }
+
+/// Who speaks stands left of the words, as in the text of a play: name and time in a column (`cast` wide), close
+/// against the face, from which a line runs down along all they say. Without a column the name is above the words.
+/// In Teams' look there is no column either, and what is said stands in bubbles.
+pub const BUBBLES: f32 = -1.0
+/// The names end here.
+pub fn cast_end(cast: f32) -> f32 { 8.0 + cast }
+/// Where the face is, that line, and where the words begin.
+pub fn Sizes.seat(z: Sizes, cast: f32) -> f32 { if cast < 0.0 { 36.0 } else if cast == 0.0 { z.seat_x } else { cast_end(cast) + 9.0 } }
+pub fn Sizes.spine(z: Sizes, cast: f32) -> f32 { z.seat(cast) + z.seat_w * 0.5 }
+pub fn Sizes.gutter(z: Sizes, cast: f32) -> f32 { z.seat(cast) + z.seat_w + if cast < 0.0 { 6.0 } else { z.seat_gap } }

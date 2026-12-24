@@ -805,13 +805,14 @@ pub fn App.press(mut a: App, message: u64, n: u64) {
 }
 
 /// Where in the window a button of a message in the open channel ends, to hang something below it.
-priv fn App.below_knob(a: App, message: u64, n: u64) -> Option<(f32, f32)> {
+/// Right below a button or menu of a message, and how wide and tall that is.
+pub fn App.below_knob(a: App, message: u64, n: u64) -> Option<(f32, f32, f32, f32)> {
     let want: Act = .Press { n }
     for r in a.rows {
         let .Some(m) = a.row_message(r) else { continue }
         if m.id != message { continue }
         let .Some(k) = a.laid.get_view(message) else { continue }
-        for s in k.sheet.spots { if s.act == want { return .Some((a.main_x() + s.x, 8.0 + a.log_top() + r.y + s.y + s.h + 4.0)) } }
+        for s in k.sheet.spots { if s.act == want { return .Some((a.main_x() + s.x, 8.0 + a.log_top() + r.y + s.y + s.h + 4.0, s.w, s.h)) } }
     }
     .None
 }
@@ -820,7 +821,7 @@ priv fn App.below_knob(a: App, message: u64, n: u64) -> Option<(f32, f32)> {
 priv fn App.open_steps(mut a: App, message: u64, n: u64, k: Knob) {
     let items: Vec<Item> = [Item { label: k.steps[i].label.clone(), note: k.steps[i].note.clone(), icon: if k.steps[i].url != "" { .Link } else { .Dot }, emoji: k.steps[i].emoji.clone(), hot: k.steps[i].hot, off: k.steps[i].off, head: k.steps[i].head, deed: .Step { message, n, k: i } } for i in 0..k.steps.len()]
     if items.len() == 0 { return }
-    let (x, y) = a.below_knob(message, n) ?? (a.w * 0.5, a.h * 0.3)
+    let (x, y, _, _) = a.below_knob(message, n) ?? (a.w * 0.5, a.h * 0.3, 0.0, 0.0)
     a.menu(x, y, items)
 }
 
@@ -901,7 +902,7 @@ priv fn odd_entry(kind: u64) -> Entry { Entry { kind: .Note, tag: std.num.max(ki
 
 priv fn entry_of(t: std.json.DocNode, label: str, about: str, framed: bool) -> Entry {
     let kind = jnum(t, "type")
-    let e = Entry { key: jstr(t, "custom_id"), label: label.clone(), hint: if about != "" { about.clone() } else { jstr(t, "placeholder") }, tag: kind, framed, needed: if jget(t, "required") is .Some(r) { r.as_bool() ?? true } else { true }, long: jnum(t, "max_length"), short: jnum(t, "min_length") }
+    let e = Entry { key: jstr(t, "custom_id"), label: label.clone(), hint: jstr(t, "placeholder"), about: about.clone(), tag: kind, framed, needed: if jget(t, "required") is .Some(r) { r.as_bool() ?? true } else { true }, long: jnum(t, "max_length"), short: jnum(t, "min_length") }
     match kind {
         4 => { let v = jstr(t, "value"); if jnum(t, "style") == 2 { e.kind = .Tall; e.edit = Edit.of(v) } else { e.text = v } }
         23 => { e.kind = .Flag; e.on = jbool(t, "default"); e.needed = false }
@@ -933,7 +934,7 @@ pub fn App.open_modal(mut a: App, m: Modal) {
     a.pressed.retain { p => p.0 != m.nonce }
     a.form_turn += 1
     let who = if m.who != "" { m.who.clone() } else { a.app_called(m.app) }
-    a.form = Form { title: m.title.clone(), note: if who != "" { "Goes to $who. Tell it no passwords." } else { "Goes to a bot. Tell it no passwords." }, yes: "Send", said: "Sent", turn: a.form_turn, duty: .Modal { app: m.app, id: m.id, channel: if m.channel != 0 { m.channel } else { a.open }, custom: m.custom.clone() }, entries: [e.clone() for e in m.fields] }
+    a.form = Form { title: m.title.clone(), note: if who != "" { "Goes to $who. Tell it no passwords." } else { "Goes to a bot. Tell it no passwords." }, yes: if a.theirs() { "Submit" } else { "Send" }, said: "Sent", turn: a.form_turn, duty: .Modal { app: m.app, id: m.id, channel: if m.channel != 0 { m.channel } else { a.open }, custom: m.custom.clone() }, entries: [e.clone() for e in m.fields] }
     a.over = .Form
     a.slides[Pane.Form.ix()] = 0.0
     a.wish(.FocusField)

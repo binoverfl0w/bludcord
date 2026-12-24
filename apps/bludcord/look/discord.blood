@@ -1,0 +1,171 @@
+/// Discord's own look, for previews: what a bot sends is to be seen there as those who get it will see it. It
+/// reaches as far as bots do: messages, embeds, buttons, lists, the parts of messages, and forms. Colours and sizes
+/// are those Discord's own page has in December 2026 (its style sheets say them), the sizes of forms and of the parts of messages
+/// also those that github.com/jamie5w/discord-ui-mcp has measured there. The letters are Noto Sans, narrowed: Discord's own
+/// may not be passed on, and these are as wide to within a hundredth, so lines break where they do there
+/// (fonts/discord/OFL.txt).
+namespace bludcord
+
+/// What a view that is drawn so carries in `look`. Not among `SKINS`: the rest of the program has no such clothes.
+pub const THEIRS: u8 = 8
+pub const THEIRS_LIGHT: u8 = 9
+
+pub const THEIR_FACES: [(u8, str); 7] = [(32, "discord/regular"), (33, "discord/medium"), (34, "discord/semibold"), (35, "discord/bold"), (36, "discord/italic"), (37, "discord/bolditalic"), (38, "discord/mono")]
+
+/// The name of a look as `--look` takes it.
+pub fn look_named(name: str) -> Option<u8> {
+    match std.text.lower(name) { "" | "discord" | "dark" => .Some(THEIRS), "light" => .Some(THEIRS_LIGHT), "bludcord" | "own" => .Some(0), _ => .None }
+}
+
+pub fn is_theirs(look: u8) -> bool { look == THEIRS || look == THEIRS_LIGHT }
+pub fn App.theirs(a: App) -> bool { is_theirs(a.prefs.skin) }
+
+pub fn their_face(face: u8) -> u8 {
+    match face { 0 | ui.FACE_LIGHT => 32, 1 => 33, 2 => 34, 3 | FACE_TALL => 35, FACE_ITALIC => 36, FACE_BOLD_ITALIC => 37, ui.FACE_MONO | ui.FACE_TABULAR_MONO => 38, _ => face }
+}
+
+/// The grey that lines and quiet plates are a breath of.
+const GREY: u32 = 0x97979f
+const BLURPLE: u32 = 0x5865f2
+/// What one should mind.
+pub const CARE: u32 = 0xf8a300
+
+/// `c` laid over `on`, so much of it, as a browser does.
+pub fn glazed(on: u32, c: u32, much: f32) -> u32 {
+    let out: u32 = 0
+    for by in [16u32, 8, 0] { out |= std.num.min(((((c >> by) & 255).to_f32() * much + ((on >> by) & 255).to_f32() * (1.0 - much)) + 0.5).to_u32(), 255) << by }
+    out
+}
+
+priv fn ground_of(dark: bool, on_card: bool) -> u32 { if on_card { if dark { 0x242429 } else { 0xffffff } } else if dark { 0x1a1a1e } else { 0xfbfbfb } }
+
+pub fn their_skin(dark: bool) -> Skin {
+    let ground = ground_of(dark, false)
+    let card = ground_of(dark, true)
+    if dark {
+        Skin { dark: true, theirs: true, back: hue(ground), ground: hue(ground), card: hue(card), raise: hue(glazed(card, GREY, 0.122)), line: hue(glazed(card, GREY, 0.2)), faint: hue(0x96979e), dim: hue(0xabacb2), text: hue(0xefeff1),
+            love: hue(0xf87e7a), gold: hue(0xea9800), rose: hue(0xefeff1), pine: hue(0x008545), foam: hue(0x73c48b), iris: hue(BLURPLE), link: hue(0x4d96ee), lead: hue(BLURPLE) }
+    } else {
+        Skin { dark: false, theirs: true, back: hue(ground), ground: hue(ground), card: hue(card), raise: hue(glazed(card, GREY, 0.122)), line: hue(glazed(card, GREY, 0.4)), faint: hue(0x6c6d76), dim: hue(0x595a63), text: hue(0x2e2e34),
+            love: hue(0xb92733), gold: hue(0x945300), rose: hue(0x2e2e34), pine: hue(0x008545), foam: hue(0x006734), iris: hue(BLURPLE), link: hue(0x006dd4), lead: hue(BLURPLE) }
+    }
+}
+
+pub fn their_ink(s: Skin, i: Ink) -> ui.Color {
+    let d = s.dark
+    match i {
+        .Strong => hue(if d { 0xfbfbfb } else { 0x28282d }), .When => hue(if d { 0x81828a } else { 0x70717a }), .Mention | .Called => hue(if d { 0xa9bbff } else { 0x2e3c88 })
+        .OnFill | .Bright => hue(0xffffff), .Bad => s.love, .Good => s.foam, .Hint => hue(if d { 0x8f9097 } else { 0x696a73 })
+        .Off => s.fade(s.text, 0.5), .HintOff => s.fade(their_ink(s, .Hint), 0.5)
+        .Word => hue(if d { 0xff9691 } else { 0xa9232e }), .Quoted => hue(if d { 0x73c48b } else { 0x006734 }), .Number => hue(if d { 0xefa275 } else { 0x963b03 }), .Note => hue(if d { 0x999aa1 } else { 0x696a73 })
+        .Call => hue(if d { 0x9db0ff } else { 0x404eb1 }), .Key => hue(if d { 0x82b7f8 } else { 0x0158ab }), .Given => hue(if d { 0xe4e4e6 } else { 0x36373e }), .Shell(n) => hue(shell_of(n, d))
+        .Text => s.text, .Dim => s.dim, .Faint => s.faint, .Link => s.link, .Hue(c) => hue(c)
+    }
+}
+
+/// `on_card` when it lies on a card and not on the ground.
+pub fn their_fill(s: Skin, f: Fill, on_card: bool) -> ui.Color {
+    let d = s.dark
+    let on = ground_of(d, on_card)
+    match f {
+        .Card => s.card, .Said | .Mine => s.card
+        .Chip | .Rest => hue(glazed(on, GREY, 0.122)), .Bit => hue(glazed(on, GREY, 0.161)), .Code => hue(glazed(on, BLURPLE, if d { 0.078 } else { 0.039 }))
+        .Well => hue(glazed(on, 0x000000, if d { 0.122 } else { 0.02 }))
+        .ChipMine => hue(glazed(on, BLURPLE, 0.15)), .Mention => hue(glazed(on, BLURPLE, 0.239))
+        .Quote => hue(if d { 0x474851 } else { 0xc5c6ca }), .Line => hue(glazed(on, GREY, if d { 0.2 } else { 0.24 })), .Veil => hue(if d { 0x666770 } else { 0x8f9097 })
+        .Bar(c) => hue(if c == 0 { glazed(ground_of(d, true), GREY, if d { 0.2 } else { 0.4 }) } else { c })
+        .Push(k) => hue(push_of(k)), .Dull(k) => hue(glazed(on, if k == 0 { glazed(on, 0x000000, if d { 0.122 } else { 0.02 }) } else if k == 2 || k == 5 { glazed(on, GREY, 0.122) } else { push_of(k) }, 0.5))
+        // These lie on a plate of code.
+        .Stain(came) => hue(glazed(glazed(on, BLURPLE, if d { 0.078 } else { 0.039 }), if came { 0x008545 } else { 0xd22d39 }, 0.122)), .Shell(n) => hue(shell_of(n, d))
+        .Paper => hue(0xd3d6fd), .Care => hue(glazed(on, CARE, 0.078)), .Hole => hue(on), .Dab => hue(0xffffff), .Tag | .ShareMine => hue(BLURPLE), .Stamp | .New => hue(0xd22d39), .Share | .Wave => s.faint
+    }
+}
+
+/// What a terminal calls black, red, green, yellow, blue, magenta, cyan and white.
+priv fn shell_of(n: u8, dark: bool) -> u32 {
+    let all: [u32; 8] = if dark { [0x000000, 0xde464a, 0x1b8d4d, 0xb36c00, 0x1a7ce6, 0xd53fae, 0x008995, 0xb6b7bc] } else { [0x000000, 0xe75858, 0x399b5d, 0xc07600, 0x3789ea, 0xe444bb, 0x0098a3, 0xb6b7bc] }
+    all[std.num.min(n.to_u64(), 7)]
+}
+
+priv fn push_of(k: u64) -> u32 { match k { 3 => 0x008545, 4 => 0xd22d39, _ => BLURPLE } }
+
+/// The thin line around it.
+pub fn their_edge(s: Skin, f: Fill, on_card: bool) -> ui.Color {
+    let d = s.dark
+    let on = ground_of(d, on_card)
+    hue(match f {
+        .Card => glazed(ground_of(d, true), GREY, if d { 0.122 } else { 0.278 }), .Push(k) => glazed(push_of(k), 0xffffff, 0.078)
+        .Chip => glazed(glazed(on, GREY, 0.122), GREY, if d { 0.039 } else { 0.2 }), .ChipMine => BLURPLE, .Care => glazed(on, CARE, 0.32), .Hole => if d { 0x76777e } else { 0x8f9097 }
+        .Dull(0) => glazed(on, GREY, if d { 0.1 } else { 0.2 })
+        .Dull(k) => if k == 2 || k == 5 { glazed(on, GREY, if d { 0.08 } else { 0.16 }) } else { glazed(on, glazed(push_of(k), 0xffffff, 0.078), 0.5) }
+        _ => glazed(on, GREY, if d { 0.2 } else { 0.4 })
+    })
+}
+
+pub fn their_sizes() -> Sizes {
+    Sizes {
+        theirs: true
+        body: Type { size: 16.0, line: 22.0 }, framed: Type { size: 14.0, line: 19.25 }, card: Type { size: 14.0, line: 18.0 }
+        heads: [24.0, 20.0, 16.0], small: 14.0, code: 14.0, grows: 0.0, head_line: 1.375, small_line: 1.375, code_line: 18.0 / 14.0, head_face: ui.FACE_SEMIBOLD
+        head_over: 16.0, head_first: 8.0, head_under: 8.0, quote_bar: 4.0, quote_in: 16.0, quote_gap: 4.0, quote_ink: .Dim
+        sign_w: 6.0, sign_gap: 10.0, sign_ink: .Text, item_in: 16.0, item_gap: 4.0, list_over: 4.0
+        code_x: 8.0, code_y: 8.0, code_over: 6.0, code_under: 0.0, code_wide: 0.9, bit_on: 0.85, bit_by: 0.0, bit_x: 3.5, bit_fill: .Code, chip_x: 2.0, chip_r: 3.0, emoji: 1.375, code_r: 4.0, edited: 10.0, jumbo: Type { size: 48.0, line: 48.0 }
+        lead: 19.0, right: 24.0, seat_w: 40.0, seat_gap: 16.0, seat_y: 21.0, name: Type { size: 16.0, line: 22.0, face: ui.FACE_MEDIUM }, note: 14.0, stamp: 12.0, stamp_face: ui.FACE_MEDIUM
+        shot_w: 550.0, shot_h: 350.0, shot_r: 8.0, shot_gap: 4.0, link_w: 550.0, link_h: 350.0, file_w: 432.0, file_h: 74.0, file_r: 8.0
+        apart: 8.0, hugs: true, card_w: 521.0, card_r: 4.0, card_left: 16.0, card_right: 17.0, card_foot: 9.0
+        card_under: 4.0, site: Type { size: 12.0, line: 16.0, ink: .Dim }, author: Type { size: 14.0, line: 22.0, face: ui.FACE_SEMIBOLD, ink: .Strong }, author_pic: 24.0, title: Type { size: 16.0, line: 22.0, face: ui.FACE_SEMIBOLD, ink: .Strong }
+        fact_name: Type { size: 14.0, line: 18.0, face: ui.FACE_SEMIBOLD, ink: .Strong }, fact: Type { size: 14.0, line: 18.0 }, fact_gap: 2.0, foot: Type { size: 12.0, line: 16.0, face: ui.FACE_MEDIUM }, foot_pic: 20.0
+        thumb: 80.0, thumb_y: 11.0, thumb_gap: 16.0, thumb_r: 4.0, card_shot_w: 400.0, card_shot_h: 300.0, card_shot_r: 4.0
+        frame_w: 600.0, frame_r: 8.0, frame_x: 17.0, frame_y: 17.0, aside: 85.0, aside_gap: 12.0, gallery_w: 600.0, rule: 1.0, rule_big: 17.0
+        knob_h: 32.0, knob_r: 8.0, knob_x: 12.0, knob_gap: 8.0, knob_least: 60.0, knob: 14.0, knob_face: ui.FACE_MEDIUM, knob_pic: 19.0, pic_gap: 4.0, dots_w: 32.0, dots: 16.0, out: 16.0, out_in: 12.0, out_room: 24.0, list_w: 400.0, list_h: 40.0, list: 16.0, down: 18.0, down_in: 9.0
+        react_h: 30.0, react_r: 8.0
+        form_w: 480.0, form_pad: 25.0, write: Type { size: 16.0, line: 21.0 }, write_x: 11.0, write_y: 13.0, tall_least: 90.0
+    }
+}
+
+/// The ground of a message that only the user sees, or, `called`, that names them, with a line at its left.
+pub fn their_tint(s: Skin, mut v: ui.View<Msg>, called: bool, from: f32, w: f32, h: f32) {
+    let on = ground_of(s.dark, false)
+    plate(mut v, 0.0, from, w, h - from, 0.0, hue(if called { glazed(on, CARE, 0.078) } else { glazed(on, BLURPLE, 0.05) }))
+    plate(mut v, 0.0, from, 2.0, h - from, 0.0, if called { s.gold } else { hue(BLURPLE) })
+}
+
+/// How `<t:…>` is written there, for someone in America: what most bots are looked at with.
+pub fn told_there(ms: i64, style: str, now: i64, zone: i64) -> str {
+    let d = day_of(ms, zone)
+    let half = if d.hour < 12 { "AM" } else { "PM" }
+    let least = "${if d.hour % 12 == 0 { 12 } else { d.hour % 12 }}:${two(d.minute)}"
+    let whole = "$least:${two((ms / 1000 % 60 + 60) % 60)} $half"
+    least = "$least $half"
+    let month = MONTHS[(d.month - 1).to_u64()].clone()
+    let short = "${two(d.month)}/${two(d.day)}/${d.year}"
+    match style {
+        "t" => least, "T" => whole, "d" => short, "D" => "$month ${d.day}, ${d.year}", "s" => "$short, $least", "S" => "$short, $whole"
+        "F" => "${WEEK[d.week.to_u64()]}, $month ${d.day}, ${d.year} at $least", "R" => relative(ms, now), _ => "$month ${d.day}, ${d.year} at $least"
+    }
+}
+
+/// When a message was written, and when it says itself that it is from.
+pub fn stamp_there(ms: i64, now: i64, zone: i64) -> str {
+    match day_of(now, zone).number - day_of(ms, zone).number { 0 => told_there(ms, "t", now, zone), 1 => "Yesterday at ${told_there(ms, "t", now, zone)}", _ => told_there(ms, "s", now, zone) }
+}
+
+/// How large a file is.
+pub fn size_there(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes bytes" }
+    let k = bytes.to_f64() / 1024.0
+    if k < 1024.0 { "${std.text.fmt_f64_fixed(k, 2)} KB" } else if k < 1_048_576.0 { "${std.text.fmt_f64_fixed(k / 1024.0, 2)} MB" } else { "${std.text.fmt_f64_fixed(k / 1_048_576.0, 2)} GB" }
+}
+
+test "a bot's times are written as Discord writes them" {
+    let at: i64 = 1_700_000_000_000
+    assert told_there(at, "f", at, 0) == "November 14, 2023 at 10:13 PM" && told_there(at, "F", at, 0) == "Tuesday, November 14, 2023 at 10:13 PM"
+    assert told_there(at, "T", at, 0) == "10:13:20 PM" && told_there(at, "d", at, 0) == "11/14/2023" && told_there(0, "t", at, 0) == "12:00 AM"
+    assert stamp_there(at, at + 60_000, 0) == "10:13 PM" && stamp_there(at, at + 86_400_000, 0) == "Yesterday at 10:13 PM"
+    assert told_there(1_765_000_000_000, "d", at, 0) == "12/06/2025" && size_there(51) == "51 bytes" && size_there(3002) == "2.93 KB"
+}
+
+test "what lies over something is mixed as a browser mixes it" {
+    assert glazed(0x000000, 0xffffff, 0.5) == 0x808080 && glazed(0x1a1a1e, 0x97979f, 0.0) == 0x1a1a1e
+    assert look_named("Light") == .Some(THEIRS_LIGHT) && look_named("discord") == .Some(THEIRS) && look_named("x") == .None
+}

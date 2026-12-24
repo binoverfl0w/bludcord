@@ -40,11 +40,24 @@ pub enum Ink {
     Quoted
     Number
     Note
+    /// In code: what is called, what a value is filed under, and `true`, `null` and the like.
+    Call
+    Key
+    Given
+    /// One of a terminal's eight colours.
+    Shell(u8)
     OnFill
     /// On a dark plate, whatever the skin.
     Bright
     /// The user's own name, called.
     Called
+    /// Names and headings, where they are brighter than the rest, when something was said, what a field says while it
+    /// is empty, and what cannot be used now.
+    Strong
+    When
+    Hint
+    Off
+    HintOff
 }
 
 @derive(Copy, Eq, Show)
@@ -61,6 +74,12 @@ pub enum Fill {
     Card
     Quote
     Bar(u32)
+    /// The sheet that stands for a file.
+    Paper
+    /// What one should mind; what is not ticked; the dot in what is.
+    Care
+    Hole
+    Dab
     Mention
     Veil
     Tag
@@ -68,9 +87,16 @@ pub enum Fill {
     ShareMine
     /// A bot's button: 1 the main one, 3 good, 4 bad.
     Push(u64)
+    /// One that cannot be pressed, in Discord's look.
+    Dull(u64)
+    /// What something is chosen or written in, there.
+    Well
     Wave
     Line
     New
+    /// Behind a line of code that came or went, and behind what a terminal shows on a colour.
+    Stain(bool)
+    Shell(u8)
     /// Around what someone says, and around the user's own.
     Said
     Mine
@@ -124,12 +150,15 @@ pub struct Word {
 }
 
 @derive(Copy, Eq, Show)
-pub struct Plate { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub radius: f32 = 0.0, pub fill: Fill, pub veil: u32 = 0 }
+pub struct Plate { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub radius: f32 = 0.0, pub fill: Fill, pub veil: u32 = 0
+    /// With a thin line around it, in looks that have one; and whether it lies on a card.
+    pub edge: bool = false, pub on_card: bool = false }
 
 /// `Disc` is dark, for a sign that lies on a picture.
-pub enum Mark { Pic(Pic), Icon(Icon), Disc }
+/// `Face` is somebody of whom only the name is known.
+pub enum Mark { Pic(Pic), Icon(Icon), Disc, Face(User) }
 
-pub struct Shown { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub radius: f32 = 0.0, pub what: Mark, pub veil: u32 = 0, pub ink: Ink = .Dim, pub moves: bool = false, pub film: str = "" }
+pub struct Shown { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub radius: f32 = 0.0, pub what: Mark, pub veil: u32 = 0, pub ink: Ink = .Dim, pub moves: bool = false, pub film: str = "", pub pale: bool = false }
 
 @derive(Copy, Eq, Show)
 pub enum Touch { Plain, Under, Glow }
@@ -200,6 +229,8 @@ pub struct Setter {
     pub lh: f32
     /// The index in `words` where the current line began.
     line: u64 = 0
+    /// What was left free below the last paragraph.
+    under: f32 = 0.0
 }
 
 pub fn Setter.new(left: f32, right: f32, y: f32, lh: f32) -> Setter { Setter { left, right, x: left, y, lh } }
@@ -216,7 +247,11 @@ pub fn Setter.close(mut t: Setter, gap: f32) {
     if t.sheet.words.len() > 0 { let i = t.sheet.words.len() - 1; t.sheet.words[i].ends = true }
     t.turn()
     t.y += gap
+    t.under = gap
 }
+
+/// Leaves room above what comes next. In Discord's look what was left below the last thing counts towards it.
+priv fn Setter.leave(mut t: Setter, z: Sizes, gap: f32) { t.y += if z.theirs { std.num.max(gap - t.under, 0.0) } else { gap } }
 
 priv fn Setter.place(mut t: Setter, text: str, w: f32, k: Hand) {
     let n = t.sheet.words.len()
@@ -306,6 +341,14 @@ pub fn Sheet.lay(mut s: Sheet, move o: Sheet, dx: f32, dy: f32) {
     for p in o.spots { s.spots.push(Spot { x: p.x + dx, y: p.y + dy, ..p.clone() }) }
 }
 
+/// Covers all of it until spoiler `n` is opened.
+pub fn Sheet.hide(mut s: Sheet, n: u32) {
+    for p in mut s.plates { p.veil = n }
+    for p in mut s.pics { p.veil = n }
+    for w in mut s.words { w.veil = n }
+    for p in mut s.spots { p.veil = n }
+}
+
 // ---- Markdown onto a sheet ----
 
 /// What a text needs to know to be set.
@@ -320,15 +363,13 @@ pub struct Scene {
     pub cast: f32 = 0.0
     /// Nothing is there but the messages.
     pub bare: bool = false
+    /// How large everything is.
+    pub z: Sizes = Sizes {}
 }
-
-pub const BODY: f32 = 14.5
-pub const LINE: f32 = 21.0
 
 priv fn face_of(l: Look, base: u8) -> u8 {
     if l.code { return ui.FACE_MONO }
-    let bold = l.bold || base == ui.FACE_BOLD
-    if l.italic { if bold { FACE_BOLD_ITALIC } else { FACE_ITALIC } } else if bold { ui.FACE_BOLD } else { base }
+    if l.italic { if l.bold || base == ui.FACE_BOLD || base == ui.FACE_SEMIBOLD { FACE_BOLD_ITALIC } else { FACE_ITALIC } } else if l.bold { ui.FACE_BOLD } else { base }
 }
 
 pub fn px(at: f32, scale: f32) -> u32 { std.num.max((at * scale + 0.5).to_u32(), 1) }
@@ -342,38 +383,44 @@ pub fn emoji_pic(e: Emoji, size: f32, g: Scene) -> Pic {
 }
 
 /// Sets Markdown between `left` and `right` from `y` down. Returns the sheet, as high as it came.
-pub fn set_mark(s: Store, g: Scene, mut c: Widths, blocks: Vec<Block>, left: f32, right: f32, y: f32, size: f32, tail: str) -> Sheet needs { Meter } {
-    let jumbo = { let n = only_emoji(blocks); n > 0 && n <= 27 && size == BODY }
-    let t = Setter.new(left, right, y, size * LINE / BODY)
+pub fn set_mark(s: Store, g: Scene, mut c: Widths, blocks: Vec<Block>, left: f32, right: f32, y: f32, as_: Type, tail: str) -> Sheet needs { Meter } {
+    let jumbo = { let n = only_emoji(blocks); n > 0 && n <= 27 && as_ == g.z.body }
+    let z = g.z
+    let size = as_.size
+    let t = Setter.new(left, right, y, as_.line)
     t.flat = g.cast < 0.0
     let in_quote = false
     let quote_from: f32 = 0.0
     for at in 0..blocks.len() {
         let b = blocks[at].clone()
-        if in_quote && !b.quoted { t.sheet.plates.push(Plate { x: left, y: quote_from, w: 3.0, h: t.y - quote_from, radius: 1.5, fill: .Quote }); in_quote = false }
-        if b.quoted && !in_quote { in_quote = true; quote_from = t.y }
-        let from = left + if b.quoted { 13.0 } else { 0.0 }
-        let base = Hand { size, body: true }
-        t.lh = size * LINE / BODY
+        if in_quote && !b.quoted { t.bar(z, left, quote_from); in_quote = false }
+        if b.quoted && !in_quote { in_quote = true; t.leave(z, z.quote_gap); quote_from = t.y }
+        let from = left + if b.quoted { z.quote_in } else { 0.0 }
+        let base = Hand { size, face: as_.face, ink: if b.quoted { z.quote_ink } else { as_.ink }, body: true }
+        t.lh = as_.line
         match b.shape {
-            .Body => if jumbo { t.lh = 46.0 }
+            .Body => if jumbo { t.lh = z.jumbo.line }
             .Head(n) => {
-                if t.y > y { t.y += 6.0 }
-                base = Hand { size: size + match n { 1 => 7.0, 2 => 4.0, _ => 1.5 }, face: ui.FACE_BOLD, ..base }
-                t.lh = base.size * 1.35
+                t.leave(z, if t.y > y { z.head_over } else { z.head_first })
+                base = Hand { size: z.beside(size, z.heads[std.num.min(std.num.max(n.to_u64(), 1), 3) - 1]), face: z.head_face, ink: .Strong, ..base }
+                t.lh = base.size * z.head_line
             }
-            .Small => { base = Hand { size: size - 2.5, ink: .Dim, ..base }; t.lh = base.size * 1.4 }
-            .Item { mark, deep } => {
-                let x = from + deep.to_f32() * 18.0
+            .Small => { base = Hand { size: z.beside(size, z.small), ink: .Dim, ..base }; t.lh = base.size * z.small_line }
+            .Item { mark: own, deep } => {
+                if at == 0 || !(blocks[at - 1].shape is .Item { .. }) { t.leave(z, z.list_over) }
+                let mark = if z.theirs { sign_there(blocks, at) } else { own.clone() }
+                let x = from + deep.to_f32() * z.item_in
                 let w = c.of(mark, size, 0)
-                t.sheet.words.push(Word { x: x + std.num.max(14.0 - w, 0.0), y: t.y, w, h: t.lh, text: mark.clone(), size, ink: .Dim, body: true })
-                from = x + std.num.max(14.0, w) + 7.0
+                t.sheet.words.push(Word { x: x + std.num.max(z.sign_w - w, 0.0), y: t.y, w, h: t.lh, text: mark.clone(), size, ink: z.sign_ink, body: true })
+                from = x + std.num.max(z.sign_w + z.sign_gap, w + 7.0)
             }
             .Code { lang } => {
-                let code = code_sheet(mut c, b.spans, lang, g.guild == HOME_OF_BLOOD, right - from, size - 1.5)
+                let code = code_sheet(mut c, b.spans, lang, g.guild == HOME_OF_BLOOD, (right - from) * z.code_wide, z, z.beside(size, z.code))
                 let tall = code.h
-                t.sheet.lay(move code, from, t.y + 3.0)
-                t.y += tall + 9.0
+                t.leave(z, z.code_over)
+                t.sheet.lay(move code, from, t.y)
+                t.y += tall + z.code_under
+                t.under = z.code_under
                 t.line = t.sheet.words.len()
                 continue
             }
@@ -381,36 +428,61 @@ pub fn set_mark(s: Store, g: Scene, mut c: Widths, blocks: Vec<Block>, left: f32
         t.left = from
         t.x = from
         t.line = t.sheet.words.len()
-        for sp in b.spans { t.span(mut c, s, g, sp, base, if jumbo { 40.0 } else { base.size * 1.5 }) }
+        for sp in b.spans { t.span(mut c, s, g, sp, base, if jumbo { z.jumbo.size } else { base.size * z.emoji }) }
         if at + 1 == blocks.len() && tail != "" {
-            let k = Hand { size: 11.0, ink: .Faint }
-            let w = c.of(tail, 11.0, 0)
+            let k = Hand { size: z.edited, ink: .When }
+            let w = c.of(tail, k.size, 0)
             t.room(w + 5.0)
             t.x += if t.x > t.left { 5.0 } else { 0.0 }
             t.text(mut c, tail, k)
         }
-        t.close(if b.shape is .Head(_) { 3.0 } else if b.shape is .Item { .. } { 1.0 } else { 0.0 })
+        t.close(if b.shape is .Head(_) { z.head_under } else if b.shape is .Item { .. } { z.item_gap } else { 0.0 })
     }
-    if in_quote { t.sheet.plates.push(Plate { x: left, y: quote_from, w: 3.0, h: t.y - quote_from, radius: 1.5, fill: .Quote }) }
+    if in_quote { t.bar(z, left, quote_from) }
     t.sheet.h = t.y - y
     t.sheet.clone()
 }
 
+/// The line beside what is quoted, down to where it has come.
+priv fn Setter.bar(mut t: Setter, z: Sizes, x: f32, from: f32) {
+    t.sheet.plates.push(Plate { x, y: from, w: z.quote_bar, h: t.y - from, radius: z.quote_bar * 0.5, fill: .Quote })
+    t.y += z.quote_gap
+    t.under = z.quote_gap
+}
+
+/// A list is numbered or not as it began, whatever its later lines say, and it counts on from its first number.
+priv fn sign_there(blocks: Vec<Block>, at: u64) -> str {
+    let .Item { mark: own, deep } = blocks[at].shape else { return "" }
+    let first = own.clone()
+    let nth: u64 = 0
+    let i = at
+    while i > 0 {
+        i -= 1
+        let .Item { mark, deep: d } = blocks[i].shape else { break }
+        if d < deep || blocks[i].quoted != blocks[at].quoted { break }
+        if d == deep { first = mark.clone(); nth += 1 }
+    }
+    if first.ends_with(".") { "${(std.num.parse_u64(first.replace(".", "")) ?? 1) + nth}." } else { first }
+}
+
 /// A mention or the like: words on a tinted plate that can be clicked.
-priv fn Setter.chip(mut t: Setter, mut c: Widths, text: str, k: Hand, fill: Fill, move act: Act) needs { Meter } {
-    let side: f32 = if t.flat { 0.0 } else { 4.0 }
+priv fn Setter.chip(mut t: Setter, mut c: Widths, z: Sizes, text: str, k: Hand, fill: Fill, move act: Act) needs { Meter } {
+    let side: f32 = if t.flat { 0.0 } else { z.chip_x }
     let label = c.fit(text, k.size, k.face, t.right - t.left - 8.0)
     let w = c.of(label, k.size, k.face) + side * 2.0
     t.room(w)
     let x = t.x
     let h = k.size + 6.0
-    t.sheet.plates.push(Plate { x, y: t.y + (t.lh - h) * 0.5, w, h, radius: 5.0, fill, veil: k.veil })
+    t.sheet.plates.push(Plate { x, y: t.y + (t.lh - h) * 0.5, w, h, radius: z.chip_r, fill, veil: k.veil })
     t.x += side
     t.line = t.sheet.words.len()
     t.place(label, w - side * 2.0, k)
     t.x += side
-    if !(act is .None) { t.sheet.spots.push(Spot { x, y: t.y + (t.lh - h) * 0.5, w, h, act: move act, touch: .Glow, radius: 5.0, veil: k.veil }) }
+    if !(act is .None) { t.sheet.spots.push(Spot { x, y: t.y + (t.lh - h) * 0.5, w, h, act: move act, touch: .Glow, radius: z.chip_r, veil: k.veil }) }
 }
+
+/// Makes all its words lead to an address.
+pub fn Sheet.lead(mut k: Sheet, url: str) { for w in k.words { if w.w > 0.0 { k.spots.push(Spot { x: w.x, y: w.y, w: w.w, h: w.h, act: .Open(url.clone()), touch: .Under }) } } }
 
 /// Runs `body`'s words and makes every line they came to lie on clickable.
 pub fn Setter.linked(mut t: Setter, mut c: Widths, text: str, k: Hand, url: str) needs { Meter } {
@@ -433,17 +505,18 @@ priv fn Setter.span(mut t: Setter, mut c: Widths, s: Store, g: Scene, sp: Span, 
     match sp.bit {
         .Text(text) => {
             if l.code {
-                let mono = Hand { size: base.size - 1.0, ..k }
+                let mono = Hand { size: base.size * g.z.bit_on + g.z.bit_by, ..k }
+                let side = g.z.bit_x
                 let from = t.sheet.words.len()
-                t.room(c.of(std.text.trim(text), mono.size, mono.face) + 10.0)
-                t.x += 5.0
+                t.room(c.of(std.text.trim(text), mono.size, mono.face) + side * 2.0)
+                t.x += side
                 t.line = from
                 t.text(mut c, text, mono)
                 for i in from..t.sheet.words.len() {
                     let w = t.sheet.words[i].clone()
-                    t.sheet.plates.push(Plate { x: w.x - 5.0, y: w.y + (t.lh - base.size - 5.0) * 0.5, w: w.w + 10.0, h: base.size + 5.0, radius: 5.0, fill: .Bit, veil: l.veil })
+                    t.sheet.plates.push(Plate { x: w.x - side, y: w.y + (t.lh - base.size - 5.0) * 0.5, w: w.w + side * 2.0, h: base.size + 5.0, radius: 5.0, fill: g.z.bit_fill, veil: l.veil, edge: true })
                 }
-                t.x += 5.0
+                t.x += side
                 t.line = t.sheet.words.len()
             } else if g.guild == HOME_OF_BLOOD {
                 let done: u64 = 0
@@ -456,20 +529,20 @@ priv fn Setter.span(mut t: Setter, mut c: Widths, s: Store, g: Scene, sp: Span, 
             } else { t.text(mut c, text, k) }
         }
         .Link { text, url } => t.linked(mut c, text, Hand { ink: .Link, ..k }, url)
-        .User { id } => t.chip(mut c, "@${s.name_in(g.guild, id)}", Hand { ink: if id == s.me.id { .Called } else { .Mention }, face: ui.FACE_MEDIUM, ..k }, .Mention, .Who { user: id })
+        .User { id } => t.chip(mut c, g.z, "@${s.name_in(g.guild, id)}", Hand { ink: if id == s.me.id { .Called } else { .Mention }, face: ui.FACE_MEDIUM, ..k }, .Mention, .Who { user: id })
         .Role { id } => {
             let name = "deleted role"
             let hue: u32 = 0
             if s.guilds.get_view(g.guild) is .Some(gu) { if gu.role(id) is .Some(r) { name = r.name.clone(); hue = r.color } }
-            t.chip(mut c, "@$name", Hand { ink: if hue != 0 { .Hue(hue) } else { .Mention }, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
+            t.chip(mut c, g.z, "@$name", Hand { ink: if hue != 0 { .Hue(hue) } else { .Mention }, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
         }
         .Room { id } => {
             let known = s.channels.contains(id)
-            t.chip(mut c, if known { "# ${s.title(id)}" } else { "# unknown" }, Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, if known { .Room { id } } else { .None })
+            t.chip(mut c, g.z, if known { "# ${s.title(id)}" } else { "# unknown" }, Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, if known { .Room { id } } else { .None })
         }
-        .Everyone(name) => t.chip(mut c, name, Hand { ink: .Called, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
-        .Command { name, id } => t.chip(mut c, "/$name", Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, .Slash { id, name: name.clone() })
-        .Time { at, style } => t.chip(mut c, told(at, style, g.now, g.zone), k, .Bit, .None)
+        .Everyone(name) => t.chip(mut c, g.z, name, Hand { ink: .Called, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
+        .Command { name, id } => t.chip(mut c, g.z, "/$name", Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, .Slash { id, name: name.clone() })
+        .Time { at, style } => t.chip(mut c, g.z, if g.z.theirs { told_there(at, style, g.now, g.zone) } else { told(at, style, g.now, g.zone) }, k, .Bit, .None)
         .Emoji(e) => {
             t.room(emoji)
             t.sheet.pics.push(Shown { x: t.x, y: t.y + (t.lh - emoji) * 0.5, w: emoji, h: emoji, what: .Pic(emoji_pic(e, emoji, g)), veil: l.veil, moves: e.animated })
@@ -484,40 +557,99 @@ priv fn Setter.span(mut t: Setter, mut c: Widths, s: Store, g: Scene, sp: Span, 
     let _ = line
     for i in first..t.sheet.words.len() {
         let w = t.sheet.words[i].clone()
-        if w.w > 0.0 { t.sheet.spots.push(Spot { x: w.x - 1.0, y: w.y + 1.0, w: w.w + 2.0, h: w.h - 2.0, act: .Reveal { n: l.veil }, radius: 4.0, veil: 0 }) }
+        if w.w <= 0.0 { continue }
+        let n = t.sheet.spots.len()
+        // Words in different letters are under one lid.
+        if n > 0 {
+            let p = t.sheet.spots[n - 1].clone()
+            if p.act == (Act.Reveal { n: l.veil }) && p.y == w.y + 1.0 && (p.x + p.w - w.x).abs() < 3.0 { t.sheet.spots[n - 1].w = w.x + w.w + 1.0 - p.x; continue }
+        }
+        t.sheet.spots.push(Spot { x: w.x - 1.0, y: w.y + 1.0, w: w.w + 2.0, h: w.h - 2.0, act: .Reveal { n: l.veil }, radius: 4.0, veil: 0 })
     }
 }
 
 // ---- code ----
 
+const GIVEN: str = " true false null nil None True False undefined "
 /// What only Blood has.
 const BLOOD_WORDS: str = " needs fails priv provide service test assert loop catch bench comptime inline derive "
 const KEYWORDS: str = " abstract and as async await auto bool boolean break case catch char class const constexpr continue def default defer del delete do double elif else elsif end enum except export extends extern false final finally float fn for from func function global go goto if impl implements import in include inline int interface is lambda let long loop match mod module move mut namespace new nil none None not null nullptr object of operator or package pass private protected pub public raise ref return self Self short signed sizeof static str string struct super switch template then this throw throws trait true True False try type typedef typename typeof union unless unsafe unsigned until use using val var virtual void volatile when where while with yield select insert update set "
 
-priv fn code_sheet(mut c: Widths, spans: Vec<Span>, said: str, home: bool, width: f32, size: f32) -> Sheet needs { Meter } {
+priv fn code_sheet(mut c: Widths, spans: Vec<Span>, said: str, home: bool, width: f32, z: Sizes, size: f32) -> Sheet needs { Meter } {
     let text = ""
     for s in spans { if s.bit is .Text(x) { text.push(x) } }
     let lang = if home && said == "" && reads_like_blood(text) { "blood" } else { said.clone() }
     // On a narrow sheet the text would run under the button that copies it.
-    let t = Setter.new(12.0, width - if width < 420.0 { 32.0 } else { 12.0 }, 10.0, size * 1.45)
-    if lang == "" || lang == "txt" || lang == "text" || lang == "ansi" { t.text(mut c, text, Hand { size, face: ui.FACE_MONO, body: true }) } else { t.colored(mut c, text, lang, size) }
+    let t = Setter.new(z.code_x, width - if width < 420.0 && !z.theirs { 32.0 } else { z.code_x }, z.code_y, size * z.code_line)
+    let k = Hand { size, face: ui.FACE_MONO, body: true }
+    match lang { "" | "txt" | "text" => t.text(mut c, text, k), "ansi" => t.shell(mut c, text, k), "diff" | "patch" => t.changes(mut c, text, k), _ => t.colored(mut c, text, lang, k) }
     t.close(0.0)
-    let out = Sheet { h: t.y + 10.0, plates: [Plate { x: 0.0, y: 0.0, w: width, h: t.y + 10.0, radius: 9.0, fill: .Code }] }
+    let out = Sheet { h: t.y + z.code_y, plates: [Plate { x: 0.0, y: 0.0, w: width, h: t.y + z.code_y, radius: z.code_r, fill: .Code, edge: true }] }
     let h = out.h
     out.lay(t.sheet.clone(), 0.0, 0.0)
+    // There the sign for copying shows only under the mouse.
+    if z.theirs { out.h = h; return out }
     out.pics.push(Shown { x: width - 27.0, y: 7.0, w: 16.0, h: 16.0, what: .Icon(.Copy), ink: .Faint })
     out.spots.push(Spot { x: width - 32.0, y: 2.0, w: 26.0, h: 26.0, act: .Copy(text), touch: .Glow, radius: 7.0, hint: "Copy" })
     out.h = h
     out
 }
 
+/// What a program wrote for a terminal: `ESC[1;31m` and the like say how it goes on.
+priv fn Setter.shell(mut t: Setter, mut c: Widths, text: str, k: Hand) needs { Meter } {
+    let hand = k
+    let ground: Option<u8> = .None
+    let bits = text.split("\u{1b}[")
+    for n in 0..bits.len() {
+        let bit = bits[n].clone()
+        if n > 0 {
+            let b = std.bytes.of_str(bit)
+            let end: u64 = 0
+            while end < b.len() && (std.text.is_ascii_digit(b[end]) || b[end] == ';') { end += 1 }
+            if end < b.len() && b[end] == 'm' { for code in part(bit, 0, end).split(";") { match std.num.parse_u64(code) ?? 0 {
+                0 => { hand = k; ground = .None }
+                4 => hand.under = true
+                x if x >= 30 && x <= 37 => hand.ink = .Shell((x - 30).to_u8())
+                x if x >= 40 && x <= 47 => ground = .Some((x - 40).to_u8())
+                39 => hand.ink = k.ink
+                49 => ground = .None
+                _ => {}
+            } } }
+            bit = part(bit, std.num.min(end + 1, b.len()), b.len())
+        }
+        t.stained(mut c, bit, hand, if ground is .Some(g) { Option<Fill>.Some(.Shell(g)) } else { .None })
+    }
+}
+
+/// Lines that came, went, or say where that was.
+priv fn Setter.changes(mut t: Setter, mut c: Widths, text: str, k: Hand) needs { Meter } {
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let l = lines[i].clone()
+        let end = if i + 1 < lines.len() { "\n" } else { "" }
+        if l.starts_with("@@") || l.starts_with("+++") || l.starts_with("---") { t.text(mut c, "$l$end", Hand { ink: .Note, ..k }) }
+        else if l.starts_with("+") || l.starts_with("!") { t.stained(mut c, l, Hand { ink: .Good, ..k }, .Some(.Stain(true))); t.text(mut c, end, k) }
+        else if l.starts_with("-") { t.stained(mut c, l, Hand { ink: .Bad, ..k }, .Some(.Stain(false))); t.text(mut c, end, k) }
+        else { t.text(mut c, "$l$end", k) }
+    }
+}
+
+priv fn Setter.stained(mut t: Setter, mut c: Widths, text: str, k: Hand, behind: Option<Fill>) needs { Meter } {
+    let from = t.sheet.words.len()
+    if behind is .Some(_) { t.line = from }
+    t.text(mut c, text, k)
+    let .Some(f) = behind else { return }
+    for i in from..t.sheet.words.len() { let w = t.sheet.words[i].clone(); if w.w > 0.0 { t.sheet.plates.push(Plate { x: w.x, y: w.y, w: w.w, h: w.h, fill: f }) } }
+    t.line = t.sheet.words.len()
+}
+
 /// Colours that hold in nearly every language: words, strings, numbers and notes.
-priv fn Setter.colored(mut t: Setter, mut c: Widths, text: str, lang: str, size: f32) needs { Meter } {
+priv fn Setter.colored(mut t: Setter, mut c: Widths, text: str, lang: str, k: Hand) needs { Meter } {
     let b = std.bytes.of_str(text)
     let hash = lang == "py" || lang == "python" || lang == "sh" || lang == "bash" || lang == "rb" || lang == "ruby" || lang == "yaml" || lang == "yml" || lang == "toml" || lang == "nix" || lang == "zsh" || lang == "fish" || lang == "make" || lang == "dockerfile" || lang == "pl"
     let blood = lang == "blood"
     let dash = lang == "lua" || lang == "sql" || lang == "hs" || lang == "haskell"
-    let k = Hand { size, face: ui.FACE_MONO, body: true }
+    let json = lang == "json" || lang == "jsonc" || lang == "json5"
     let i: u64 = 0
     while i < b.len() {
         let from = i
@@ -534,13 +666,14 @@ priv fn Setter.colored(mut t: Setter, mut c: Widths, text: str, lang: str, size:
             while i < b.len() && b[i] != ch && b[i] != '\n' { i += if b[i] == '\\' { 2 } else { 1 } }
             i = std.num.min(i + 1, b.len())
             ink = .Quoted
+            if json { let after = i; while after < b.len() && b[after] == ' ' { after += 1 }; if after < b.len() && b[after] == ':' { ink = .Key } }
         } else if std.text.is_ascii_digit(ch) {
             while i < b.len() && (std.text.is_ascii_alnum(b[i]) || b[i] == '.' || b[i] == '_') { i += 1 }
             ink = .Number
         } else if std.text.is_ascii_alpha(ch) || ch == '_' {
             while i < b.len() && (std.text.is_ascii_alnum(b[i]) || b[i] == '_') { i += 1 }
             let word = part(text, from, i)
-            ink = if KEYWORDS.contains(" $word ") || (blood && BLOOD_WORDS.contains(" $word ")) { .Word } else if blood && ch >= 'A' && ch <= 'Z' { .Number } else if i < b.len() && b[i] == '(' { .Link } else { .Text }
+            ink = if GIVEN.contains(" $word ") { .Given } else if KEYWORDS.contains(" $word ") || (blood && BLOOD_WORDS.contains(" $word ")) { .Word } else if blood && ch >= 'A' && ch <= 'Z' { .Number } else if i < b.len() && b[i] == '(' { .Call } else { .Text }
         } else {
             i += 1
             while i < b.len() && !std.text.is_ascii_alnum(b[i]) && b[i] != '_' && b[i] != '"' && b[i] != '\'' && b[i] != '`' && b[i] != '#' && b[i] != '/' && b[i] != '-' { i += 1 }

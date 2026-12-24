@@ -680,6 +680,7 @@ pub fn audit_words(n: u64) -> str {
 
 /// Works out which of the slips are shown for what is typed, and where each stands.
 pub fn App.sift(mut a: App) {
+    if a.theirs() && a.shelf.stock is .Select { .. } { a.sift_drop(); return }
     let want = std.text.lower(std.text.trim(a.shelf.query))
     // Discord has searched already, and by more than the names.
     if a.shelf.stock is .Gifs { .. } { want = "" }
@@ -750,6 +751,7 @@ pub fn App.step_shelf(mut a: App, by: i64) {
 
 pub fn App.shelf_room(a: App) -> f32 {
     if a.tray_now() is .Some(_) { return a.tray_shelf_room() }
+    if a.drop_at() is .Some(d) { return d.3 - 2.0 }
     let top: f32 = if a.shelf.note != "" { 122.0 } else { 104.0 }
     let foot: f32 = if a.shelf.most > 0 || a.shelf.also.len() > 0 { 58.0 } else { 10.0 }
     std.num.max(std.num.min(a.h - 60.0 - top - foot, SHELF_ROOM), 120.0)

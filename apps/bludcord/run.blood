@@ -181,6 +181,7 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
     // All of them are there from the start, so a look and its letters can be changed at once; a file is
     // only opened when something is written in it.
     for (face, file) in OFFICE_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } }
+    for (face, file) in THEIR_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } }
     a.own_letters = true
     for (face, file) in OWN_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
     let lettered = a.own_letters && a.prefs.letters
@@ -680,6 +681,7 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
     match a.over {
         .Menu { x, y, items } => { let top = y + 6.0; for k in items { if k.label.starts_with(name) { return .Some((x + 90.0, top + item_h(k) * 0.5)) }; top += item_h(k) } }
         .Form => {
+            if a.theirs() { return a.form_spot_there(name) }
             let f = a.form
             let left = (a.w - FORM_W) * 0.5
             let foot = a.form_top() + a.form_room() + 33.0
@@ -698,6 +700,10 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
         }
         .Shelf => {
             let k = a.shelf
+            if a.drop_at() is .Some(d) {
+                for (i, _, y, _, h) in k.view { if k.rows[i].label.starts_with(name) { return .Some((d.0 + 60.0, d.1 + 1.0 + y - a.slides[Pane.Shelf.ix()] + h * 0.5)) } }
+                return .None
+            }
             let left = if a.tray_now() is .Some(_) { a.tray_at().0 } else { (a.w - SHELF_W) * 0.5 }
             let foot = a.shelf_top() + a.shelf_room() + 28.0
             if k.most > 0 && k.yes == name { return .Some((left + SHELF_W - 70.0, foot)) }

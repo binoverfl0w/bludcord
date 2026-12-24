@@ -1,0 +1,157 @@
+namespace bludcord
+
+/// A message as Discord would draw it, 640 wide.
+priv fn there(json: str) -> Sheet {
+    let p = read_preview(json, "Bot", 1767323045678)
+    provide { Meter.Fixed } { let c = Widths {}; lay_message(ready(), Scene { guild: 100, now: 1767323045678, z: their_sizes() }, mut c, p.messages[0], 640.0, Top {}) }
+}
+
+priv fn word_at(s: Sheet, text: str) -> Word { for w in s.words { if w.text.starts_with(text) { return w.clone() } }; Word { x: 0.0, y: -1.0, w: 0.0, h: 0.0, text: "", size: 0.0 } }
+
+test "in Discord's look room below one thing counts for the next" {
+    let s = there("{\"content\":\"# One\\n## Two\\nand\"}")
+    let (one, two, last) = (word_at(s, "One"), word_at(s, "Two"), word_at(s, "and"))
+    assert one.size == 24.0 && two.size == 20.0 && last.size == 16.0
+    assert (two.y - one.y - one.h - 16.0).abs() < 0.1 && (last.y - two.y - two.h - 8.0).abs() < 0.1
+}
+
+test "a list goes on as it began, as Discord has it" {
+    let s = there("{\"content\":\"- a\\n1. b\"}")
+    assert [w.text.clone() for w in s.words if w.text == "•"].len() == 2
+    let n = there("{\"content\":\"3. a\\n- b\\n9. c\"}")
+    assert word_at(n, "4.").y > word_at(n, "3.").y && word_at(n, "5.").y > word_at(n, "4.").y
+}
+
+test "embeds of one address are one card with their pictures" {
+    let one = "{\"url\":\"https://a.b\",\"title\":\"T\",\"image\":{\"url\":\"https://a.b/1.png\"}}"
+    let s = there("{\"embeds\":[$one,$one,$one,$one]}")
+    assert [p for p in s.plates if p.fill is .Card && p.edge].len() == 1 && [p.w for p in s.pics if p.what is .Pic(_)].len() == 4
+    let two = there("{\"embeds\":[$one,{\"title\":\"U\"}]}")
+    assert [p for p in two.plates if p.fill is .Card && p.edge].len() == 2
+}
+
+test "a card says who and when, with their pictures" {
+    let s = there("{\"embeds\":[{\"author\":{\"name\":\"Ana\",\"icon_url\":\"https://a.b/a.png\"},\"footer\":{\"text\":\"Foot\",\"icon_url\":\"https://a.b/f.png\"},\"timestamp\":\"2023-11-14T22:13:20Z\"}]}")
+    assert [p.w for p in s.pics if p.what is .Pic(_)] == [24.0, 20.0]
+    assert word_at(s, "Foot").text.contains("•") && word_at(s, "Foot").text.contains("2023")
+}
+
+test "several pictures share a room" {
+    let z = their_sizes()
+    for n in 2..11 {
+        let all = mosaic(z, n, 550.0, 550.0)
+        assert all.len() == n
+        for (x, _, w, h) in all { assert x >= 0.0 && x + w <= 550.1 && w > 0.0 && h > 0.0 }
+    }
+    // As flat as Discord makes them where there is less room.
+    assert (mosaic(z, 4, 275.0, 550.0)[0].3 - 86.5).abs() < 0.1
+}
+
+test "a room is parted by what each wants" {
+    assert shares([10.0, 10.0], 100.0, 0.0) == [(0.0, 50.0), (50.0, 50.0)]
+    // The modest one has all it wants; the others part the rest.
+    assert shares([10.0, 500.0, 500.0], 110.0, 0.0) == [(0.0, 10.0), (10.0, 50.0), (60.0, 50.0)]
+}
+
+test "hidden words are under one lid, and hidden files under another" {
+    let s = there("{\"content\":\"||a **b** c||\",\"attachments\":[{\"id\":0,\"filename\":\"SPOILER_x.txt\"}]}")
+    assert [p.w for p in s.spots if p.act is .Reveal { .. }].len() == 2
+    let file = word_at(s, "x.txt")
+    assert file.veil == 3000
+}
+
+test "what is chosen in a menu stands in it, and makes it taller" {
+    let menu = "\"type\":3,\"custom_id\":\"m\",\"options\":[{\"label\":\"Apples\",\"value\":\"1\",\"default\":true},{\"label\":\"Pears\",\"value\":\"2\",\"default\":true}]"
+    let s = there("{\"components\":[{\"type\":1,\"components\":[{$menu,\"max_values\":2}]},{\"type\":1,\"components\":[{\"type\":3,\"custom_id\":\"e\",\"options\":[]}]}]}")
+    let wells = [p for p in s.plates if p.fill is .Well]
+    assert wells[0].h == 50.0 && wells[1].h == 40.0 && [p for p in s.plates if p.fill is .Chip].len() == 2
+    assert word_at(s, "Make a selection").text != ""
+}
+
+test "folds in a row share a card" {
+    let fold = "{\"label\":\"More\",\"components\":[{\"type\":10,\"content\":\"in it\"}]}"
+    let s = there("{\"flags\":32768,\"components\":[{\"type\":24,\"items\":[$fold,$fold]}]}")
+    assert [p for p in s.plates if p.fill is .Card].len() == 1 && [p for p in s.plates if p.fill is .Line].len() == 1
+    assert [p.w for p in s.spots if p.act is .Fold { .. }].len() == 2
+}
+
+/// A form in the window, in Discord's look.
+priv fn shown_form(fields: str) -> App {
+    let a = App { w: 640.0, h: 900.0, now: 1767323045678 }
+    provide { Meter.Fixed } { a.look_at(read_preview("{\"title\":\"T\",\"custom_id\":\"f\",\"components\":[$fields]}", "Bot", 1767323045678)); a.arrange() }
+    a
+}
+
+test "a form stands as Discord sets it" {
+    let a = shown_form("{\"type\":10,\"content\":\"**Hi**\"},{\"type\":18,\"label\":\"Name\",\"description\":\"Yours\",\"component\":{\"type\":4,\"custom_id\":\"n\",\"style\":1}},{\"type\":18,\"label\":\"Day\",\"component\":{\"type\":21,\"custom_id\":\"d\",\"options\":[{\"label\":\"Monday\",\"value\":\"m\",\"default\":true},{\"label\":\"Friday\",\"value\":\"f\"}]}}")
+    assert a.form.yes == "Submit" && a.form.view.len() == 3 && a.form.view[1].2 == 40.0
+    // Both days can be seen and clicked; one is on.
+    assert a.form.options.len() == 2 && [p for p in a.form.sheet.plates if p.fill is .Dab].len() == 1
+    assert a.form.sheet.words.len() > 5 && word_at(a.form.sheet, "Yours").text == "Yours"
+    let before: f32 = -1.0
+    for (_, y, h) in a.form.view { assert y > before; before = y + h }
+    assert a.form.tall > before && a.form_spot_there("Friday") is .Some(_)
+    provide { Meter.Fixed } { let _ = a.update(.Pick { n: 2, value: "f" }) }
+    assert a.form.pick("d") == "f"
+}
+
+test "a menu opens below itself, and sends what was ticked when it shuts" {
+    let a = App { w: 640.0, h: 700.0, now: 1767323045678 }
+    provide { Meter.Fixed } {
+        a.look_at(read_preview("{\"content\":\"x\",\"components\":[{\"type\":1,\"components\":[{\"type\":3,\"custom_id\":\"m\",\"max_values\":2,\"options\":[{\"label\":\"A\",\"value\":\"1\"},{\"label\":\"B\",\"value\":\"2\",\"description\":\"b\"}]}]}]}", "Bot", 1767323045678))
+        a.arrange()
+        let id: u64 = 0
+        if a.store.logs.get_cloned(a.open) is .Some(l) { id = l.msgs[0].id }
+        let _ = a.update(.Act { id, act: .Press { n: 0 } })
+        assert a.drop_at() is .Some(d) && d.2 == 400.0 && a.shelf.view.len() == 2 && a.shelf.view[1].4 > a.shelf.view[0].4
+        let _ = a.update(.Slip { n: 1 })
+        assert a.drop_changed()
+        a.wishes.clear()
+        let _ = a.update(.Close)
+        let sent = ""
+        for w in a.wishes { if w is .Mail(j) { sent = j.body.clone() } }
+        assert sent.contains("\"values\":[\"2\"]") && a.over is .None
+    }
+}
+
+test "what an embed is called may have Markdown in it, in either look" {
+    let json = "{\"embeds\":[{\"title\":\"One *two* `three`\",\"url\":\"https://a.b\",\"fields\":[{\"name\":\"**a** rather long name that takes its room\",\"value\":\"1\",\"inline\":true}]}]}"
+    let s = there(json)
+    assert word_at(s, "two").face == FACE_BOLD_ITALIC && word_at(s, "three").face == ui.FACE_MONO && word_at(s, " rather").face == ui.FACE_SEMIBOLD
+    assert [p.w for p in s.spots if p.act == (Act.Open("https://a.b"))].len() >= 3
+    // Bold letters are wider than others, and the name has room for them.
+    let name = word_at(s, " rather")
+    provide { Meter.Fixed } { let c = Widths {}; assert (name.w - c.of(name.text, name.size, name.face)).abs() < 0.1 }
+}
+
+test "code from a terminal and changes have their colours" {
+    let s = there("{\"content\":\"```ansi\\n\\u001b[1;31mred\\u001b[0m plain \\u001b[33;40mon black\\u001b[0m\\n```\\n```diff\\n+ in\\n- out\\n  same\\n```\\n```json\\n{\\\"k\\\": \\\"v\\\", \\\"n\\\": null}\\n```\"}")
+    assert word_at(s, "red").ink is .Shell(1) && word_at(s, "on black").ink is .Shell(3) && !([w.text.clone() for w in s.words].contains("[0m"))
+    assert [p for p in s.plates if p.fill is .Shell(0)].len() == 1 && [p for p in s.plates if p.fill is .Stain(_)].len() == 2
+    assert word_at(s, "+ in").ink is .Good && word_at(s, "- out").ink is .Bad && word_at(s, "\"k\"").ink is .Key && word_at(s, "\"v\"").ink is .Quoted && word_at(s, "null").ink is .Given
+}
+
+test "every name a webhook goes by is somebody else" {
+    let p = read_preview("[{\"username\":\"Rain\",\"avatar_url\":\"https://a.b/r.png\",\"content\":\"a\"},{\"username\":\"News\",\"content\":\"b\"}]", "Bot", 1767323045678)
+    assert p.messages[0].author.id != p.messages[1].author.id && p.messages[0].webhook && p.messages[0].app == p.messages[1].app
+    assert avatar_pic(p.messages[0].author, 40.0, Scene {}) is .Some(_) && avatar_pic(p.messages[1].author, 40.0, Scene {}) is .None
+}
+
+test "a text shows how it begins, and any other file what kind it is" {
+    let f = File { name: "log.txt", size: 521, peek: "one\ntwo\n3\n4\n5\n6\n7\n8\n9" }
+    provide { Meter.Fixed } {
+        let c = Widths {}
+        let s = Sheet {}
+        let low = lay_file(mut s, mut c, Scene { z: their_sizes() }, f, 0, 0.0, 550.0, 0.0)
+        assert low == 193.0 && word_at(s, "6").y > 0.0 && word_at(s, "8").y < 0.0 && word_at(s, "1 KB").y > 126.0
+        let own = Sheet {}
+        assert lay_file(mut own, mut c, Scene {}, f, 0, 0.0, 550.0, 0.0) < 70.0
+    }
+    assert File { name: "a.TAR.gz" }.is_pack() && !File { name: "zip" }.is_pack() && File { name: "x.blood" }.is_text()
+}
+
+test "on a phone a form is no wider than that" {
+    let a = App { w: 380.0, h: 800.0 }
+    a.prefs.skin = THEIRS
+    assert a.sizes().form_w == 364.0 && App { w: 380.0 }.sizes().form_w == 460.0
+}

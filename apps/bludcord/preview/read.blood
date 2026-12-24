@@ -25,6 +25,8 @@ pub struct Preview {
     pub wrong: str = ""
     pub bot: User = User { id: STAGE_BOT, name: "Your bot", bot: true }
     pub wide: f32 = 640.0
+    /// As Discord draws it, unless something else is asked for.
+    pub look: u8 = THEIRS
     /// Where the pictures from the web lie while it is shown.
     pub scratch: str = ""
     /// What the next message answers, and which one was the first answer to an interaction.
@@ -145,7 +147,12 @@ priv fn Preview.told(mut p: Preview, n: std.json.DocNode, whole: bool) -> Messag
     let m = message_of(n)
     for e in mut m.embeds { if e.kind == "" { e.kind = "rich" } }
     // The names a webhook sends under, and what discord.blood's `Said` calls these.
-    if jstr(n, "username") != "" && m.author.name == "" { m.author = User { id: p.bot.id, name: jstr(n, "username"), bot: true } }
+    let (name, face) = (jstr(n, "username"), jstr(n, "avatar_url"))
+    if (name != "" || face != "") && m.author.name == "" {
+        // Each name is somebody else.
+        m.author = User { id: std.hash.xxh64(std.bytes.of_str(name), 1) | 1, name: if name != "" { name.clone() } else { p.bot.name.clone() }, avatar: face, bot: true }
+        m.webhook = true
+    }
     let told = n.get("ephemeral") is .Some(_)
     if jbool(n, "ephemeral") { m.flags |= FLAG_ONLY_ME }
     if m.files.len() == 0 && !holds_new(m.parts) { jeach(n, "files") { f => if f.as_str() is .Some(name) { m.files.push(File { name: "$name" }) } } }
@@ -243,6 +250,7 @@ pub fn preview_start(p: Preview) -> Event {
 pub fn App.look_at(mut a: App, p: Preview) {
     a.bare = true
     a.prefs.calm = true
+    a.prefs.skin = p.look
     a.signed = true
     a.hear(.Link(.Up))
     a.hear(.Event(preview_start(p)))
@@ -261,7 +269,7 @@ pub fn App.bare_h(a: App) -> f32 { std.f32.ceil(std.num.min(std.num.max(a.bare_a
 
 priv fn App.bare_all(a: App) -> f32 {
     let h: f32 = if a.store.logs.get_view(a.open) is .Some(l) { if l.msgs.len() > 0 { a.tall + 16.0 } else { 0.0 } } else { 0.0 }
-    if a.over is .Form { h = std.num.max(h, a.form.tall + (if a.form.note != "" { 82.0 } else { 62.0 }) + 68.0 + 70.0) }
+    if a.over is .Form { h = std.num.max(h, a.form_head() + a.form.tall + a.form_foot() + 70.0) }
     h
 }
 pub const MOST_TALL: f32 = 8000.0

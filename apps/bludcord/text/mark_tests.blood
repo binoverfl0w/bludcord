@@ -66,6 +66,9 @@ test "links" {
 test "lines that start with something" {
     assert shown(read_mark("# Big\ntext")) == "[h1:(Big)][(text)]"
     assert shown(read_mark("- a\n  - b\n2. c")) == "[•0:(a)][◦1:(b)][2.0:(c)]"
+    // One space is enough, and four are no more than one step.
+    assert shown(read_mark("- a\n - b\n     - c\n- d")) == "[•0:(a)][◦1:(b)][◦2:(c)][•0:(d)]"
+    assert shown(read_words("# *a*")) == "[(# )(i a)]"
     assert shown(read_mark("> q\n> r\ns")) == "[>(q/r)][(s)]"
     assert shown(read_mark(">>> all\nof it")) == "[>(all/of it)]"
     assert shown(read_mark("-# tiny")) == "[small:(tiny)]"

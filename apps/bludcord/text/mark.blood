@@ -73,6 +73,9 @@ priv fn find_at(b: [u8], from: u64, what: str) -> Option<u64> {
     .None
 }
 
+/// Reads a title or the like, where nothing at the beginning of a line makes a heading or a list.
+pub fn read_words(text: str) -> Vec<Block> { let pen = Quill {}; [block_of(.Body, false, text, mut pen)] }
+
 /// Reads a whole message.
 pub fn read_mark(text: str) -> Vec<Block> {
     let out: Vec<Block> = []
@@ -115,6 +118,8 @@ priv fn read_lines(text: str, mut pen: Quill, mut out: Vec<Block>) {
     let have = false
     let was_quoted = false
     let all_quoted = false
+    // How far the lines of the lists stand in that are open here: a list in a list stands further in than the one around it.
+    let steps: Vec<u64> = []
     for k in 0..lines.len() {
         let line = lines[k].clone()
         if k + 1 == lines.len() && line == "" && k > 0 { break }
@@ -122,6 +127,13 @@ priv fn read_lines(text: str, mut pen: Quill, mut out: Vec<Block>) {
         if !all_quoted && line.starts_with(">>> ") { all_quoted = true; quoted = true; line = part(line, 4, line.len()) }
         else if !all_quoted && line.starts_with("> ") { quoted = true; line = part(line, 2, line.len()) }
         let (shape, rest) = line_shape(line)
+        if quoted != was_quoted || !(shape is .Item { .. }) { steps.clear() }
+        if shape is .Item { mark, deep: pad } {
+            steps.retain { s => s <= pad }
+            if !steps.contains(pad) { steps.push(pad) }
+            let deep = std.num.min(steps.len() - 1, 6)
+            shape = .Item { mark: if mark == "•" && deep > 0 { "◦" } else { mark.clone() }, deep }
+        }
         if have && (quoted != was_quoted || !(shape is .Body)) {
             out.push(block_of(.Body, was_quoted, plain, mut pen))
             have = false
@@ -145,6 +157,7 @@ priv fn block_of(shape: Shape, quoted: bool, text: str, mut pen: Quill) -> Block
     Block { shape: shape.clone(), quoted, spans: pen.out.clone() }
 }
 
+/// How a line begins. Of a list's line `deep` is still how far it stands in.
 priv fn line_shape(line: str) -> (Shape, str) {
     let b = std.bytes.of_str(line)
     if line.starts_with("-# ") && b.len() > 3 { return (.Small, part(line, 3, b.len())) }
@@ -154,11 +167,11 @@ priv fn line_shape(line: str) -> (Shape, str) {
     let pad: u64 = 0
     while pad < b.len() && b[pad] == ' ' { pad += 1 }
     if pad + 1 < b.len() && (b[pad] == '-' || b[pad] == '*') && b[pad + 1] == ' ' {
-        return (.Item { mark: if pad >= 2 { "◦" } else { "•" }, deep: std.num.min(pad / 2, 6) }, part(line, pad + 2, b.len()))
+        return (.Item { mark: "•", deep: pad }, part(line, pad + 2, b.len()))
     }
     let d = pad
     while d < b.len() && std.text.is_ascii_digit(b[d]) { d += 1 }
-    if d > pad && d - pad < 6 && at_is(b, d, ". ") { return (.Item { mark: part(line, pad, d + 1), deep: std.num.min(pad / 2, 6) }, part(line, d + 2, b.len())) }
+    if d > pad && d - pad < 6 && at_is(b, d, ". ") { return (.Item { mark: part(line, pad, d + 1), deep: pad }, part(line, d + 2, b.len())) }
     (.Body, line.clone())
 }
 

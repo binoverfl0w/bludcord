@@ -111,6 +111,7 @@ priv fn draw_hits(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32, finding:
             return
         }
         let up = a.slides[Pane.Side2.ix()]
+        let z = a.sizes()
         roll(a, mut v, .Side2, w, room) { mut v =>
         let y: f32 = 12.0
         if finding && a.hits_all > 0 { say(mut v, "${a.hits_all} found", 0.0, y - 12.0, w - 14.0, 12.0, Pen { size: 10.5, color: s.faint, end: true }) }
@@ -119,7 +120,7 @@ priv fn draw_hits(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32, finding:
             if y + tall > up && y < up + room {
                 put(mut v, "hit", i, 12.0, y, a.hit_w(), tall + 4.0, ui.Style { radius: 11.0, bg: .Some(s.card), clip_children: true }) { mut v =>
                     draw_sheet(a, s, mut v, a.hit_sheets[i], a.hits[i].id, false)
-                    face(mut v, a, s, "f", 0, a.hits[i].author, seat(0.0), avatar_top_alone(a.hits[i]), SEAT_W, AVATAR)
+                    face(mut v, a, s, "f", 0, a.hits[i].author, z.seat(0.0), z.avatar_top_alone(a.hits[i]), z.seat_w, AVATAR)
                     tap(mut v, "go", 0, a.hit_w() - 62.0, 8.0, 54.0, 22.0, ui.Style { radius: 7.0, bg: .Some(s.raise), hover_bg: .Some(mix(s.raise, s.text, 0.14)) }, .Act { id: a.hits[i].id, act: .Jump { channel: a.hits[i].channel, message: a.hits[i].id } }) { mut v => say(mut v, "Go to", 0.0, 0.0, 54.0, 22.0, Pen { size: 11.5, face: ui.FACE_SEMIBOLD, color: s.text, mid: true }) }
                 }
             }

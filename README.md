@@ -74,7 +74,12 @@ missing, or would be refused by Discord, is said on the standard error. That is 
 `--play FILE`, lines such as `pick Yes` click on what is called that before the picture is taken, and what Discord would tell the
 bot of it is printed as JSON. `--wide 380` is about a phone, and `--bot NAME` says who writes.
 
-The look is bludcord's: what is there, its order and how it wraps can be judged by it, Discord's exact colours and sizes cannot.
+It is drawn as Discord draws it in the dark: messages, embeds, buttons, menus and forms are where Discord has them, as big and
+in its colours, to a pixel or two when measured against [discord-ui-mcp](https://github.com/jamie5w/discord-ui-mcp), to which
+thanks are due. Discord's letters are not free to pass on, so others of the same width stand in for them; emoji are those of
+your system, what is hidden is under a plain lid where Discord blurs it, and polls look as bludcord has them. `--look light` is
+Discord's light look, and `--look bludcord` is how it looks to people who use bludcord. bludcord is not made or approved by
+Discord.
 
 ## Newer versions
 
@@ -230,6 +235,9 @@ sight, and in `~/.cache/bludcord` 200 MB of pictures no older than 30 days.
 `assets/fonts/teams/` is for the Teams look only and is used there either way: Selawik, which Microsoft made to take the same
 room as Segoe UI (SIL Open Font License, `OFL.txt` there), a slanted cut of it under a name of its own, and
 signs from Fluent UI System Icons (MIT, `LICENSE-signs`). bludcord is not made or approved by Microsoft.
+
+`assets/fonts/discord/` is for `--preview` only: Noto Sans SemiCondensed and Noto Sans Mono (SIL Open Font License, `OFL.txt` there),
+cut down to fewer letters and with their line moved to where Discord's sits.
 
 ## Starting
 

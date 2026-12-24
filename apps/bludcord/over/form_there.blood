@@ -1,0 +1,219 @@
+/// A bot's form as Discord draws it. What can be typed and clicked in it is that of any form; here is only where it
+/// stands and how it looks.
+namespace bludcord
+
+/// Something to choose that stands open in the form: of which entry, its value, and from where to where it goes.
+pub struct Open { pub entry: u64, pub value: str, pub y: f32, pub h: f32 }
+
+/// Between two entries, and between a heading, what is said about it and its field.
+const ENTRY_GAP: f32 = 24.0
+const LABEL_GAP: f32 = 8.0
+const DROP_H: f32 = 122.0
+/// How far right of a tick its words are.
+const TICK_IN: f32 = 32.0
+
+pub fn App.arrange_there(mut a: App) needs { Meter } {
+    let g = a.scene()
+    let z = g.z
+    let left = z.form_pad
+    let right = z.form_w - z.form_pad
+    let app = if a.form.duty is .Modal { app, .. } { app } else { 0 }
+
+    // The title, with the bot's face before its last line.
+    let t = Setter.new(left + 36.0, right, 25.0, 32.0)
+    t.text(mut a.widths, a.form.title, Hand { size: 24.0, face: ui.FACE_SEMIBOLD, ink: .Strong })
+    t.close(0.0)
+    let top = Sheet { h: t.y + 8.0 }
+    top.pics.push(Shown { x: left, y: t.y - 28.0, w: 24.0, h: 24.0, what: .Face(a.store.user(app)) })
+    top.lay(t.sheet.clone(), 0.0, 0.0)
+    a.form.top = move top
+
+    let out = Sheet {}
+    let y: f32 = 16.0
+    let who = a.store.user(app).shown()
+    let warn = Setter.new(left + 37.0, right - 13.0, y + 13.0, 18.0)
+    let plain = Hand { size: 14.0 }
+    warn.text(mut a.widths, "This form will be submitted to ", plain)
+    warn.text(mut a.widths, who, Hand { face: ui.FACE_BOLD, ..plain })
+    warn.text(mut a.widths, ". Do not share passwords or other sensitive information.", plain)
+    warn.close(0.0)
+    out.plates.push(Plate { x: left, y, w: right - left, h: warn.y + 13.0 - y, radius: 8.0, fill: .Care, edge: true })
+    out.pics.push(Shown { x: left + 13.0, y: y + 14.0, w: 16.0, h: 16.0, what: .Icon(.Warn), ink: .Hue(CARE) })
+    y = warn.y + 29.0
+    out.lay(warn.sheet.clone(), 0.0, 0.0)
+
+    let view: Vec<(u64, f32, f32)> = []
+    let open: Vec<Open> = []
+    for i in 0..a.form.entries.len() {
+        let e = a.form.entries[i].clone()
+        if view.len() > 0 { y += ENTRY_GAP }
+        if e.kind is .Line { y += 4.0 }
+        if !(e.kind is .Flag | .Note) {
+            let t = Setter.new(left, right, y, 20.0)
+            t.text(mut a.widths, e.label, Hand { size: 16.0, face: ui.FACE_MEDIUM, ink: .Strong })
+            if e.needed { t.text(mut a.widths, " *", Hand { size: 16.0, face: ui.FACE_MEDIUM, ink: .Bad }) }
+            t.close(LABEL_GAP)
+            if e.about != "" { t.text(mut a.widths, e.about, plain); t.close(LABEL_GAP) }
+            y = t.y
+            out.lay(t.sheet.clone(), 0.0, 0.0)
+        }
+        let from = y
+        match e.kind {
+            .Note => y += lay_words(mut out, mut a.widths, a.store, g, e.label, left, right, y, false)
+            .Tall => {
+                a.form.entries[i].lines = rows_of(mut a.widths, shown_text(e.edit), z.write.size, z.field_w() - z.write_x * 2.0 - 2.0)
+                y += z.tall_h(a.form.entries[i])
+            }
+            .Flag => { tick(mut out, mut a.widths, left, right, mut y, e.label, e.about, e.on, false); y -= 16.0 }
+            .Pick if e.tag == 21 || e.tag == 22 => {
+                y += LABEL_GAP
+                for c in e.picks {
+                    let at = y
+                    tick(mut out, mut a.widths, left, right, mut y, c.label, c.note, e.chosen.contains(c.value), e.tag == 21)
+                    open.push(Open { entry: i, value: c.value.clone(), y: at - 4.0, h: y - 16.0 - at + 8.0 })
+                }
+                y -= 12.0
+            }
+            .Pick => {
+                let own = e.from is .Own
+                let k = Knob { kind: e.tag, label: e.hint.clone(), least: e.least, most: e.most, choices: [Choice { on: e.chosen.contains(c.value), ..c.clone() } for c in e.picks if own], picked: [v.clone() for v in e.chosen if !own] }
+                lay_knob(mut out, mut a.widths, a.store, g, k, left, y, right - left, 0)
+                y += list_tall(mut a.widths, a.store, g, k, right - left)
+            }
+            .File => {
+                out.plates.push(Plate { x: left, y, w: right - left, h: DROP_H, radius: 8.0, fill: .Well, edge: true })
+                out.pics.push(Shown { x: z.form_w * 0.5 - 12.0, y: y + 23.0, w: 24.0, h: 24.0, what: .Icon(.File), ink: .Strong })
+                let say = if e.most > 1 { "Drop files here or " } else { "Drop file here or " }
+                let w = a.widths.of(say, 16.0, 0)
+                let bw = a.widths.of("browse", 16.0, 0)
+                let x = (z.form_w - w - bw) * 0.5
+                out.words.push(Word { x, y: y + 52.0, w, h: 20.0, text: say, size: 16.0, ink: .Hint })
+                out.words.push(Word { x: x + w, y: y + 52.0, w: bw, h: 20.0, text: "browse", size: 16.0, ink: .Link })
+                let most = if e.most > 1 { "Upload up to ${e.most} files under 20 MB." } else { "Upload a file under 20 MB." }
+                let mw = a.widths.of(most, 12.0, 0)
+                out.words.push(Word { x: (z.form_w - mw) * 0.5, y: y + 81.0, w: mw, h: 16.0, text: most, size: 12.0, ink: .Hint })
+                y += DROP_H
+                for f in e.chosen {
+                    y += LABEL_GAP
+                    out.plates.push(Plate { x: left, y, w: right - left, h: z.field, radius: 8.0, fill: .Chip, edge: true })
+                    out.pics.push(Shown { x: left + 11.0, y: y + 11.0, w: 18.0, h: 18.0, what: .Icon(.File), ink: .Dim })
+                    out.words.push(Word { x: left + 38.0, y, w: right - left - 80.0, h: z.field, text: a.widths.fit(file_name(f), 14.0, 0, right - left - 84.0), size: 14.0 })
+                    out.pics.push(Shown { x: right - 28.0, y: y + 12.0, w: 16.0, h: 16.0, what: .Icon(.Cross), ink: .Dim })
+                    open.push(Open { entry: i, value: f.clone(), y, h: z.field })
+                    y += z.field
+                }
+            }
+            .Swatch => {
+                out.plates.push(Plate { x: left, y, w: right - left, h: z.field, radius: 8.0, fill: .Well, edge: true })
+                let now = color_of(e.text)
+                out.plates.push(Plate { x: left + 13.0, y: y + 10.0, w: 20.0, h: 20.0, radius: 4.0, fill: if now is .Some(c) { .Bar(c) } else { .Hole }, edge: now is .None })
+                out.pics.push(Shown { x: right - 33.0, y: y + 8.0, w: 24.0, h: 24.0, what: .Icon(.Down), ink: .Text })
+                y += z.field
+            }
+            _ => y += z.field
+        }
+        view.push((i, from, y - from))
+        if a.form.open == .Some(i) { y += a.open_h(i) }
+    }
+    y += ENTRY_GAP
+    for p in mut out.plates { p.on_card = true }
+    // What can be clicked is known to the form.
+    out.spots.clear()
+    out.h = y
+    a.form.view = move view
+    a.form.options = move open
+    a.form.sheet = move out
+    a.form.tall = y
+}
+
+/// A box or a ring to tick, with words beside it, and room for the next one below.
+priv fn tick(mut out: Sheet, mut c: Widths, left: f32, right: f32, mut y: f32, label: str, about: str, on: bool, round: bool) needs { Meter } {
+    out.plates.push(Plate { x: left, y, w: 20.0, h: 20.0, radius: if round { 10.0 } else { 4.0 }, fill: if on { .Tag } else { .Hole }, edge: !on })
+    if on && round { out.plates.push(Plate { x: left + 6.0, y: y + 6.0, w: 8.0, h: 8.0, radius: 4.0, fill: .Dab }) }
+    if on && !round { out.pics.push(Shown { x: left + 3.0, y: y + 3.0, w: 14.0, h: 14.0, what: .Icon(.Check), ink: .OnFill }) }
+    let t = Setter.new(left + TICK_IN, right, y, 20.0)
+    t.text(mut c, label, Hand { size: 16.0 })
+    t.close(0.0)
+    if about != "" { t.y += 4.0; t.lh = 18.0; t.text(mut c, about, Hand { size: 14.0, ink: .Faint }); t.close(0.0) }
+    y = t.y + 16.0
+    out.lay(t.sheet.clone(), 0.0, 0.0)
+}
+
+pub fn draw_form_there(a: App, s: Skin, mut v: ui.View<Msg>) {
+    let f = a.form
+    let z = a.sizes()
+    let room = a.form_room()
+    let head = a.form_head()
+    let h = head + room + a.form_foot()
+    let left = z.form_pad
+    let wide = z.field_w()
+    floating(mut v, s, "form", (a.w - z.form_w) * 0.5, a.form_top() - head, z.form_w, h, 12.0, { move ev => wheel(.Form, move ev) }) { mut v =>
+        draw_sheet(a, s, mut v, f.top, 0, false)
+        tap(mut v, "shut", 0, z.form_w - 45.0, 13.0, 32.0, 32.0, soft(s, 8.0), .Close) { mut v => icon(mut v, "i", 0, .Cross, 4.0, 4.0, 24.0, s.dim) }
+        let hold = v.open_stack_at("rows", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: head } })
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("in", ui.Box { w: .Fixed { pt: z.form_w }, h: .Fixed { pt: room }, style: clip }) { mut v =>
+            roll(a, mut v, .Form, z.form_w, room) { mut v =>
+                draw_sheet(a, s, mut v, f.sheet, 0, false)
+                for (i, y, tall) in f.view { draw_entry_there(a, s, mut v, i, left, y, wide, tall) }
+                for k in 0..f.options.len() {
+                    let o = f.options[k]
+                    tap(mut v, "option", k, left - 4.0, o.y, wide + 8.0, o.h, soft(s, 8.0), .Pick { n: o.entry, value: o.value.clone() }) { mut _ => }
+                }
+            }
+            slider(a, s, mut v, .Form, z.form_w, 2.0, room - 4.0)
+        }
+        v.end(move hold)
+        let by = h - 65.0
+        if f.wrong != "" { let t = cut(mut v, f.wrong, 14.0, 0, wide); tell_line(mut v, a, t, left, by - 28.0, wide, 20.0, Pen { size: 14.0, color: s.ink(.Bad) }) }
+        let half = (wide - 8.0) * 0.5
+        button_there(mut v, s, "no", "Cancel", left, by, half, .Chip, .Close)
+        button_there(mut v, s, "yes", if f.busy { "…" } else { f.yes }, left + half + 8.0, by, half, .Push(1), .Submit)
+    }
+}
+
+priv fn button_there(mut v: ui.View<Msg>, s: Skin, key: str, label: str, x: f32, y: f32, w: f32, fill: Fill, move msg: Msg) {
+    let c = their_fill(s, fill, true)
+    tap(mut v, key, 0, x, y, w, 40.0, ui.Style { radius: 8.0, bg: .Some(c), hover_bg: .Some(mix(c, s.text, 0.08)), border_w: 1.0, border: .Some(their_edge(s, fill, true)) }, move msg) { mut v =>
+        say(mut v, label, 0.0, 0.0, w, 40.0, Pen { size: 16.0, face: ui.FACE_MEDIUM, color: s.ink(if fill is .Chip { .Strong } else { .OnFill }), mid: true })
+    }
+}
+
+/// What can be typed or clicked of an entry; all else is on the form's sheet.
+priv fn draw_entry_there(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, h: f32) {
+    let e = a.form.entries[i]
+    match e.kind {
+        .Line => text_field(mut v, s, "field", i, .None, e.hint, e.text, x, y, w, h, { move t => Msg.Field { n: i, text: move t } })
+        .Swatch => bare_field(mut v, s, "field", i, "Choose a color", std.text.upper(e.text), x + 33.0, y, w - 80.0, h, { move t => Msg.Field { n: i, text: move t } })
+        .Tall => draw_tall(a, s, mut v, i, e, x, y)
+        .Flag => tap(mut v, "flag", i, x - 4.0, y - 4.0, w + 8.0, h + 8.0, soft(s, 8.0), .FieldOn { n: i }) { mut _ => }
+        .File => tap(mut v, "file", i, x, y, w, DROP_H, soft(s, 8.0), .PickFile { n: i }) { mut _ => }
+        .Pick if e.tag != 21 && e.tag != 22 => {
+            tap(mut v, "pick", i, x, y, w, h, soft(s, 8.0), .Unfold { n: i }) { mut _ => }
+            if a.form.open == .Some(i) { draw_open(a, s, mut v, i, e, x, y + h + 5.0, w) }
+        }
+        _ => {}
+    }
+}
+
+/// Where something of this name is, for scripts that click on it.
+pub fn App.form_spot_there(a: App, name: str) -> Option<(f32, f32)> {
+    let f = a.form
+    let z = a.sizes()
+    let left = (a.w - z.form_w) * 0.5 + z.form_pad
+    let foot = a.form_top() + a.form_room() + a.form_foot() - 45.0
+    if name == f.yes { return .Some((left + z.field_w() * 0.75, foot)) }
+    if name == "Cancel" { return .Some((left + z.field_w() * 0.25, foot)) }
+    let up = a.form_top() - a.slides[Pane.Form.ix()]
+    for o in f.options { for c in f.entries[o.entry].picks { if c.value == o.value && c.label.starts_with(name) { return .Some((left + 40.0, up + o.y + 14.0)) } } }
+    for (i, y, h) in f.view {
+        let e = f.entries[i]
+        if e.label.starts_with(name) { return .Some((left + 40.0, up + y + 14.0)) }
+        if f.open == .Some(i) {
+            let all = a.picks(e, f.query)
+            let more: f32 = if a.picks(e, "").len() > MANY { 44.0 } else { 0.0 }
+            for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 60.0, up + y + h + 5.0 + more + k.to_f32() * PICK + 15.0)) } }
+        }
+    }
+    .None
+}

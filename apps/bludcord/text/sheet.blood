@@ -13,30 +13,19 @@ pub struct Top {
     pub first: bool = true
 }
 
-/// Who speaks stands left of the words, as in the text of a play: name and time in a column (`cast` wide), close
-/// against the face, from which a line runs down along all they say. Without a column the name is above the words.
-pub const SEAT_X: f32 = 16.0
-pub const SEAT_W: f32 = 34.0
-/// The names end here.
-pub fn cast_end(cast: f32) -> f32 { 8.0 + cast }
-/// Where the face is, that line, and where the words begin.
-/// In Teams' look there is no column either, and what is said stands in bubbles.
-pub const BUBBLES: f32 = -1.0
-pub fn seat(cast: f32) -> f32 { if cast < 0.0 { 36.0 } else if cast == 0.0 { SEAT_X } else { cast_end(cast) + 9.0 } }
-pub fn spine(cast: f32) -> f32 { seat(cast) + SEAT_W * 0.5 }
-pub fn gutter(cast: f32) -> f32 { seat(cast) + SEAT_W + if cast < 0.0 { 6.0 } else { 12.0 } }
 pub const CAST_LEAST: f32 = 48.0
 /// One long name must not make room beside all the others: it is set smaller, and then cut.
 pub const CAST_MOST: f32 = 76.0
 /// How large pictures of people are fetched.
 pub const AVATAR: f32 = 38.0
 const TEXT_MOST: f32 = 860.0
-const CARD_MOST: f32 = 440.0
 
 /// A user's picture, or none, for which a drawn one stands in.
 pub fn avatar_pic(u: User, size: f32, g: Scene) -> Option<Pic> {
     if u.avatar == "" { return .None }
     let n = px(size, g.scale)
+    // A webhook's own picture has a whole address.
+    if u.avatar.contains("/") { return .Some(net(u.avatar, size, size, true, "", g)) }
     .Some(.Net { url: "${g.cdn}/avatars/${u.id}/${u.avatar}.png?size=${up_to(n)}", w: n, h: n, cover: true })
 }
 
@@ -100,15 +89,17 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
     let out = Sheet {}
     let y: f32 = 0.0
     if top.day != "" || top.fresh {
-        divider(mut out, mut c, width, gutter(g.cast), top)
+        divider(mut out, mut c, g.z, width, g.z.gutter(g.cast), top)
         y = if top.day != "" { 36.0 } else { 18.0 }
     }
-    let left = gutter(g.cast)
+    let z = g.z
+    let left = z.gutter(g.cast)
     let said = g.cast < 0.0
-    let right = std.num.min(width - if said { said_edge(width) } else { 28.0 }, left + TEXT_MOST)
+    let right = std.num.min(width - if said { said_edge(width) } else { z.right }, left + TEXT_MOST)
     if !m.is_talk() && m.kind != 21 { return system_message(s, g, mut c, m, move out, y + 6.0, left, right) }
-    y += if top.first { 12.0 } else { 2.0 }
+    y += if top.first { z.lead } else { 2.0 }
     if m.reply is .Some(q) && !said { reply_line(s, g, mut c, m, q, mut out, y, left, right); y += 22.0 }
+    else if m.command != "" && z.theirs { used_line(s, g, mut c, m, mut out, y, left, right); y += 22.0 }
     else if m.command != "" {
         out.pics.push(Shown { x: left, y: y + 1.0, w: 15.0, h: 15.0, what: .Icon(.Slash), ink: .Faint })
         out.words.push(Word { x: left + 20.0, y, w: right - left, h: 17.0, text: if m.asker != "" { "${m.asker} used ${m.command}" } else { m.command.clone() }, size: 12.0, ink: .Dim })
@@ -123,7 +114,7 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
         left += BUBBLE_X
         right = std.num.min(right, left + (right - left) * 0.86) - BUBBLE_X
         if m.reply is .Some(q) { y = said_to(s, g, mut c, m, q, mut out, y, left, right) }
-    } else if top.first && g.cast > 0.0 { deep = cast(s, g, mut c, m, mut out, y) } else if top.first { header(s, g, mut c, m, mut out, y, right); y += 21.0 }
+    } else if top.first && g.cast > 0.0 { deep = cast(s, g, mut c, m, mut out, y) } else if top.first { header(s, g, mut c, m, mut out, y, right); y += z.name.line }
     let body = m.text.clone()
     // Built of parts, which say it all.
     let built = (m.flags & FLAG_PARTS) != 0 && m.parts.len() > 0
@@ -137,7 +128,7 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
     }
     let edited = if m.edited { "(edited)" } else { "" }
     if body != "" {
-        let t = set_mark(s, g, mut c, read_mark(body), left, right, y, BODY, edited)
+        let t = set_mark(s, g, mut c, read_mark(body), left, right, y, z.body, edited)
         let h = t.h
         out.lay(move t, 0.0, 0.0)
         y += h
@@ -146,22 +137,32 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
         // Still on its way: paler, and with a way out if it failed.
         for w in mut out.words { if w.y >= y - 0.5 || w.body { w.ink = if w.ink is .Text { .Faint } else { w.ink } } }
     }
+    if z.theirs { y += 2.0 }
     let nth: u64 = 0
     if !built { y = lay_files(mut out, mut c, g, m, left, right, y, mut nth) }
     let lids = hidden_links(body)
-    for e in m.embeds {
+    let at: u64 = 0
+    while at < m.embeds.len() {
+        let e = m.embeds[at].clone()
+        at += 1
+        let more: Vec<Picture> = []
+        while e.url != "" && e.image is .Some(_) && at < m.embeds.len() && more.len() < 3 {
+            if m.embeds[at].url != e.url { break }
+            let .Some(p) = m.embeds[at].image else { break }
+            more.push(p.clone())
+            at += 1
+        }
         let veil: u32 = 0
         for (url, n) in lids { if e.url != "" && (url == e.url || url == "${e.url}/" || "$url/" == e.url) { veil = n } }
-        if veil == 0 { y = lay_embed(mut out, mut c, s, g, e, left, std.num.min(right, left + CARD_MOST), y, mut nth); continue }
+        if veil == 0 { y = lay_embed(mut out, mut c, s, g, e, more, left, std.num.min(right, left + z.card_w), y, mut nth); continue }
         // The preview of a hidden link would tell what it is, so it is hidden with it.
         let card = Sheet {}
-        let low = lay_embed(mut card, mut c, s, g, e, left, std.num.min(right, left + CARD_MOST), y, mut nth)
+        let low = lay_embed(mut card, mut c, s, g, e, more, left, std.num.min(right, left + z.card_w), y, mut nth)
         let end = left
-        for p in mut card.plates { p.veil = veil; end = std.num.max(end, p.x + p.w) }
-        for p in mut card.pics { p.veil = veil; end = std.num.max(end, p.x + p.w) }
-        for w in mut card.words { w.veil = veil }
-        for p in mut card.spots { p.veil = veil }
-        if low > y { out.spots.push(Spot { x: left, y: y + 5.0, w: end - left, h: low - y - 8.0, act: .Reveal { n: veil }, radius: 10.0 }) }
+        for p in card.plates { end = std.num.max(end, p.x + p.w) }
+        for p in card.pics { end = std.num.max(end, p.x + p.w) }
+        card.hide(veil)
+        if low > y { out.spots.push(Spot { x: left, y: y + z.over(5.0), w: end - left, h: low - y - z.under(8.0), act: .Reveal { n: veil }, radius: z.card_r }) }
         out.lay(move card, 0.0, 0.0)
         y = low
     }
@@ -170,9 +171,16 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
         y += 158.0
     }
     if m.poll is .Some(p) { y = lay_poll(mut out, mut c, g, p, left, std.num.min(right, left + 400.0), y) }
-    if m.parts.len() > 0 { let n = Tally { pic: nth }; y = lay_parts(mut out, mut c, s, g, m, m.parts, left, right, y, mut n) }
+    if m.parts.len() > 0 {
+        let n = Tally { pic: nth }
+        let end = if built && z.hugs { std.num.min(right, left + parts_wish(mut c, s, g, m.parts, false)) } else { right }
+        // Rows below a message stand closer there than the parts of one built of them.
+        let by = if built || !z.theirs { g } else { Scene { cdn: g.cdn.clone(), z: Sizes { apart: 6.0, ..z }, ..g } }
+        y = lay_parts(mut out, mut c, s, by, m, m.parts, left, end, y, mut n)
+    }
     if (m.flags & FLAG_THINKING) != 0 {
-        out.words.push(Word { x: left, y: y + 2.0, w: 300.0, h: 20.0, text: "is thinking…", size: 13.5, face: FACE_ITALIC, ink: .Dim })
+        if z.theirs { out.words.push(Word { x: left, y, w: right - left, h: 22.0, text: c.fit("•••  ${writer(s, m).0} is thinking...", 16.0, 0, right - left), size: 16.0, ink: .Faint }) }
+        else { out.words.push(Word { x: left, y: y + 2.0, w: 300.0, h: 20.0, text: "is thinking…", size: 13.5, face: FACE_ITALIC, ink: .Dim }) }
         y += 24.0
     }
     if said {
@@ -181,13 +189,18 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
     }
     if m.reacts.len() > 0 { y = if said { lay_reacts(mut out, mut c, g, m, left + 8.0, right, y - 9.0) - 1.0 } else { lay_reacts(mut out, mut c, g, m, left, right, y) } }
     if (m.flags & FLAG_ONLY_ME) != 0 {
+        // Closer below a card or a button than those stand to each other.
+        if z.theirs && m.files.len() + m.embeds.len() + m.parts.len() > 0 { y -= if built { 4.0 } else { 2.0 } }
         out.pics.push(Shown { x: left, y: y + 5.0, w: 14.0, h: 14.0, what: .Icon(.Eye), ink: .Faint })
-        let text = "Only you can see this"
+        let text = if z.theirs { "Only you can see this •" } else { "Only you can see this" }
+        let away = if z.theirs { "Dismiss message" } else { "Put away" }
+        let bold: u8 = if z.theirs { 0 } else { ui.FACE_BOLD }
+        let gap: f32 = if z.theirs { 3.0 } else { 12.0 }
         let w = c.of(text, 12.0, 0)
         out.words.push(Word { x: left + 20.0, y: y + 2.0, w, h: 20.0, text, size: 12.0, ink: .Faint })
-        let lw = c.of("Put away", 12.0, ui.FACE_BOLD)
-        out.words.push(Word { x: left + 32.0 + w, y: y + 2.0, w: lw, h: 20.0, text: "Put away", size: 12.0, face: ui.FACE_BOLD, ink: .Link })
-        out.spots.push(Spot { x: left + 28.0 + w, y: y + 2.0, w: lw + 8.0, h: 20.0, act: .Away, touch: .Under })
+        let lw = c.of(away, 12.0, bold)
+        out.words.push(Word { x: left + 20.0 + gap + w, y: y + 2.0, w: lw, h: 20.0, text: away, size: 12.0, face: bold, ink: .Link })
+        out.spots.push(Spot { x: left + 16.0 + gap + w, y: y + 2.0, w: lw + 8.0, h: 20.0, act: .Away, touch: .Under })
         y += 25.0
     }
     if m.thread is .Some(t) {
@@ -219,13 +232,15 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
         b.push_over(mut out)
         out.seat = b.y
         out.own = y
-        out.deep = if top.first && !b.mine { b.y + SEAT_W + 4.0 } else { 0.0 }
+        out.deep = if top.first && !b.mine { b.y + z.seat_w + 4.0 } else { 0.0 }
         out.h = std.num.max(out.own, out.deep)
         return out
     }
     // Next to an avatar there is always room for it.
     out.own = y + 2.0
-    if top.first { out.deep = std.num.max(avatar_top(m, top) + SEAT_W + 2.0, deep) + 2.0 }
+    // Whole, so that the next one begins on a pixel.
+    if z.theirs { out.own = std.f32.ceil(out.own) }
+    if top.first { out.deep = std.num.max(z.avatar_top(m, top) + z.seat_w + 2.0, deep) + 2.0 }
     out.h = std.num.max(out.own, out.deep)
     out
 }
@@ -248,24 +263,24 @@ pub fn stack_up(own: [f32], deep: [f32], after: [bool]) -> Vec<(f32, f32)> {
 }
 
 /// Where the avatar sits, below what stands above the writer's name.
-pub fn avatar_top(m: Message, top: Top) -> f32 { avatar_below(m.reply is .Some(_) || m.command != "", top) }
+pub fn Sizes.avatar_top(z: Sizes, m: Message, top: Top) -> f32 { z.avatar_below(m.reply is .Some(_) || m.command != "", top) }
 
 /// The same for a message among those found or pinned, which goes without the line of what it answers.
-pub fn avatar_top_alone(m: Message) -> f32 { avatar_below(m.command != "", Top {}) }
+pub fn Sizes.avatar_top_alone(z: Sizes, m: Message) -> f32 { z.avatar_below(m.command != "", Top {}) }
 
 /// Where the face goes in a chain, which leaves out what is answered when that is right above.
-pub fn avatar_top_of(m: Message, quote: bool) -> f32 { avatar_below(quote || m.command != "", Top {}) }
+pub fn Sizes.avatar_top_of(z: Sizes, m: Message, quote: bool) -> f32 { z.avatar_below(quote || m.command != "", Top {}) }
 
-priv fn avatar_below(line: bool, top: Top) -> f32 {
-    (if top.day != "" { 36.0 } else if top.fresh { 18.0 } else { 0.0 }) + 14.0 + if line { 22.0 } else { 0.0 }
+priv fn Sizes.avatar_below(z: Sizes, line: bool, top: Top) -> f32 {
+    (if top.day != "" { 36.0 } else if top.fresh { 18.0 } else { 0.0 }) + z.seat_y + if line { 22.0 } else { 0.0 }
 }
 
-priv fn divider(mut out: Sheet, mut c: Widths, width: f32, left: f32, top: Top) needs { Meter } {
+priv fn divider(mut out: Sheet, mut c: Widths, z: Sizes, width: f32, left: f32, top: Top) needs { Meter } {
     let fill: Fill = if top.fresh { .New } else { .Line }
     let y = if top.day != "" { 20.0 } else { 9.0 }
-    let x = SEAT_X
-    let right = width - SEAT_X
-    if left == gutter(BUBBLES) {
+    let x = z.seat_x
+    let right = width - z.seat_x
+    if left == z.gutter(BUBBLES) {
         // There a day is said in the middle, and what is new begins under a line of its own.
         let text = if !top.fresh { top.day.clone() } else if top.day != "" { "Last read  ·  ${top.day}" } else { "Last read" }
         let w = c.of(text, 12.0, if top.fresh { ui.FACE_SEMIBOLD } else { 0 })
@@ -379,27 +394,32 @@ priv fn cast(s: Store, g: Scene, mut c: Widths, m: Message, mut out: Sheet, y: f
 
 /// Who speaks, what they wear, and when, in one row.
 priv fn header(s: Store, g: Scene, mut c: Widths, m: Message, mut out: Sheet, y: f32, right: f32) needs { Meter } {
+    let z = g.z
     let (name, ink) = writer(s, m)
-    let when = if m.delivery is .Sending { "sending…" } else { stamp_of(m.at, g.now, g.zone) }
-    let ww = c.of(when, 11.0, 0)
+    let when = if m.delivery is .Sending { "sending…" } else if z.theirs { stamp_there(m.at, g.now, g.zone) } else { stamp_of(m.at, g.now, g.zone) }
+    let ww = c.of(when, z.stamp, z.stamp_face)
     let tag = worn(s, m)
     let letters = if tag.text == "" { "" } else { c.fit(tag.text, TAG_TEXT, ui.FACE_BOLD, 60.0) }
     let tw = if letters == "" { 0.0 } else { tag.inset() + c.of(letters, TAG_TEXT, ui.FACE_BOLD) + 5.0 }
     let bot = m.author.bot || m.webhook
-    let rest = ww + 8.0 + (if tw > 0.0 { tw + 7.0 } else { 0.0 }) + (if bot { 37.0 } else { 0.0 }) + if m.pinned { 20.0 } else { 0.0 }
-    let shown = c.fit(name, 14.5, ui.FACE_BOLD, std.num.max(right - gutter(0.0) - rest, 60.0))
-    let w = c.of(shown, 14.5, ui.FACE_BOLD)
-    let left = gutter(0.0)
-    out.words.push(Word { x: left, y, w, h: 20.0, text: shown, size: 14.5, face: ui.FACE_BOLD, ink })
-    if !m.webhook { out.spots.push(Spot { x: left, y, w, h: 20.0, act: .Who { user: m.author.id }, touch: .Under }) }
-    let x = left + w + 8.0
+    let (word, size, face): (str, f32, u8) = if z.theirs { ("APP", 12.0, ui.FACE_SEMIBOLD) } else { ("BOT", 9.5, ui.FACE_BOLD) }
+    let bw: f32 = if !bot { 0.0 } else if z.theirs { c.of(word, size, face) + 9.0 } else { 30.0 }
+    let rest = ww + 8.0 + (if tw > 0.0 { tw + 7.0 } else { 0.0 }) + (if bot { bw + 7.0 } else { 0.0 }) + if m.pinned { 20.0 } else { 0.0 }
+    let left = z.gutter(0.0)
+    let shown = c.fit(name, z.name.size, z.name.face, std.num.max(right - left - rest, 60.0))
+    let w = c.of(shown, z.name.size, z.name.face)
+    let h = if z.theirs { z.name.line } else { 20.0 }
+    out.words.push(Word { x: left, y, w, h, text: shown, size: z.name.size, face: z.name.face, ink })
+    if !m.webhook { out.spots.push(Spot { x: left, y, w, h, act: .Who { user: m.author.id }, touch: .Under }) }
+    let x = left + w + if z.theirs && bot { 4.0 } else { 8.0 }
     if tw > 0.0 { pin_tag(s, g, mut out, tag, letters, m.author.id, x, y + 2.0, tw); x += tw + 7.0 }
     if bot {
-        out.plates.push(Plate { x, y: y + 3.0, w: 30.0, h: 15.0, radius: 4.0, fill: .Tag })
-        out.words.push(Word { x: x + 15.0 - c.of("BOT", 9.5, ui.FACE_BOLD) * 0.5, y: y + 3.0, w: 26.0, h: 15.0, text: "BOT", size: 9.5, face: ui.FACE_BOLD, ink: .OnFill })
-        x += 37.0
+        let by = y + if z.theirs { 4.0 } else { 3.0 }
+        out.plates.push(Plate { x, y: by, w: bw, h: 15.0, radius: 4.0, fill: .Tag })
+        out.words.push(Word { x: x + (bw - c.of(word, size, face)) * 0.5, y: by, w: 26.0, h: 15.0, text: word, size, face, ink: .OnFill })
+        x += bw + if z.theirs { 8.0 } else { 7.0 }
     }
-    out.words.push(Word { x, y: y + 1.0, w: ww, h: 20.0, text: when, size: 11.0, ink: .Faint })
+    out.words.push(Word { x, y: y + 1.0, w: ww, h, text: when, size: z.stamp, face: z.stamp_face, ink: .When })
     if m.pinned { out.pics.push(Shown { x: x + ww + 7.0, y: y + 4.0, w: 13.0, h: 13.0, what: .Icon(.Pin), ink: .Faint }) }
 }
 
@@ -426,32 +446,61 @@ pub fn flat_text(s: Store, guild: u64, text: str) -> str {
     out
 }
 
+/// Who gave the command that this answers, as Discord says it.
+priv fn used_line(s: Store, g: Scene, mut c: Widths, m: Message, mut out: Sheet, y: f32, left: f32, right: f32) needs { Meter } {
+    bend(mut out, g, y, left, .Quote)
+    let x = left
+    if m.asker != "" {
+        let who = c.fit(m.asker, 14.0, ui.FACE_MEDIUM, 200.0)
+        let w = c.of(who, 14.0, ui.FACE_MEDIUM)
+        out.pics.push(Shown { x, y: y + 1.0, w: 16.0, h: 16.0, what: .Face(User { name: m.asker.clone() }) })
+        out.words.push(Word { x: x + 20.0, y, w, h: 18.0, text: who, size: 14.0, face: ui.FACE_MEDIUM, ink: .Strong })
+        let used = c.of("used", 14.0, 0)
+        out.words.push(Word { x: x + w + 24.0, y, w: used, h: 18.0, text: "used", size: 14.0 })
+        x += w + used + 28.0
+    }
+    let name = c.fit(m.command, 14.0, ui.FACE_MEDIUM, right - x - 10.0)
+    let w = c.of(name, 14.0, ui.FACE_MEDIUM)
+    out.plates.push(Plate { x, y, w: w + 4.0, h: 18.0, radius: 3.0, fill: .Mention })
+    out.words.push(Word { x: x + 2.0, y, w, h: 18.0, text: name, size: 14.0, face: ui.FACE_MEDIUM, ink: .Link })
+}
+
+/// The line that leads from the face up to what is answered.
+priv fn bend(mut out: Sheet, g: Scene, y: f32, left: f32, fill: Fill) {
+    let x = g.z.spine(g.cast)
+    if g.z.theirs {
+        out.plates.push(Plate { x: x + 2.0, y: y + 8.0, w: left - x - 6.0, h: 2.0, fill })
+        out.plates.push(Plate { x, y: y + 10.0, w: 2.0, h: 10.0, fill })
+        out.plates.push(Plate { x: x + 0.5, y: y + 8.5, w: 2.0, h: 2.0, radius: 1.0, fill })
+        return
+    }
+    out.plates.push(Plate { x, y: y + 9.0, w: 1.0, h: 11.0, fill })
+    out.plates.push(Plate { x, y: y + 9.0, w: left - x - 5.0, h: 1.0, fill })
+    out.plates.push(Plate { x: left - 8.0, y: y + 7.0, w: 5.0, h: 5.0, fill })
+}
+
 priv fn reply_line(s: Store, g: Scene, mut c: Widths, m: Message, q: Quote, mut out: Sheet, y: f32, left: f32, right: f32) needs { Meter } {
-    let mine = q.author.id == s.me.id && s.me.id != 0
-    let line: Fill = if mine { .New } else { .Quote }
-    // The line that leads up to the quote.
-    let bend = spine(g.cast)
-    out.plates.push(Plate { x: bend, y: y + 9.0, w: 1.0, h: 11.0, fill: line })
-    out.plates.push(Plate { x: bend, y: y + 9.0, w: left - bend - 5.0, h: 1.0, fill: line })
-    out.plates.push(Plate { x: left - 8.0, y: y + 7.0, w: 5.0, h: 5.0, fill: line })
+    let mine = q.author.id == s.me.id && s.me.id != 0 && !g.z.theirs
+    let note = g.z.note
+    bend(mut out, g, y, left, if mine { .New } else { .Quote })
     if q.gone {
-        out.words.push(Word { x: left, y, w: 260.0, h: 19.0, text: "The original message was deleted", size: 12.0, face: FACE_ITALIC, ink: .Faint })
+        out.words.push(Word { x: left, y, w: 260.0, h: 19.0, text: "The original message was deleted", size: note, face: FACE_ITALIC, ink: .Faint })
         return
     }
     let (name, ink) = writer(s, Message { id: q.id, guild: m.guild, author: q.author.clone() })
-    let label = c.fit(name, 12.0, ui.FACE_BOLD, 200.0)
+    let label = c.fit(name, note, ui.FACE_BOLD, 200.0)
     let x = left
     if avatar_pic(q.author, 16.0, g) is .Some(p) { out.pics.push(Shown { x, y: y + 1.5, w: 16.0, h: 16.0, radius: 8.0, what: .Pic(p.clone()) }); x += 21.0 }
     // The user's own words, answered: a stamp says so.
     if mine { label = "YOU"; x += 5.0 }
-    let w = c.of(label, 12.0, ui.FACE_BOLD)
+    let w = c.of(label, note, ui.FACE_BOLD)
     if mine { out.plates.push(Plate { x: x - 5.0, y: y + 1.5, w: w + 10.0, h: 16.0, fill: .Stamp }) }
-    out.words.push(Word { x, y, w, h: 19.0, text: label, size: 12.0, face: ui.FACE_BOLD, ink: if mine { .OnFill } else { ink } })
+    out.words.push(Word { x, y, w, h: 19.0, text: label, size: note, face: ui.FACE_BOLD, ink: if mine { .OnFill } else { ink } })
     if mine { x += 5.0 }
     let flat = flat_text(s, m.guild, q.text)
-    let text = c.fit(if flat == "" { "a picture or a file" } else { flat }, 12.0, 0, right - x - w - 8.0)
-    out.words.push(Word { x: x + w + 7.0, y, w: right - x - w - 7.0, h: 19.0, text: text.clone(), size: 12.0, ink: .Dim })
-    out.spots.push(Spot { x: left, y, w: std.num.min(right - left, x + w + 7.0 + c.of(text, 12.0, 0) - left), h: 19.0, act: .Jump { channel: m.channel, message: q.id }, touch: .Plain })
+    let text = c.fit(if flat == "" { "a picture or a file" } else { flat }, note, 0, right - x - w - 8.0)
+    out.words.push(Word { x: x + w + 7.0, y, w: right - x - w - 7.0, h: 19.0, text: text.clone(), size: note, ink: .Dim })
+    out.spots.push(Spot { x: left, y, w: std.num.min(right - left, x + w + 7.0 + c.of(text, note, 0) - left), h: 19.0, act: .Jump { channel: m.channel, message: q.id }, touch: .Plain })
 }
 
 priv fn system_message(s: Store, g: Scene, mut c: Widths, m: Message, move sheet: Sheet, y: f32, left: f32, right: f32) -> Sheet needs { Meter } {
@@ -473,7 +522,7 @@ priv fn system_message(s: Store, g: Scene, mut c: Widths, m: Message, move sheet
         46 => (Icon.Check, "had a poll end")
         _ => (Icon.Dot, if m.text != "" { m.text.clone() } else { "did something this program does not know" })
     }
-    out.pics.push(Shown { x: spine(g.cast) - 8.0, y: y + 2.0, w: 17.0, h: 17.0, what: .Icon(icon), ink: if m.kind == 2 { .Bad } else { .Good } })
+    out.pics.push(Shown { x: g.z.spine(g.cast) - 8.0, y: y + 2.0, w: 17.0, h: 17.0, what: .Icon(icon), ink: if m.kind == 2 { .Bad } else { .Good } })
     let t = Setter.new(left, right, y, LINE)
     t.text(mut c, name, Hand { size: 13.5, face: ui.FACE_BOLD, ink })
     let w = t.x - left
@@ -491,7 +540,7 @@ priv fn system_message(s: Store, g: Scene, mut c: Widths, m: Message, move sheet
 
 priv fn lay_files(mut out: Sheet, mut c: Widths, g: Scene, m: Message, left: f32, right: f32, from: f32, mut nth: u64) -> f32 needs { Meter } {
     let shots: Vec<File> = [f.clone() for f in m.files if f.is_picture()]
-    let y = lay_shots(mut out, mut c, g, shots, left, right, from, mut nth)
+    let y = lay_shots(mut out, mut c, g, shots, left, right, from, g.z.shot_w, mut nth)
     for at in 0..m.files.len() {
         if m.files[at].is_picture() { continue }
         y = if (m.flags & FLAG_VOICE) != 0 && m.files[at].is_sound() { lay_voice(mut out, mut c, m.files[at], at, left, right, y) } else { lay_file(mut out, mut c, g, m.files[at], at, left, right, y) }
@@ -499,57 +548,102 @@ priv fn lay_files(mut out: Sheet, mut c: Widths, g: Scene, m: Message, left: f32
     y
 }
 
-/// Pictures: one by itself, more as a mosaic.
-pub fn lay_shots(mut out: Sheet, mut c: Widths, g: Scene, shots: Vec<File>, left: f32, right: f32, from: f32, mut nth: u64) -> f32 needs { Meter } {
-    let y = from
-    let room = std.num.min(right - left, 460.0)
+/// Pictures, at most so wide together: one by itself, more as a mosaic.
+pub fn lay_shots(mut out: Sheet, mut c: Widths, g: Scene, shots: Vec<File>, left: f32, right: f32, from: f32, most: f32, mut nth: u64) -> f32 needs { Meter } {
+    if shots.len() == 0 { return from }
+    let z = g.z
+    let y = from + z.over(5.0)
+    let room = std.num.min(right - left, most)
     if shots.len() == 1 {
         let f = shots[0].clone()
-        let (w, h) = fit_in(f.w, f.h, room, 340.0)
-        lay_picture(mut out, mut c, g, f, left, y + 5.0, w, h, nth)
+        let (w, h) = fit_in(f.w, f.h, room, z.shot_h)
+        lay_picture(mut out, mut c, g, f, left, y, w, h, nth)
         nth += 1
-        y += h + 9.0
-    } else if shots.len() > 1 {
-        // A mosaic: two across, the odd one first and wide.
-        let gap: f32 = 5.0
-        let half = (room - gap) * 0.5
-        let i: u64 = 0
-        y += 5.0
-        while i < shots.len() {
-            if i == 0 && shots.len() % 2 == 1 {
-                lay_picture(mut out, mut c, g, shots[0], left, y, room, 220.0, nth)
-                i = 1; nth += 1; y += 220.0 + gap
-                continue
-            }
-            let h = if shots.len() <= 4 { 180.0 } else { 140.0 }
-            lay_picture(mut out, mut c, g, shots[i], left, y, half, h, nth)
-            lay_picture(mut out, mut c, g, shots[i + 1], left + half + gap, y, half, h, nth + 1)
-            i += 2; nth += 2; y += h + gap
-        }
-        y += 3.0
+        return y + h + z.under(4.0)
     }
-    y
+    let low = y
+    let places = mosaic(z, shots.len(), room, most)
+    for i in 0..shots.len() {
+        let (x, dy, w, h) = places[i]
+        lay_picture(mut out, mut c, g, shots[i], left + x, y + dy, w, h, nth)
+        nth += 1
+        low = std.num.max(low, y + dy + h)
+    }
+    low + z.under(8.0)
+}
+
+/// Where each of several pictures goes in a room so wide, where there could be `most`.
+pub fn mosaic(z: Sizes, n: u64, wide: f32, most: f32) -> Vec<(f32, f32, f32, f32)> {
+    let out: Vec<(f32, f32, f32, f32)> = []
+    let gap = z.shot_gap
+    let room = wide
+    let half = (room - gap) * 0.5
+    let y: f32 = 0.0
+    if !z.theirs {
+        // Two across, the odd one first and wide.
+        if n % 2 == 1 { out.push((0.0, 0.0, room, 220.0)); y = 220.0 + gap }
+        let h: f32 = if n <= 4 { 180.0 } else { 140.0 }
+        while out.len() < n { out.push((0.0, y, half, h)); out.push((half + gap, y, half, h)); y += h + gap }
+        return out
+    }
+    if n == 3 {
+        // One large, and two beside it.
+        let big = std.f32.floor((room - gap) * 2.0 / 3.0)
+        return [(0.0, 0.0, big, 350.0), (big + gap, 0.0, room - big - gap, 173.0), (big + gap, 177.0, room - big - gap, 173.0)]
+    }
+    if n == 4 { let h = room * 173.0 / most; return [(0.0, 0.0, half, h), (half + gap, 0.0, half, h), (0.0, h + gap, half, h), (half + gap, h + gap, half, h)] }
+    // Three across, in whole pixels, and over them what is left over.
+    let k = std.f32.floor((room - gap * 2.0) / 3.0)
+    if n > 5 { room = k * 3.0 + gap * 2.0; half = (room - gap) * 0.5 }
+    if n % 3 == 1 { out.push((0.0, 0.0, room, 280.0)); y = 280.0 + gap }
+    if n % 3 == 2 { let h = std.num.min(half, 280.0); out.push((0.0, 0.0, half, h)); out.push((half + gap, 0.0, half, h)); y = h + gap }
+    while out.len() < n { for i in 0..3 { out.push((i.to_f32() * (k + gap), y, k, k)) }; y += k + gap }
+    out
 }
 
 /// What is no picture: a film to play, or something to play or keep.
 pub fn lay_file(mut out: Sheet, mut c: Widths, g: Scene, f: File, at: u64, left: f32, right: f32, from: f32) -> f32 needs { Meter } {
-    let y = from
-        if f.is_video() {
-            let (w, h) = fit_in(f.w, f.h, std.num.min(right - left, 420.0), 300.0)
-            out.pics.push(Shown { x: left, y: y + 5.0, w, h, radius: 10.0, what: .Pic(net(if f.proxy != "" { f.proxy.clone() } else { f.url.clone() }, w, h, true, "jpeg", g)) })
-            play(mut out, left, y + 5.0, w, h)
-            out.spots.push(Spot { x: left, y: y + 5.0, w, h, act: .Fetch { n: at }, touch: .Glow, radius: 10.0, hint: "Play ${f.name}" })
-            return y + h + 9.0
-        }
-        let w = std.num.min(right - left, 380.0)
-        out.plates.push(Plate { x: left, y: y + 5.0, w, h: 52.0, radius: 11.0, fill: .Card })
-        let sound = f.mime.starts_with("audio/")
-        out.pics.push(Shown { x: left + 14.0, y: y + 18.0, w: 26.0, h: 26.0, what: .Icon(if sound { .Play } else { .File }), ink: .Link })
-        out.words.push(Word { x: left + 52.0, y: y + 13.0, w: w - 96.0, h: 19.0, text: c.fit(f.name, 13.0, ui.FACE_SEMIBOLD, w - 100.0), size: 13.0, face: ui.FACE_SEMIBOLD, ink: .Text })
-        out.words.push(Word { x: left + 52.0, y: y + 31.0, w: w - 96.0, h: 16.0, text: size_of(f.size), size: 11.0, ink: .Dim })
-        out.pics.push(Shown { x: left + w - 34.0, y: y + 22.0, w: 18.0, h: 18.0, what: .Icon(if sound { .Play } else { .Download }), ink: .Dim })
-        out.spots.push(Spot { x: left, y: y + 5.0, w, h: 52.0, act: .Fetch { n: at }, touch: .Glow, radius: 11.0, hint: if sound { "Play" } else { "Download" } })
-    y + 60.0
+    let z = g.z
+    let y = from + z.over(5.0)
+    if f.is_veiled() {
+        let card = Sheet {}
+        let low = lay_file(mut card, mut c, g, File { name: part(f.name, VEILED.len(), f.name.len()), ..f.clone() }, at, left, right, from)
+        let key = 3000 + at.to_u32()
+        let lid = Spot { x: left, y, w: if f.is_video() { card.pics[0].w } else { card.plates[0].w }, h: low - y - z.under(if f.is_video() { 4.0 } else { 3.0 }), act: .Reveal { n: key }, touch: .Glow, radius: if f.is_video() { z.shot_r } else { card.plates[0].radius }, hint: "Show the hidden file" }
+        card.hide(key)
+        out.lay(move card, 0.0, 0.0)
+        out.spots.push(move lid)
+        return low
+    }
+    if f.is_video() {
+        let (w, h) = fit_in(f.w, f.h, std.num.min(right - left, 420.0), 300.0)
+        out.pics.push(Shown { x: left, y, w, h, radius: z.shot_r, what: .Pic(net(if f.proxy != "" { f.proxy.clone() } else { f.url.clone() }, w, h, true, "jpeg", g)) })
+        play(mut out, left, y, w, h)
+        out.spots.push(Spot { x: left, y, w, h, act: .Fetch { n: at }, touch: .Glow, radius: z.shot_r, hint: "Play ${f.name}" })
+        return y + h + z.under(4.0)
+    }
+    if z.theirs && f.peek != "" { return lay_text_there(mut out, mut c, f, at, left, right, y) + z.under(3.0) }
+    let w = std.num.min(right - left, z.file_w)
+    let h = z.file_h
+    let r = z.file_r
+    out.plates.push(Plate { x: left, y, w, h, radius: r, fill: .Card, edge: true })
+    let sound = f.mime.starts_with("audio/")
+    if z.theirs {
+        // A sheet of paper with a few lines on it.
+        out.plates.push(Plate { x: left + 17.0, y: y + 17.0, w: 30.0, h: 40.0, radius: 3.0, fill: .Paper })
+        if sound { out.pics.push(Shown { x: left + 21.0, y: y + 26.0, w: 22.0, h: 22.0, what: .Icon(.Play), ink: .Hue(BLURPLE) }) }
+        else if f.is_text() { for i in 0..4 { out.plates.push(Plate { x: left + 24.0, y: y + 31.0 + i.to_f32() * 5.0, w: if i == 3 { 10.0 } else { 16.0 }, h: 2.0, radius: 1.0, fill: .Tag }) } }
+        else if f.is_pack() { for i in 0..9 { out.plates.push(Plate { x: left + if i % 2 == 0 { 29.0 } else { 32.0 }, y: y + 21.0 + i.to_f32() * 3.5, w: 3.0, h: 3.5, fill: .Tag }) } }
+        out.words.push(Word { x: left + 55.0, y: y + 19.0, w: w - 72.0, h: 20.0, text: c.fit(f.name, 16.0, 0, w - 72.0), size: 16.0, ink: .Link })
+        out.words.push(Word { x: left + 55.0, y: y + 39.0, w: w - 72.0, h: 16.0, text: size_there(f.size), size: 12.0, ink: .Faint })
+    } else {
+        out.pics.push(Shown { x: left + 14.0, y: y + 13.0, w: 26.0, h: 26.0, what: .Icon(if sound { .Play } else { .File }), ink: .Link })
+        out.words.push(Word { x: left + 52.0, y: y + 8.0, w: w - 96.0, h: 19.0, text: c.fit(f.name, 13.0, ui.FACE_SEMIBOLD, w - 100.0), size: 13.0, face: ui.FACE_SEMIBOLD, ink: .Text })
+        out.words.push(Word { x: left + 52.0, y: y + 26.0, w: w - 96.0, h: 16.0, text: size_of(f.size), size: 11.0, ink: .Dim })
+        out.pics.push(Shown { x: left + w - 34.0, y: y + 17.0, w: 18.0, h: 18.0, what: .Icon(if sound { .Play } else { .Download }), ink: .Dim })
+    }
+    out.spots.push(Spot { x: left, y, w, h, act: .Fetch { n: at }, touch: .Glow, radius: r, hint: if sound { "Play" } else { "Download" } })
+    y + h + z.under(3.0)
 }
 
 priv fn play(mut out: Sheet, x: f32, y: f32, w: f32, h: f32) {
@@ -561,94 +655,243 @@ priv fn lay_picture(mut out: Sheet, mut c: Widths, g: Scene, f: File, x: f32, y:
     let gif = f.mime == "image/gif" || is_gif(f.name)
     let url = if f.proxy != "" && !(gif && f.size < 8_000_000) { f.proxy.clone() } else { f.url.clone() }
     let format = if gif { "gif" } else if f.mime == "image/avif" { "webp" } else { "" }
-    let hidden = f.name.starts_with("SPOILER_")
-    out.pics.push(Shown { x, y, w, h, radius: 10.0, what: .Pic(net(url, w, h, true, format, g)), moves: gif, veil: if hidden { 1000 + n.to_u32() } else { 0 } })
-    if hidden { out.spots.push(Spot { x, y, w, h, act: .Reveal { n: 1000 + n.to_u32() }, touch: .Glow, radius: 10.0, hint: "Show the hidden picture" }) }
-    out.spots.push(Spot { x, y, w, h, act: .View { n }, touch: .Plain, radius: 10.0, veil: if hidden { 1000 + n.to_u32() } else { 0 }, hint: if f.about != "" { f.about.clone() } else { "" } })
+    let hidden = f.is_veiled()
+    out.pics.push(Shown { x, y, w, h, radius: g.z.shot_r, what: .Pic(net(url, w, h, true, format, g)), moves: gif, veil: if hidden { 1000 + n.to_u32() } else { 0 } })
+    if hidden { out.spots.push(Spot { x, y, w, h, act: .Reveal { n: 1000 + n.to_u32() }, touch: .Glow, radius: g.z.shot_r, hint: "Show the hidden picture" }) }
+    out.spots.push(Spot { x, y, w, h, act: .View { n }, touch: .Plain, radius: g.z.shot_r, veil: if hidden { 1000 + n.to_u32() } else { 0 }, hint: if f.about != "" { f.about.clone() } else { "" } })
 }
 
-priv fn lay_embed(mut out: Sheet, mut c: Widths, s: Store, g: Scene, e: Embed, left: f32, right: f32, from: f32, mut nth: u64) -> f32 needs { Meter } {
-    let y = from + 5.0
+/// The address of a picture as it is best fetched.
+pub fn source(p: Picture) -> str { if p.proxy != "" { p.proxy.clone() } else { p.url.clone() } }
+
+/// `more` are the pictures of the embeds after this one that have the same address: Discord shows them as one card.
+priv fn lay_embed(mut out: Sheet, mut c: Widths, s: Store, g: Scene, e: Embed, more: Vec<Picture>, left: f32, most: f32, from: f32, mut nth: u64) -> f32 needs { Meter } {
+    let z = g.z
+    let y = from + z.over(5.0)
     let big = picture_in(e)
     let mine = nth
     if big is .Some(_) { nth += 1 }
     if e.kind == "image" || e.kind == "gifv" {
         let .Some(p) = big else { return from }
-        let (w, h) = fit_in(p.w, p.h, right - left, 320.0)
+        let (w, h) = fit_in(p.w, p.h, std.num.min(most - left, z.link_w), z.link_h)
         let gif = is_gif(p.url)
-        out.pics.push(Shown { x: left, y, w, h, radius: 10.0, what: .Pic(net(if p.proxy != "" { p.proxy.clone() } else { p.url.clone() }, w, h, true, if gif { "gif" } else { "" }, g)), moves: gif, film: film_in(e) })
-        out.spots.push(Spot { x: left, y, w, h, act: .View { n: mine }, touch: .Plain, radius: 10.0 })
-        return y + h + 4.0
+        out.pics.push(Shown { x: left, y, w, h, radius: z.shot_r, what: .Pic(net(source(p), w, h, true, if gif { "gif" } else { "" }, g)), moves: gif, film: film_in(e) })
+        out.spots.push(Spot { x: left, y, w, h, act: .View { n: mine }, touch: .Plain, radius: z.shot_r })
+        return y + h + z.under(4.0)
     }
-    let pad: f32 = 14.0
-    let x = left + pad + 3.0
-    let end = right - pad
+    let right = if z.hugs { std.num.min(most, left + card_wish(s, g, mut c, e)) } else { most }
+    let x = left + z.card_left
+    let end = right - z.card_right
     let card = Sheet {}
     let top = y
-    let cy = y + 11.0
-    let side = big is .None && e.thumb is .Some(_)
-    let text_end = if side { end - 88.0 } else { end }
-    if e.site != "" { card.words.push(Word { x, y: cy, w: text_end - x, h: 16.0, text: c.fit(e.site, 11.5, 0, text_end - x), size: 11.5, ink: .Dim }); cy += 19.0 }
+    let cy = y + z.card_top
+    let side = (big is .None || z.theirs) && e.thumb is .Some(_)
+    let thumb_w = if e.thumb is .Some(p) { z.beside_fit(p, z.thumb).0 } else { 0.0 }
+    let text_end = if side { end - z.thumb_gap - if z.hugs { thumb_w } else { z.thumb } } else { end }
+    if e.site != "" { card.words.push(Word { x, y: cy, w: text_end - x, h: z.site.line, text: c.fit(e.site, z.site.size, 0, text_end - x), size: z.site.size, ink: z.site.ink }); cy += z.site.line + z.under(3.0) }
     if e.author != "" {
-        let label = c.fit(e.author, 13.0, ui.FACE_SEMIBOLD, text_end - x)
-        card.words.push(Word { x, y: cy, w: text_end - x, h: 18.0, text: label.clone(), size: 13.0, face: ui.FACE_SEMIBOLD })
-        if is_web(e.author_url) { card.spots.push(Spot { x, y: cy, w: c.of(label, 13.0, ui.FACE_SEMIBOLD), h: 18.0, act: .Open(e.author_url.clone()), touch: .Under }) }
-        cy += 22.0
+        let at = x
+        let h = z.author.line
+        if e.author_pic is .Some(p) {
+            h = std.num.max(h, z.author_pic)
+            card.pics.push(Shown { x, y: cy + (h - z.author_pic) * 0.5, w: z.author_pic, h: z.author_pic, radius: z.author_pic * 0.5, what: .Pic(net(source(p), z.author_pic, z.author_pic, true, "", g)) })
+            at += z.author_pic + 8.0
+        }
+        let label = c.fit(e.author, z.author.size, z.author.face, text_end - at)
+        card.words.push(Word { x: at, y: cy, w: text_end - at, h, text: label.clone(), size: z.author.size, face: z.author.face, ink: z.author.ink })
+        if is_web(e.author_url) { card.spots.push(Spot { x: at, y: cy, w: c.of(label, z.author.size, z.author.face), h, act: .Open(e.author_url.clone()), touch: .Under }) }
+        cy += h + z.under(4.0)
     }
     if e.title != "" {
-        let t = Setter.new(x, text_end, cy, 20.0)
-        let k = Hand { size: 14.5, face: ui.FACE_BOLD, ink: if is_web(e.url) { .Link } else { .Text }, body: true }
-        if is_web(e.url) { t.linked(mut c, e.title, k, e.url) } else { t.text(mut c, e.title, k) }
-        t.close(3.0)
-        cy = t.y
-        card.lay(t.sheet.clone(), 0.0, 0.0)
+        let t = set_mark(s, g, mut c, read_words(e.title), x, text_end, cy, Type { ink: if is_web(e.url) { .Link } else { z.title.ink }, ..z.title }, "")
+        if is_web(e.url) { t.lead(e.url) }
+        cy += t.h + z.under(3.0) + if z.theirs && e.text != "" { 1.0 } else { 0.0 }
+        card.lay(move t, 0.0, 0.0)
     }
     if e.text != "" {
-        let t = set_mark(s, g, mut c, read_mark(e.text), x, text_end, cy, 13.5, "")
+        let t = set_mark(s, g, mut c, read_mark(e.text), x, text_end, cy, z.card, "")
         let h = t.h
         card.lay(move t, 0.0, 0.0)
-        cy += h + 4.0
+        cy += h + z.under(4.0)
     }
-    if side { if e.thumb is .Some(p) {
-        let (w, h) = fit_in(p.w, p.h, 76.0, 76.0)
-        card.pics.push(Shown { x: end - w, y: top + 13.0, w, h, radius: 7.0, what: .Pic(net(if p.proxy != "" { p.proxy.clone() } else { p.url.clone() }, w, h, true, "", g)) })
-        cy = std.num.max(cy, top + 16.0 + h)
-    } }
-    let i: u64 = 0
-    while i < e.facts.len() {
-        // Facts marked so stand up to three in a row.
-        let n: u64 = 1
-        if e.facts[i].inline { while n < 3 && i + n < e.facts.len() && e.facts[i + n].inline { n += 1 } }
-        let w = (end - x) / n.to_f32()
+    if side && !z.theirs { cy = std.num.max(cy, low_of_thumb(mut card, g, e, end, top)) }
+    for (i, n) in fact_rows(e.facts) {
         let low = cy
+        let fy = cy + z.over(4.0)
+        // Beside a small picture there the facts keep clear of it.
+        let places = if z.hugs { shares(fact_wants(s, g, mut c, e.facts, n), text_end - x, 8.0) } else { [((end - x) / n.to_f32() * k.to_f32(), (end - x) / n.to_f32() - 8.0) for k in 0..n] }
         for k in 0..n {
             let f = e.facts[i + k].clone()
-            let fx = x + w * k.to_f32()
-            let a = set_mark(s, g, mut c, read_mark(f.name), fx, fx + w - 8.0, cy + 4.0, 12.5, "")
-            for word in mut a.words { if word.face == 0 { word.face = ui.FACE_BOLD } }
-            let ah = a.h
+            let fx = x + places[k].0
+            let a = set_mark(s, g, mut c, read_words(f.name), fx, fx + places[k].1, fy, z.fact_name, "")
+            let vy = fy + a.h + z.fact_gap
             card.lay(move a, 0.0, 0.0)
-            let b = set_mark(s, g, mut c, read_mark(f.value), fx, fx + w - 8.0, cy + 4.0 + ah, 13.0, "")
-            low = std.num.max(low, cy + 4.0 + ah + b.h)
+            let b = set_mark(s, g, mut c, read_mark(f.value), fx, fx + places[k].1, vy, z.fact, "")
+            low = std.num.max(low, vy + b.h)
             card.lay(move b, 0.0, 0.0)
         }
-        cy = low + 4.0
+        cy = low + z.under(4.0)
+    }
+    if side && z.theirs { cy = std.num.max(cy, low_of_thumb(mut card, g, e, end, top)) }
+    if big is .Some(p) { if more.len() > 0 {
+        cy += z.apart
+        let all: Vec<File> = [File { name: "", url: q.url.clone(), proxy: q.proxy.clone(), w: q.w, h: q.h, mime: if is_gif(q.url) { "image/gif" } else { "image/png" } } for q in more]
+        let _ = all.insert(0, File { url: p.url.clone(), proxy: p.proxy.clone(), w: p.w, h: p.h, mime: if is_gif(p.url) { "image/gif" } else { "image/png" } }) catch { _ => {} }
+        let n = mine
+        cy = lay_shots(mut card, mut c, g, all, x, end, cy, z.shot_w, mut n)
+        nth = n
+    } else {
+        let (w, h) = fit_in(p.w, p.h, std.num.min(end - x, z.card_shot_w), z.card_shot_h)
+        cy += if z.apart > 0.0 { z.apart } else { 4.0 }
+        let radius = z.card_shot_r
+        card.pics.push(Shown { x, y: cy, w, h, radius, what: .Pic(net(source(p), w, h, true, if is_gif(p.url) { "gif" } else { "" }, g)), moves: is_gif(p.url) })
+        if e.video != "" { play(mut card, x, cy, w, h) }
+        card.spots.push(Spot { x, y: cy, w, h, act: if e.video != "" { .Open(if is_web(e.url) { e.url.clone() } else { e.video.clone() }) } else { .View { n: mine } }, touch: .Plain, radius })
+        cy += h + z.under(5.0)
+    } }
+    let foot = foot_of(e, g)
+    if foot != "" {
+        let at = x
+        let h = z.foot.line
+        cy += z.over(2.0)
+        if e.foot_pic is .Some(p) && e.footer != "" {
+            h = std.num.max(h, z.foot_pic)
+            card.pics.push(Shown { x, y: cy + (h - z.foot_pic) * 0.5, w: z.foot_pic, h: z.foot_pic, radius: z.foot_pic * 0.5, what: .Pic(net(source(p), z.foot_pic, z.foot_pic, true, "", g)) })
+            at += z.foot_pic + 8.0
+        }
+        let lines: Vec<Row> = [Row { from: 0, to: foot.len() }]
+        if z.theirs { lines = rows_of(mut c, foot, z.foot.size, end - at) }
+        for i in 0..lines.len() {
+            let text = if z.theirs { part(foot, lines[i].from, lines[i].to) } else { c.fit(foot, z.foot.size, 0, end - at) }
+            card.words.push(Word { x: at, y: cy + i.to_f32() * z.foot.line, w: end - at, h: if lines.len() == 1 { h } else { z.foot.line }, text, size: z.foot.size, face: z.foot.face, ink: z.foot.ink })
+        }
+        cy += std.num.max(h, lines.len().to_f32() * z.foot.line) + z.under(2.0)
+    }
+    let h = cy + z.card_foot - top
+    lay_card(mut out, move card, z, left, top, right - left, h, z.card_r, .Some(e.color))
+    top + h + z.card_under
+}
+
+/// A plate with a line of its colour at the left, and what lies on it.
+pub fn lay_card(mut out: Sheet, move card: Sheet, z: Sizes, x: f32, y: f32, w: f32, h: f32, radius: f32, bar: Option<u32>) {
+    for p in mut card.plates { p.on_card = true }
+    // Between two pixels its edges would blur into each other.
+    let y = if z.theirs { std.f32.round(y) } else { y }
+    let h = if z.theirs { std.f32.round(h) } else { h }
+    out.plates.push(Plate { x, y, w, h, radius, fill: .Card, edge: true })
+    if bar is .Some(c) {
+        if z.theirs {
+            // It fills the card's edge: the card is laid over the rest of it.
+            let by: f32 = if radius > 4.0 { 1.0 } else { 0.0 }
+            out.plates.push(Plate { x: x + by, y: y + 1.0, w: radius * 2.0 + 4.0, h: h - 2.0, radius: radius - 1.0, fill: .Bar(c) })
+            out.plates.push(Plate { x: x + by + 4.0, y: y + 1.0, w: radius * 2.0, h: h - 2.0, fill: .Card })
+        } else { out.plates.push(Plate { x: x + 7.0, y: y + 10.0, w: 3.0, h: h - 20.0, radius: 1.5, fill: .Bar(c) }) }
+    }
+    out.lay(move card, 0.0, 0.0)
+}
+
+/// The small picture at the right of a card. Tells what has to stay below it.
+priv fn low_of_thumb(mut card: Sheet, g: Scene, e: Embed, end: f32, top: f32) -> f32 {
+    let z = g.z
+    let .Some(p) = e.thumb else { return 0.0 }
+    let (w, h) = z.beside_fit(p, z.thumb)
+    card.pics.push(Shown { x: end - w, y: top + z.thumb_y, w, h, radius: z.thumb_r, what: .Pic(net(source(p), w, h, true, "", g)) })
+    top + z.thumb_y + h + z.under(3.0)
+}
+
+/// How large a small picture beside words is. One of which that is not known is square there.
+pub fn Sizes.beside_fit(z: Sizes, p: Picture, most: f32) -> (f32, f32) { if z.theirs && p.w == 0 { (most, most) } else { fit_in(p.w, p.h, most, most) } }
+
+/// What stands below a card, with the time it says it is from.
+priv fn foot_of(e: Embed, g: Scene) -> str {
+    let when = if e.at == 0 { "" } else if g.z.theirs { stamp_there(e.at, g.now, g.zone) } else { stamp_of(e.at, g.now, g.zone) }
+    if e.footer != "" && when != "" { "${e.footer} • $when" } else { "${e.footer}$when" }
+}
+
+/// Facts marked so stand up to three in a row: where each row begins, and how many are in it.
+priv fn fact_rows(all: Vec<Fact>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < all.len() {
+        let n: u64 = 1
+        if all[i].inline { while n < 3 && i + n < all.len() && all[i + n].inline { n += 1 } }
+        out.push((i, n))
         i += n
     }
-    if big is .Some(p) {
-        let (w, h) = fit_in(p.w, p.h, end - x, 280.0)
-        cy += 4.0
-        card.pics.push(Shown { x, y: cy, w, h, radius: 8.0, what: .Pic(net(if p.proxy != "" { p.proxy.clone() } else { p.url.clone() }, w, h, true, if is_gif(p.url) { "gif" } else { "" }, g)), moves: is_gif(p.url) })
-        if e.video != "" { play(mut card, x, cy, w, h) }
-        card.spots.push(Spot { x, y: cy, w, h, act: if e.video != "" { .Open(if is_web(e.url) { e.url.clone() } else { e.video.clone() }) } else { .View { n: mine } }, touch: .Plain, radius: 8.0 })
-        cy += h + 5.0
+    out
+}
+
+const BOUNDLESS: f32 = 100_000.0
+
+/// How wide words would be that never had to turn.
+pub fn mark_wish(s: Store, g: Scene, mut c: Widths, blocks: Vec<Block>, as_: Type) -> f32 needs { Meter } {
+    let k = set_mark(s, g, mut c, blocks, 0.0, BOUNDLESS, 0.0, as_, "")
+    let end = k.end()
+    for p in k.plates { if p.fill is .Code && p.w > BOUNDLESS * 0.5 { return (end + g.z.code_x) / g.z.code_wide } else { end = std.num.max(end, p.x + p.w) } }
+    end
+}
+
+/// How far to the right its words and pictures go.
+pub fn Sheet.end(k: Sheet) -> f32 {
+    let out: f32 = 0.0
+    for w in k.words { out = std.num.max(out, w.x + w.w) }
+    for p in k.pics { out = std.num.max(out, p.x + p.w) }
+    out
+}
+
+/// How wide each column of facts would like to be, of all rows with so many.
+priv fn fact_wants(s: Store, g: Scene, mut c: Widths, all: Vec<Fact>, n: u64) -> Vec<f32> needs { Meter } {
+    let out = [0.0f32 for _ in 0..n]
+    for (i, k) in fact_rows(all) {
+        if k != n { continue }
+        for j in 0..n { out[j] = std.num.max(out[j], std.num.max(mark_wish(s, g, mut c, read_words(all[i + j].name), g.z.fact_name), mark_wish(s, g, mut c, read_mark(all[i + j].value), g.z.fact))) }
     }
-    if e.footer != "" { card.words.push(Word { x, y: cy + 2.0, w: end - x, h: 16.0, text: c.fit(e.footer, 11.0, 0, end - x), size: 11.0, ink: .Faint }); cy += 20.0 }
-    let h = cy + 9.0 - top
-    out.plates.push(Plate { x: left, y: top, w: right - left, h, radius: 10.0, fill: .Card })
-    out.plates.push(Plate { x: left + 7.0, y: top + 10.0, w: 3.0, h: h - 20.0, radius: 1.5, fill: .Bar(e.color) })
-    out.lay(move card, 0.0, 0.0)
-    top + h + 3.0
+    out
+}
+
+/// Parts a room among columns: each gets what it wants and as much of the rest as the others, or, when there is not
+/// enough, those that want much go short. Tells where each begins and how wide it is.
+pub fn shares(wants: Vec<f32>, room: f32, gap: f32) -> Vec<(f32, f32)> {
+    let n = wants.len()
+    let left = room - gap * (n.to_f32() - 1.0)
+    let sum: f32 = 0.0
+    for w in wants { sum += w }
+    let wide = [w for w in wants]
+    if sum <= left { for i in 0..n { wide[i] += (left - sum) / n.to_f32() } } else {
+        // The even share grows with what the modest ones leave.
+        let fair = left / n.to_f32()
+        for _ in 0..n {
+            let rest = left
+            let short: f32 = 0.0
+            for w in wants { if w <= fair { rest -= w } else { short += 1.0 } }
+            fair = rest / std.num.max(short, 1.0)
+        }
+        for i in 0..n { wide[i] = std.num.min(wants[i], fair) }
+    }
+    let x: f32 = 0.0
+    let out: Vec<(f32, f32)> = []
+    for w in wide { out.push((x, w)); x += w + gap }
+    out
+}
+
+/// How wide a card would like to be, with its edges.
+priv fn card_wish(s: Store, g: Scene, mut c: Widths, e: Embed) -> f32 needs { Meter } {
+    let z = g.z
+    let most = c.of(e.site, z.site.size, 0)
+    most = std.num.max(most, c.of(e.author, z.author.size, z.author.face) + if e.author_pic is .Some(_) { z.author_pic + 8.0 } else { 0.0 })
+    most = std.num.max(most, mark_wish(s, g, mut c, read_words(e.title), z.title))
+    if e.text != "" { most = std.num.max(most, mark_wish(s, g, mut c, read_mark(e.text), z.card)) }
+    for (_, n) in fact_rows(e.facts) {
+        let all = 8.0 * (n.to_f32() - 1.0)
+        for w in fact_wants(s, g, mut c, e.facts, n) { all += w }
+        most = std.num.max(most, all)
+    }
+    if e.thumb is .Some(p) { most += z.thumb_gap + z.beside_fit(p, z.thumb).0 }
+    most = std.num.max(most, c.of(foot_of(e, g), z.foot.size, z.foot.face) + if e.foot_pic is .Some(_) { z.foot_pic + 8.0 } else { 0.0 })
+    let wide = most + 1.0 + z.card_left + z.card_right
+    // A large picture says how wide all of it gets.
+    if picture_in(e) is .Some(p) { return std.num.min(std.num.max(wide, fit_in(p.w, p.h, z.card_shot_w, z.card_shot_h).0 + z.card_left + z.card_right), 432.0) }
+    wide
 }
 
 priv fn lay_poll(mut out: Sheet, mut c: Widths, g: Scene, p: Poll, left: f32, right: f32, from: f32) -> f32 needs { Meter } {
@@ -692,21 +935,23 @@ priv fn lay_poll(mut out: Sheet, mut c: Widths, g: Scene, p: Poll, left: f32, ri
 priv fn lay_reacts(mut out: Sheet, mut c: Widths, g: Scene, m: Message, left: f32, right: f32, from: f32) -> f32 needs { Meter } {
     let x = left
     let y = from + 5.0
+    let h = g.z.react_h
+    let radius = g.z.react_r
     for r in m.reacts {
         let text = "${r.count}"
         let w = c.of(text, 12.5, ui.FACE_SEMIBOLD) + 38.0
-        if x + w > right { x = left; y += 31.0 }
-        out.plates.push(Plate { x, y, w, h: 27.0, radius: 13.5, fill: if r.mine { .ChipMine } else { .Chip } })
-        out.pics.push(Shown { x: x + 8.0, y: y + 5.0, w: 17.0, h: 17.0, what: .Pic(emoji_pic(r.emoji, 17.0, g)), moves: r.emoji.animated })
-        out.words.push(Word { x: x + 30.0, y, w: w - 34.0, h: 27.0, text, size: 12.5, face: ui.FACE_SEMIBOLD, ink: if r.mine { .Mention } else { .Dim } })
-        out.spots.push(Spot { x, y, w, h: 27.0, act: .React(r.emoji.clone()), touch: .Glow, radius: 13.5, hint: ":${r.emoji.name}:" })
+        if x + w > right { x = left; y += h + 4.0 }
+        out.plates.push(Plate { x, y, w, h, radius, fill: if r.mine { .ChipMine } else { .Chip }, edge: true })
+        out.pics.push(Shown { x: x + 8.0, y: y + (h - 17.0) * 0.5, w: 17.0, h: 17.0, what: .Pic(emoji_pic(r.emoji, 17.0, g)), moves: r.emoji.animated })
+        out.words.push(Word { x: x + 30.0, y, w: w - 34.0, h, text, size: 12.5, face: ui.FACE_SEMIBOLD, ink: if r.mine { .Mention } else { .Dim } })
+        out.spots.push(Spot { x, y, w, h, act: .React(r.emoji.clone()), touch: .Glow, radius, hint: ":${r.emoji.name}:" })
         x += w + 5.0
     }
-    if x + 32.0 > right { x = left; y += 31.0 }
-    out.plates.push(Plate { x, y, w: 32.0, h: 27.0, radius: 13.5, fill: .Chip })
-    out.pics.push(Shown { x: x + 8.0, y: y + 5.5, w: 16.0, h: 16.0, what: .Icon(.Smile), ink: .Faint })
-    out.spots.push(Spot { x, y, w: 32.0, h: 27.0, act: .MoreReact, touch: .Glow, radius: 13.5, hint: "Add a reaction" })
-    y + 31.0
+    if x + 32.0 > right { x = left; y += h + 4.0 }
+    out.plates.push(Plate { x, y, w: 32.0, h, radius, fill: .Chip, edge: true })
+    out.pics.push(Shown { x: x + 8.0, y: y + (h - 16.0) * 0.5, w: 16.0, h: 16.0, what: .Icon(.Smile), ink: .Faint })
+    out.spots.push(Spot { x, y, w: 32.0, h, act: .MoreReact, touch: .Glow, radius, hint: "Add a reaction" })
+    y + h + 4.0
 }
 
 // ---- bubbles ----

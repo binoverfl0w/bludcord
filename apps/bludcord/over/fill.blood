@@ -48,6 +48,8 @@ pub struct Entry {
     pub label: str = ""
     pub kind: Field = .Line
     pub hint: str = ""
+    /// What a bot says about it, apart from what stands in the empty field.
+    pub about: str = ""
     pub text: str = ""
     pub picks: Vec<Choice> = []
     pub from: Source = .Own
@@ -74,7 +76,12 @@ pub struct Entry {
     pub framed: bool = false
     pub edit: Edit = Edit {}
     pub lines: Vec<Row> = []
+    /// A text of a bot, set.
+    pub sheet: Sheet = Sheet {}
 }
+
+/// The one line there is room for beside or in a field.
+pub fn Entry.told(e: Entry) -> str { if e.about != "" { e.about.clone() } else { e.hint.clone() } }
 
 pub struct Form {
     pub title: str = ""
@@ -94,6 +101,10 @@ pub struct Form {
     /// Where the entries stand: which, how high up, how tall; and how tall they are together.
     pub view: Vec<(u64, f32, f32)> = []
     pub tall: f32 = 0.0
+    /// In Discord's look: the title, all else that is not typed in, and what can be chosen without opening a list.
+    pub top: Sheet = Sheet {}
+    pub sheet: Sheet = Sheet {}
+    pub options: Vec<Open> = []
     /// The first open choice in sight.
     pub from: u64 = 0
     /// The open choice the keyboard is at.

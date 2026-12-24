@@ -28,6 +28,8 @@ pub fn office_fill(s: Skin, f: Fill) -> ui.Color {
         .Bar(c) => if c == 0 { s.iris } else { s.named(c) }
         .Mention => ui.Color.clear(), .Veil => hue(0xc7c7c7), .Tag => s.iris, .Stamp => s.love, .Rest => s.raise, .Share => hue(0xc7c7c7), .ShareMine => s.iris, .Line => s.line, .New => s.iris
         .Push(k) => match k { 1 => s.iris, 3 => hue(0x107c10), 4 => s.love, _ => hue(0x616161) }, .Wave => s.faint, .Said => hue(0xf5f5f5), .Mine => hue(0xe8ebfa)
+        .Stain(came) => s.fade(if came { s.foam } else { s.love }, 0.14), .Shell(n) => s.fade(s.ink(.Shell(n)), 0.3)
+        .Well | .Dull(_) => s.ground, .Paper | .Care => s.raise, .Hole => s.ground, .Dab => hue(0xffffff)
     }
 }
 
@@ -47,7 +49,7 @@ pub fn sign_of(i: Icon) -> str {
         .Live => "\u{e030}", .Shield => "\u{e031}", .Sticker => "\u{e032}", .Clock => "\u{e033}", .Home => "\u{e034}", .Folder => "\u{e035}"
         .Bot => "\u{e036}", .Camera => "\u{e037}", .CameraOff => "\u{e038}", .Screen => "\u{e039}", .Stop => "\u{e03a}", .Pause => "\u{e03b}"
         .Poll => "\u{e03c}", .Ear => "\u{e03d}", .HangUp => "\u{e03e}", .Call => "\u{e03f}", .Slash => "\u{e040}", .Forward => "\u{e041}"
-        .Expand => "\u{e042}",
+        .Expand => "\u{e042}", .Out => "\u{e013}",
     }
 }
 pub fn full_sign_of(i: Icon) -> str {
@@ -63,7 +65,7 @@ pub fn full_sign_of(i: Icon) -> str {
         .Live => "\u{e130}", .Shield => "\u{e131}", .Sticker => "\u{e132}", .Clock => "\u{e133}", .Home => "\u{e134}", .Folder => "\u{e135}"
         .Bot => "\u{e136}", .Camera => "\u{e137}", .CameraOff => "\u{e138}", .Screen => "\u{e139}", .Stop => "\u{e13a}", .Pause => "\u{e13b}"
         .Poll => "\u{e13c}", .Ear => "\u{e13d}", .HangUp => "\u{e13e}", .Call => "\u{e13f}", .Slash => "\u{e140}", .Forward => "\u{e141}"
-        .Expand => "\u{e142}",
+        .Expand => "\u{e142}", .Out => "\u{e113}",
     }
 }
 

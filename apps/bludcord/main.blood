@@ -13,6 +13,7 @@ const HELP: str = "bludcord — a Discord client
       --files FOLDER  where “attachment://” names are found; else beside the file
       --bot NAME      who has written it
       --wide 480      how wide it is, 640 if not said
+      --look NAME     “discord” if not said, as Discord draws it in the dark; or “light”, or “bludcord”
       --play FILE     clicks before the picture is taken; what they would send is printed
 
 The token is asked for in the window and kept in the desktop's keyring.
@@ -30,6 +31,7 @@ pub fn main() -> u8 {
         let files = ""
         let bot = ""
         let wide: u64 = 640
+        let look = ""
         let i: u64 = 0
         while i < args.len() {
             let word = args[i].clone()
@@ -38,7 +40,7 @@ pub fn main() -> u8 {
                 "--demo" => demo = true
                 "--version" => { tell_out("bludcord ${VERSION}\n"); return 0 }
                 "--help" | "-h" => { tell_out("$HELP\n"); return 0 }
-                "--play" | "--preview" | "--shot" | "--files" | "--bot" | "--wide" => {
+                "--play" | "--preview" | "--shot" | "--files" | "--bot" | "--wide" | "--look" => {
                     if i >= args.len() { std.sys.Stdio.eprintln("bludcord: $word needs something after it"); return 2 }
                     let what = args[i].clone()
                     i += 1
@@ -48,6 +50,7 @@ pub fn main() -> u8 {
                         "--shot" => shot = what
                         "--files" => files = what
                         "--bot" => bot = what
+                        "--look" => look = what
                         _ => wide = std.num.min(std.num.max(std.num.parse_u64(what) ?? 0, 240), 2000)
                     }
                 }
@@ -55,10 +58,11 @@ pub fn main() -> u8 {
             }
         }
         let site = Site.of_env()
-        if show == "" && (shot != "" || files != "" || bot != "") { std.sys.Stdio.eprintln("bludcord: --shot, --files and --bot go with --preview"); return 2 }
+        if show == "" && (shot != "" || files != "" || bot != "" || look != "") { std.sys.Stdio.eprintln("bludcord: --shot, --files, --bot and --look go with --preview"); return 2 }
         if show != "" {
+            let seen = look_named(look) ?? { std.sys.Stdio.eprintln("bludcord: there is no look “$look”; there are discord, light and bludcord"); return 2 }
             site.local = true
-            return provide { http.Client.Live } { preview(site, script, show, shot, files, bot, wide.to_f32()) }
+            return provide { http.Client.Live } { preview(site, script, show, shot, files, bot, wide.to_f32(), seen) }
         }
         let world: World = if demo { .Demo } else { .Discord }
         if demo { site.cdn = "demo:" }
@@ -71,7 +75,7 @@ pub fn main() -> u8 {
 }
 
 /// Reads what a bot sends and shows it.
-priv fn preview(site: Site, script: str, file: str, shot: str, files: str, bot: str, wide: f32) -> u8 needs { std.sys.Stdio,
+priv fn preview(site: Site, script: str, file: str, shot: str, files: str, bot: str, wide: f32, look: u8) -> u8 needs { std.sys.Stdio,
     ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
     http.HostLookup, http.Client, desk.Desk, desk.Native,
 } {
@@ -82,8 +86,10 @@ priv fn preview(site: Site, script: str, file: str, shot: str, files: str, bot: 
     let scratch = "${desk.scratch_dir()}/bludcord-preview-${std.sys.Clock.wall().ns}"
     if !bare_dir(desk.scratch_dir(), scratch) { std.sys.Stdio.eprintln("bludcord: $scratch cannot be made"); return 2 }
     bring_along(mut p, if files != "" { files } else if beside == "" { "." } else { beside }, scratch)
+    if is_theirs(look) { for m in p.messages { if m.poll is .Some(_) { p.doubt("a poll is drawn as bludcord draws it, not as Discord does") } } }
     for d in p.doubts { std.sys.Stdio.eprintln("note: $d") }
     p.wide = wide
+    p.look = look
     // What a click opens needs room as well.
     let steps = if shot == "" { script.clone() } else { "rest\nfit${if script != "" { " 700" } else { "" }}\nrest\n$script\nrest\nshot $shot" }
     open(site, .Preview(move p), steps)
