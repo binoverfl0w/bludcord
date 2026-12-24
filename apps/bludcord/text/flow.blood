@@ -93,6 +93,10 @@ pub enum Act {
     Vote { answer: u64 }
     /// A bot's button or list, by its place in the message.
     Press { n: u64 }
+    /// Opens a fold of a bot's message, or shuts it.
+    Fold { n: u64 }
+    /// Puts a command that a message names into the box.
+    Slash { id: u64, name: str }
     /// Puts away what only the user can see.
     Away
     Copy(str)
@@ -314,6 +318,8 @@ pub struct Scene {
     pub cdn: str = ""
     /// How wide the column of names left of the faces is; without one they stand above what is said.
     pub cast: f32 = 0.0
+    /// Nothing is there but the messages.
+    pub bare: bool = false
 }
 
 pub const BODY: f32 = 14.5
@@ -462,7 +468,7 @@ priv fn Setter.span(mut t: Setter, mut c: Widths, s: Store, g: Scene, sp: Span, 
             t.chip(mut c, if known { "# ${s.title(id)}" } else { "# unknown" }, Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, if known { .Room { id } } else { .None })
         }
         .Everyone(name) => t.chip(mut c, name, Hand { ink: .Called, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
-        .Command(name) => t.chip(mut c, "/$name", Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
+        .Command { name, id } => t.chip(mut c, "/$name", Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, .Slash { id, name: name.clone() })
         .Time { at, style } => t.chip(mut c, told(at, style, g.now, g.zone), k, .Bit, .None)
         .Emoji(e) => {
             t.room(emoji)

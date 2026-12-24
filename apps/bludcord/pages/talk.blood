@@ -76,7 +76,7 @@ priv fn skeleton(s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
 
 priv fn draw_row(a: App, s: Skin, mut v: ui.View<Msg>, r: Seen, top: bool, busy: bool) {
     let g = v.open_stack_ix(r.ix, ui.Box { w: .Fixed { pt: a.log_w }, h: .Fixed { pt: r.h } })
-    if r.ix == 0 { if top { beginning(a, s, mut v) } else if busy { say(mut v, "Fetching older messages…", 0.0, 0.0, a.log_w, r.h, Pen { size: 12.5, color: s.faint, mid: true }) } }
+    if r.ix == 0 && !a.bare { if top { beginning(a, s, mut v) } else if busy { say(mut v, "Fetching older messages…", 0.0, 0.0, a.log_w, r.h, Pen { size: 12.5, color: s.faint, mid: true }) } }
     if a.row_message(r) is .Some(m) { if a.laid.get_view(m.id) is .Some(k) { draw_message(a, s, mut v, m, k, r) } }
     v.end(move g)
 }
@@ -417,20 +417,43 @@ priv fn draw_typists(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
 
 pub fn span_of(n: u64) -> str { if n < 60 { "$n s" } else if n < 3600 { "${n / 60} min" } else { "${n / 3600} h" } }
 
-/// Names, channels or emoji that fit what is being written.
+/// How many suggestions stand there at once, and how tall each is.
+const HINTS: u64 = 8
+const HINT: f32 = 38.0
+
+/// How tall the line above them is, and all of them together.
+priv fn App.hints_head(a: App) -> f32 { if a.hint_head != "" { 28.0 } else { 0.0 } }
+pub fn App.hints_h(a: App) -> f32 { std.num.min(a.hints.len(), HINTS).to_f32() * HINT + 12.0 + a.hints_head() }
+/// From which to which they are in sight; the rest come with the arrow keys.
+pub fn App.hints_seen(a: App) -> (u64, u64) {
+    let all = a.hints.len()
+    let seen = std.num.min(all, HINTS)
+    let from = std.num.min(if a.hint_at + 2 > seen { a.hint_at + 2 - seen } else { 0 }, all - seen)
+    (from, from + seen)
+}
+/// How far below the top of them the one stands that is number `i` of those in sight.
+pub fn App.hint_y(a: App, i: u64) -> f32 { 6.0 + a.hints_head() + i.to_f32() * HINT }
+
+/// Names, channels, emoji or choices that fit what is being written.
 pub fn draw_hints(a: App, s: Skin, mut v: ui.View<Msg>, x: f32, bottom: f32, w: f32) {
-    let h = a.hints.len().to_f32() * 38.0 + 12.0
+    let all = a.hints.len()
+    let (first, end) = a.hints_seen()
+    let h = a.hints_h()
+    let head = a.hints_head()
     put(mut v, "hints", 0, x, bottom - h - 8.0, w, h, ui.Style { radius: 13.0, bg: .Some(s.card), border_w: 1.0, border: .Some(s.raise), shadow_blur: 20.0, shadow_dy: 4.0, shadow_alpha: 0.25 }) { mut v =>
-        for i in 0..a.hints.len() {
+        if all > end - first { plate(mut v, w - 7.0, 8.0 + head + (h - 16.0 - head) * first.to_f32() / all.to_f32(), 3.0, (h - 16.0 - head) * (end - first).to_f32() / all.to_f32(), 1.5, s.fade(s.text, 0.2)) }
+        if head > 0.0 { let t = cut(mut v, a.hint_head, 12.0, ui.FACE_MEDIUM, w - 40.0); tell_line(mut v, a, t, 18.0, 6.0, w - 36.0, 24.0, Pen { size: 12.0, face: ui.FACE_MEDIUM, color: s.dim }) }
+        for i in first..end {
             let k = a.hints[i].clone()
-            tap(mut v, "hint", i, 6.0, 6.0 + i.to_f32() * 38.0, w - 12.0, 38.0, ui.Style { radius: 9.0, bg: .Some(if i == a.hint_at { s.fade(s.iris, 0.2) } else { ui.Color.clear() }), hover_bg: .Some(s.fade(s.iris, 0.26)) }, .Suggest { n: i }) { mut v =>
+            tap(mut v, "hint", i, 6.0, a.hint_y(i - first), w - 12.0, HINT, ui.Style { radius: 9.0, bg: .Some(if i == a.hint_at { s.fade(s.iris, 0.2) } else { ui.Color.clear() }), hover_bg: .Some(s.fade(s.iris, 0.26)) }, .Suggest { n: i }) { mut v =>
                 if k.user != 0 { face(mut v, a, s, "f", 0, a.store.user(k.user), 9.0, 6.0, 26.0, AVATAR) }
                 else if k.pic is .Some(p) { let _ = picture(mut v, a, "f", 0, p, 10.0, 7.0, 24.0, 24.0, 0.0) }
-                else { icon(mut v, "f", 0, if k.run != 0 { .Slash } else if k.put.starts_with("@") { .People } else { .Hash }, 11.0, 8.0, 21.0, s.faint) }
-                let label = cut(mut v, k.label, 14.0, ui.FACE_MEDIUM, w * 0.55)
-                tell_line(mut v, a, label, 46.0, 0.0, w, 38.0, Pen { size: 14.0, face: ui.FACE_MEDIUM, color: s.text })
-                let note = cut(mut v, k.note, 12.0, 0, w * 0.3)
-                tell_line(mut v, a, note, w * 0.62, 0.0, w * 0.38 - 26.0, 38.0, Pen { size: 12.0, color: s.faint, end: true })
+                else { icon(mut v, "f", 0, k.icon, 11.0, 8.0, 21.0, s.faint) }
+                let label = cut(mut v, k.label, 14.0, ui.FACE_MEDIUM, w * if k.run != 0 { 0.4 } else { 0.55 })
+                tell_line(mut v, a, label, 46.0, 0.0, w, HINT, Pen { size: 14.0, face: ui.FACE_MEDIUM, color: s.text })
+                let from = w * if k.run != 0 { 0.45 } else { 0.62 }
+                let note = cut(mut v, k.note, 12.0, 0, w - from - 40.0)
+                tell_line(mut v, a, note, from, 0.0, w - from - 26.0, HINT, Pen { size: 12.0, color: s.faint, end: true })
             }
         }
     }

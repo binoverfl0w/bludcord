@@ -15,6 +15,8 @@ pub enum Wish {
     /// Lets go of textures that belong to nothing any more.
     Release(Vec<ui.ImageId>)
     Browse(str)
+    /// Shows the activity of an app in a window of its own.
+    Stage { app: u64, guild: u64, channel: u64, name: str }
     Fetch { url: str, name: str }
     Clip(str)
     /// The first of these addresses that can be had goes to the clipboard as a picture.
@@ -126,6 +128,10 @@ pub enum Deed {
     Shift { guild: u64, folder: u64 }
     /// A bot's command on a person or a message.
     Bid { id: u64, target: u64 }
+    /// Entry `k` of the menu behind button `n` of a bot's message.
+    Step { message: u64, n: u64, k: u64 }
+    /// Opens what an app shows in a window of its own.
+    Activity { app: u64 }
     /// Joins by an invitation that was opened.
     Invited { code: str }
     /// Puts a message away that only the user can see.
@@ -138,7 +144,19 @@ pub enum Deed {
 }
 
 @derive(Eq, Show)
-pub struct Item { pub label: str, pub icon: Icon, pub deed: Deed, pub hot: bool = false }
+pub struct Item {
+    pub label: str
+    pub icon: Icon
+    pub deed: Deed
+    pub hot: bool = false
+    /// A second line below the first.
+    pub note: str = ""
+    pub emoji: Emoji = Emoji {}
+    /// There, but not to be had now.
+    pub off: bool = false
+    /// Only a heading for what follows.
+    pub head: bool = false
+}
 
 pub enum Over {
     None
@@ -238,11 +256,12 @@ pub enum Msg {
     Pick { n: u64, value: str }
     PickQuery(str)
     PickFrom(u64)
-    Offer { n: u64, k: u64 }
     PickFile { n: u64 }
     Tall { n: u64, ev: ui.InputEvent }
     Submit
     FormEnter
+    /// Goes up and down in the open choices of a form.
+    FormStep { by: i64 }
     Shelf(str)
     ShelfKey { by: i64 }
     ShelfGo
@@ -315,7 +334,9 @@ pub struct Draft { pub text: str = "", pub stands: Vec<(str, str)> = [] }
 /// A message as it was sent, to send it again as it was if it does not arrive.
 pub struct Outgoing { channel: u64, wire: str, reply: Option<Quote> = .None, files: Vec<str> = [], ping: bool = true, veils: Vec<str> = [], sticker: Option<Sticker> = .None, spoken: Option<(str, f32, str)> = .None }
 
-pub struct Hint { pub label: str, pub note: str, pub put: str, pub wire: str, pub pic: Option<Pic> = .None, pub user: u64 = 0, pub run: u64 = 0, pub path: str = "" }
+/// Something to choose while writing: what goes into the box for it and what that is sent as; or the
+/// command `run` that is `path`; or what option number `opt` of the command in the box is told.
+pub struct Hint { pub label: str, pub note: str, pub icon: Icon = .Hash, pub put: str = "", pub wire: str = "", pub pic: Option<Pic> = .None, pub user: u64 = 0, pub run: u64 = 0, pub path: str = "", pub opt: Option<u64> = .None }
 
 @derive(Eq)
 pub struct Toast { pub text: str, pub bad: bool, pub until: i64 }
@@ -375,6 +396,9 @@ pub struct App {
     pub cold: bool = false
     /// The account shown is made up and nothing leaves the program.
     pub demo: bool = false
+    /// Only the messages are shown, as `preview/read.blood` wants it, and how tall they are together.
+    pub bare: bool = false
+    pub tall: f32 = 0.0
     pub link: Link = .Joining
     pub trouble: str = ""
     pub now: i64 = 0
@@ -453,6 +477,11 @@ pub struct App {
     pub hints: Vec<Hint> = []
     pub hint_at: u64 = 0
     pub hint_off: str = ""
+    /// What was typed when the commands were last looked through.
+    pub hint_for: str = ""
+    /// What is said above the suggestions: of the option of a command that is being written.
+    pub hint_head: str = ""
+    pub slash: Slash = Slash {}
     /// They belong to the box beside the messages.
     pub hint_side: bool = false
     pub asked: str = ""
@@ -469,8 +498,6 @@ pub struct App {
     /// The pictures behind the open menu, which come back when it closes, and which one is shown.
     pub behind: Option<(Vec<Still>, u64)> = .None
     pub form_turn: u64 = 0
-    /// When a bot is asked what fits what is being written, for which option, and as which question.
-    pub form_due: i64 = 0
     /// Files are being dragged over the window.
     pub dragging: bool = false
     /// Where short-lived files go that the helper program writes.
@@ -499,14 +526,15 @@ pub struct App {
     pub tiles: Vec<Tile> = []
     pub stage_h: f32 = 0.0
     pub stage_big: bool = false
-    pub offer_key: str = ""
-    pub offer_nonce: str = ""
     /// The commands of bots, by server or conversation.
     pub commands: Map<u64, Vec<Command>> = Map.new()
     /// What was asked of bots and not answered yet.
     pub pressed: Vec<(str, i64)> = []
     /// Discord's name for this connection, which bots' answers go by.
     pub session: str = ""
+    /// All of the account's connections, and the activity that was begun here.
+    pub sessions: Vec<str> = []
+    pub game: Game = Game {}
     pub own_status: str = ""
     pub notes: Map<u64, str> = Map.new()
     pub packs: Vec<Slip> = []
@@ -594,7 +622,7 @@ pub fn App.say(mut a: App, text: str, bad: bool) {
     a.toasts.push(Toast { text: text.clone(), bad, until: a.now + if bad { 7_000 } else { 3_000 } })
 }
 
-pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, cdn: a.site.cdn.clone() } }
+pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, bare: a.bare, cdn: a.site.cdn.clone() } }
 
 /// The server the open channel belongs to, 0 for private ones.
 pub fn App.guild(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { c.guild } else { 0 } }
@@ -606,7 +634,7 @@ pub fn App.is_forum(a: App) -> bool { if a.store.channels.get_view(a.open) is .S
 
 /// The panel on the right that is really there: private talks between two have no list of people.
 pub fn App.panel_now(a: App) -> Panel {
-    if a.open == 0 || a.is_forum() { return .None }
+    if a.open == 0 || a.is_forum() || a.bare { return .None }
     if a.panel is .People {
         if !a.prefs.people || a.is_narrow() { return .None }
         if a.store.channels.get_view(a.open) is .Some(c) { if c.kind is .Dm { return .None } }
@@ -633,10 +661,10 @@ pub fn App.hit_w(a: App) -> f32 { if a.panel is .Chain { a.panel_w() - 4.0 } els
 priv fn App.is_narrow(a: App) -> bool { a.main_w() < 660.0 }
 
 /// Whether there is room for the channel list beside the messages.
-pub fn App.main_w(a: App) -> f32 { std.num.max(a.w - a.main_x() - if a.office() { 0.0 } else { 8.0 }, 260.0) }
+pub fn App.main_w(a: App) -> f32 { std.num.max(a.w - a.main_x() - if a.office() || a.bare { 0.0 } else { 8.0 }, 260.0) }
 
 /// Where the part for messages starts.
-pub fn App.main_x(a: App) -> f32 { if a.prefs.folded { RAIL } else { RAIL + a.side_w() } }
+pub fn App.main_x(a: App) -> f32 { if a.bare { 0.0 } else if a.prefs.folded { RAIL } else { RAIL + a.side_w() } }
 
 /// How wide the list of channels is.
 pub fn App.side_w(a: App) -> f32 { if a.office() { std.num.min(std.num.max(std.f32.floor(a.w * 0.26), SIDE), 320.0) } else { SIDE } }
@@ -645,7 +673,7 @@ pub fn App.side_w(a: App) -> f32 { if a.office() { std.num.min(std.num.max(std.f
 /// How far down in the rail the first face is, and the first server.
 pub fn App.face_first(a: App) -> f32 { 66.0 }
 pub fn App.rail_first(a: App) -> f32 { (if a.office() { 66.0 } else { 78.0 }) + a.faces.len().to_f32() * RUNG }
-pub fn App.bar(a: App) -> f32 { if a.office() && a.signed { OFFICE_BAR } else { 0.0 } }
+pub fn App.bar(a: App) -> f32 { if a.office() && a.signed && !a.bare { OFFICE_BAR } else { 0.0 } }
 
 pub const COMPOSE: f32 = 14.5
 
@@ -667,6 +695,7 @@ pub fn App.arrange(mut a: App) needs { Meter } {
     let extra = a.compose_more()
     a.arrange_stage(a.h - 8.0 - HEAD - a.box_h - extra - FOOT - 8.0, a.h - 16.0 - HEAD)
     a.log_h = std.num.max(a.h - 8.0 - a.log_top() - a.box_h - extra - FOOT - 8.0, 40.0)
+    if a.bare { a.log_h = std.num.max(a.h - 16.0, 40.0) }
     a.caret_spot = .None
     if !a.signed { return }
     if a.box_on && a.focused && a.over is .None {
@@ -711,8 +740,10 @@ priv fn strip_of(s: Store, mut laid: Map<u64, Laid>, mut widths: Widths, channel
     let .Some(l) = s.logs.get_view(channel) else { return Strip {} }
     let n = l.msgs.len()
     if n == 0 { return Strip {} }
-    let out = Strip { newest: l.newest(), hs: [if l.top { 150.0 } else { 60.0 }], top: l.top, tail: l.tail, still: !l.busy && l.trouble == "" }
+    let out = Strip { newest: l.newest(), hs: [if g0.bare { 0.0 } else if l.top { 150.0 } else { 60.0 }], top: l.top, tail: l.tail, still: !l.busy && l.trouble == "" }
     let tops = tops_of(l, mark, g0.now, g0.zone)
+    // The day is of no use where all of it was written just now.
+    if g0.bare { for t in mut tops { t.day = "" } }
     let day = day_of(g0.now, g0.zone).number
     // One width for all of them, so it has to be known before any is laid.
     let most = CAST_MOST
@@ -787,6 +818,7 @@ priv fn App.arrange_log(mut a: App) needs { Meter } {
     let hs = l.hs.clone()
     let all: f32 = 14.0
     for h in hs { all += h }
+    a.tall = all
     let hold = a.holds.get_cloned(a.open) ?? Hold {}
     // The height of the whole list's top edge.
     let start = a.log_h - all

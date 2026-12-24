@@ -6,7 +6,7 @@
 Its settings, cache and saved files go to a temporary folder. SLOW=2 gives it twice the time for everything, for
 machines without a graphics card.
 """
-import base64, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.request
+import base64, json, os, random, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.request
 
 here = os.path.dirname(os.path.abspath(__file__))
 app = os.path.abspath(sys.argv[1])
@@ -25,10 +25,20 @@ def check(what, good, more=""):
         failed.append(what)
 
 
+# Below the numbers that the system hands out by itself, so that nothing takes one before its server does; each only once.
+ports = iter(range(random.randrange(12000, 28000), 32000))
+port_lock = threading.Lock()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    with port_lock:
+        for port in ports:
+            with socket.socket() as s:
+                try:
+                    s.bind(("127.0.0.1", port))
+                    return port
+                except OSError:
+                    pass
 
 
 def dark_share(path):
@@ -497,9 +507,11 @@ def main():
             shot 2.png
             pick who has
             wait 200
-            pick times
+            key tab
             type 3
-            pick Run
+            wait 100
+            shot 8.png
+            key enter
             wait 900
             shot 3.png
             pick Say more
@@ -521,6 +533,70 @@ def main():
             pick Fail
             wait 600
             shot 7.png
+        """, token="test-token")
+
+    def apps():
+        # Everything said in one line; what a newer bot builds messages and forms of; and an app that opens a window of its own.
+        out["apps"] = Run("apps", """
+            wait 1500
+            click 40 105
+            wait 900
+            type /
+            wait 800
+            shot 1.png
+            type leihen who:@an
+            wait 300
+            shot 2.png
+            key enter
+            wait 100
+            shot 10.png
+            type saw
+            key tab
+            type 3
+            wait 200
+            shot 3.png
+            key enter
+            wait 900
+            shot 4.png
+            pick House rules
+            wait 300
+            shot 5.png
+            click 800 599
+            wait 300
+            shot 6.png
+            pick Keep it at
+            wait 300
+            pick Yes
+            wait 300
+            pick Give back
+            wait 600
+            pick A picture
+            wait 700
+            pick In a few
+            type rusty
+            pick How was it
+            wait 200
+            key down
+            wait 100
+            shot 7.png
+            key enter
+            wait 100
+            shot 11.png
+            pick Send
+            wait 900
+            click 600 748
+            type /leihen who:nobody days:20
+            wait 200
+            key enter
+            wait 300
+            shot 8.png
+            key ctrl+a
+            type /let
+            wait 300
+            key enter
+            wait 400
+            shot 9.png
+            wait 8000
         """, token="test-token")
 
     def keeper():
@@ -745,7 +821,25 @@ def main():
             shot 3.png
         """, token="test-token", again="wait 1500\nshot 4.png")
 
-    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, keeper, stickers, names, chain, rail, shift, fresh)]
+    def preview():
+        """What a bot sends, drawn without Discord."""
+        home = f"{work.name}/preview"
+        os.makedirs(f"{home}/run")
+        open(f"{home}/dot.png", "wb").write(base64.b64decode(DOT))
+        sent = [{"used": "/give"}, {"route": "POST /interactions/1/a/callback", "body": json.dumps({"type": 5})},
+                {"route": "PATCH /webhooks/1/a/messages/@original", "body": {"content": "Sure, <@5>?", "embeds": [{"title": "A dot", "thumbnail": {"url": "attachment://dot.png"}, "image": {"url": "attachment://gone.png"}}],
+                 "components": [{"type": 1, "components": [{"type": 2, "style": 3, "label": "Yes", "custom_id": "yes"}]}]}}]
+        open(f"{home}/sent.json", "w").write(json.dumps(sent))
+        open(f"{home}/play", "w").write("pick Yes\nwait 200\n")
+        env = {**os.environ, "XDG_CONFIG_HOME": f"{home}/config", "XDG_CACHE_HOME": f"{home}/cache", "XDG_RUNTIME_DIR": f"{home}/run"}
+        run = lambda *more, **kw: subprocess.run([app, "--preview", *more], env=env, capture_output=True, text=True, timeout=60 * SLOW, **kw)
+        if os.path.exists(f"{shots}/preview-3.png"):
+            os.remove(f"{shots}/preview-3.png")
+        out["preview"] = (run(f"{home}/sent.json", "--wide", "500", "--shot", f"{shots}/preview-1.png"),
+                          run("-", "--files", home, "--play", f"{home}/play", "--shot", f"{shots}/preview-2.png", input=json.dumps(sent)),
+                          run("-", "--shot", f"{shots}/preview-3.png", input="nope"))
+
+    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, shift, fresh, preview)]
     if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
     # A slow machine is not given everything at once.
     few = len(all_) if SLOW == 1 else 2
@@ -847,8 +941,8 @@ def main():
         c = out["bots"]
         did = [l["body"] for l in c.rest("POST", "/interactions")]
         kinds = [b["type"] for b in did]
-        check("bots: asks once for the commands", len(c.rest("GET", "/application-command-index")) == 1)
-        check("bots: asks for suggestions, runs, presses, answers and chooses", kinds == [4, 2, 3, 5, 3, 3], did)
+        check("bots: asks once for the commands, and once for the user's own", sorted(l["path"].split("/")[-3] for l in c.rest("GET", "/application-command-index")) == ["guilds", "users"], c.rest("GET", "/application-command-index"))
+        check("bots: asks for suggestions, runs, presses, answers and chooses", kinds == [4, 4, 2, 3, 5, 3, 3], did)
         run = next((b for b in did if b["type"] == 2), {"data": {}})
         check("bots: tells the command what was chosen", run["data"].get("id") == "901" and run["data"].get("options") == [{"type": 3, "name": "what", "value": "drill"}, {"type": 4, "name": "times", "value": 3}]
               and run.get("application_id") == "900" and run.get("session_id") == "s1" and run.get("guild_id") == "2000", run)
@@ -856,6 +950,39 @@ def main():
         check("bots: fills in its form", form["data"].get("custom_id") == "form" and form["data"].get("components", [{}])[0].get("components", [{}])[0].get("value") == "a good one", form)
         chose = [b["data"].get("values") for b in did if b["data"].get("custom_id") == "list"]
         check("bots: chooses from its list", chose == [["h", "d"]], chose)
+
+    if "preview" in out:
+        drawn, clicked, bad = out["preview"]
+        size = lambda name: struct.unpack(">II", open(f"{shots}/{name}", "rb").read()[16:24]) if os.path.exists(f"{shots}/{name}") else None
+        tall = size("preview-1.png")
+        check("preview: a picture as tall as the message, and no more", drawn.returncode == 0 and tall and tall[0] == 500 and 150 < tall[1] < 600 and drawn.stdout.strip().endswith(f"500 x {tall[1]}"), [drawn, tall])
+        check("preview: says what is not as Discord would show it", drawn.stderr.splitlines() == ["note: gone.png is not in " + f"{work.name}/preview, so its place stays empty"], drawn.stderr)
+        told = [json.loads(l) for l in clicked.stdout.splitlines() if l.startswith("{")]
+        check("preview: a click tells what Discord would get", clicked.returncode == 0 and [t["data"] for t in told] == [{"component_type": 2, "custom_id": "yes"}] and size("preview-2.png")[1] >= 700, clicked)
+        check("preview: what is no message ends with an error, without a picture", bad.returncode == 2 and "not JSON" in bad.stderr and not os.path.exists(f"{shots}/preview-3.png"), bad)
+        check("preview: leaves nothing behind", not os.listdir(f"{work.name}/preview/run") and not os.path.exists(f"{work.name}/preview/config"), os.listdir(f"{work.name}/preview"))
+
+    if "apps" in out:
+        c = out["apps"]
+        did = [l["body"] for l in c.rest("POST", "/interactions") if isinstance(l["body"], dict)] + [l["interaction"] for l in c.lines if "interaction" in l]
+        run = [b for b in did if b["type"] == 2]
+        check("apps: runs what was said in one line, by the command's own name", [b["data"]["name"] for b in run] == ["lend", "letters"] and run[1]["data"]["type"] == 4 and run[0]["data"]["name"] == "lend" and run[0]["data"]["options"] == [
+              {"type": 6, "name": "who", "value": "1000002"}, {"type": 3, "name": "tool", "value": "s"}, {"type": 4, "name": "days", "value": 3}], run)
+        check("apps: a fold opens, and its button is pressed", [b["data"]["custom_id"] for b in did if b["type"] == 3] == ["pin", "read", "back"], did)
+        sent = [l for l in c.lines if "handed" in l]
+        check("apps: hands in a file and a colour, and chooses by keyboard", len(sent) == 1 and sent[0]["handed"] == 1 and [x["component"].get("values", x["component"].get("value")) for x in sent[0]["interaction"]["data"]["components"]] == [["0"], 0x57F287, "rusty", ["bad"]]
+              and sent[0]["interaction"]["data"]["attachments"] == [{"id": "0", "filename": "a photo.png"}], sent)
+        if CHROME:
+            seated = [l["seated"] for l in c.lines if "seated" in l]
+            check("apps: an activity opens in a window of its own, in its channel, signed in already", seated == [["/channels/2000/2001", "test-token-2"]] and not [x for x in c.called if x.startswith("xdg-open")], [seated, c.called])
+            into, out_of = c.rest("POST", "/activities/2001/910"), c.rest("POST", "/leave")
+            check("apps: the window plays along, and bludcord itself no more", [l["body"] for l in into] == [{"session_id": "w1", "guild_id": "2000"}] and [l["body"] for l in out_of] == [{"session_id": "s1"}], [into, out_of])
+            looked = [l["looked"] for l in c.lines if "looked" in l]
+            check("apps: only the game is seen there, over the whole window, and what Discord asks before", [{k: v for k, v in x.items() if k != "title"} for x in looked] == [{"page": "hidden", "step": "before"}, {"page": "hidden", "step": "asked", "front": "BUTTON"},
+                  {"page": "hidden", "step": "game", "front": "IFRAME", "whole": True}] and len({x["title"] for x in looked}) == 1 and looked[0]["title"] != "Channel", looked)
+            steps = open(f"{c.home}/cache/bludcord/activity.txt").read()
+            check("apps: the game shows up there, and nothing secret is written down", [l.split("  ")[1] for l in steps.strip().split("\n")] in (["the browser is started", "in", "channel", "game", "closed"], ["the browser is started", "in", "page", "channel", "game", "closed"]) and "token" not in steps, steps)
+            check("apps: the token is not on the browser's command line, and the window ends with the program", not [x for x in c.called if "test-token" in x] and not browsers("apps") and not os.path.exists(f"{c.home}/cache/bludcord/activity"), [c.called, browsers("apps")])
 
     if "keeper" in out:
         c = out["keeper"]

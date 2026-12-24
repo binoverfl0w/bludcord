@@ -13,6 +13,8 @@ pub struct Site {
     pub releases: str = "https://api.github.com/repos/binoverfl0w/bludcord/releases/latest"
     /// Allows addresses on this machine and connections without encryption.
     pub near: bool = false
+    /// Pictures may be files here, by their path. Only for what a preview shows; Discord could name any.
+    pub local: bool = false
 }
 
 pub fn Site.of_env() -> Site needs { std.sys.Env } {
@@ -61,6 +63,8 @@ pub enum News {
     Renewed { old: str, new: str }
     /// A word for the user from a task.
     Note { text: str, bad: bool }
+    /// The window of an activity is closed, or never came up.
+    StageDark
     /// The last release of bludcord, or nothing if that could not be learned.
     Release(str)
 }

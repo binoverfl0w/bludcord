@@ -6,6 +6,15 @@ const HELP: str = "bludcord — a Discord client
   bludcord --demo     open it with a made-up account; nothing leaves this computer
   bludcord --version  print the version
 
+  bludcord --preview reply.json                    show what a bot sends, in a window
+  bludcord --preview reply.json --shot reply.png   make a picture of it, without a window
+      The file holds a message, an answer to an interaction or a form, as the bot hands it to Discord, or a
+      list of them; “-” reads it from the standard input. Nothing goes to Discord.
+      --files FOLDER  where “attachment://” names are found; else beside the file
+      --bot NAME      who has written it
+      --wide 480      how wide it is, 640 if not said
+      --play FILE     clicks before the picture is taken; what they would send is printed
+
 The token is asked for in the window and kept in the desktop's keyring.
 BLUDCORD_TOKEN in the environment is used instead when it is set; a bot's starts with “Bot ”."
 
@@ -16,21 +25,66 @@ pub fn main() -> u8 {
         let demo = false
         let script = ""
         let args = std.os.args()
-        for i in 0..args.len() {
-            match args[i] {
+        let show = ""
+        let shot = ""
+        let files = ""
+        let bot = ""
+        let wide: u64 = 640
+        let i: u64 = 0
+        while i < args.len() {
+            let word = args[i].clone()
+            i += 1
+            match word {
                 "--demo" => demo = true
                 "--version" => { tell_out("bludcord ${VERSION}\n"); return 0 }
                 "--help" | "-h" => { tell_out("$HELP\n"); return 0 }
-                "--play" => if i + 1 < args.len() { script = std.sys.Fs.read_text(args[i + 1]) catch { _ => "" } }
-                _ => if i == 0 || args[i - 1] != "--play" { std.sys.Stdio.eprintln("bludcord: unknown option ${args[i]}"); return 2 }
+                "--play" | "--preview" | "--shot" | "--files" | "--bot" | "--wide" => {
+                    if i >= args.len() { std.sys.Stdio.eprintln("bludcord: $word needs something after it"); return 2 }
+                    let what = args[i].clone()
+                    i += 1
+                    match word {
+                        "--play" => script = std.sys.Fs.read_text(what) catch { _ => "" }
+                        "--preview" => show = what
+                        "--shot" => shot = what
+                        "--files" => files = what
+                        "--bot" => bot = what
+                        _ => wide = std.num.min(std.num.max(std.num.parse_u64(what) ?? 0, 240), 2000)
+                    }
+                }
+                _ => { std.sys.Stdio.eprintln("bludcord: unknown option $word"); return 2 }
             }
         }
         let site = Site.of_env()
+        if show == "" && (shot != "" || files != "" || bot != "") { std.sys.Stdio.eprintln("bludcord: --shot, --files and --bot go with --preview"); return 2 }
+        if show != "" {
+            site.local = true
+            return provide { http.Client.Live } { preview(site, script, show, shot, files, bot, wide.to_f32()) }
+        }
+        let world: World = if demo { .Demo } else { .Discord }
         if demo { site.cdn = "demo:" }
         if site.near {
-            provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { open(site, demo, script) }
+            provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { open(site, world, script) }
         } else {
-            provide { http.Client.Live } { open(site, demo, script) }
+            provide { http.Client.Live } { open(site, world, script) }
         }
     }
+}
+
+/// Reads what a bot sends and shows it.
+priv fn preview(site: Site, script: str, file: str, shot: str, files: str, bot: str, wide: f32) -> u8 needs { std.sys.Stdio,
+    ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, http.Client, desk.Desk, desk.Native,
+} {
+    let text = std.sys.Fs.read_text(if file == "-" { "/dev/stdin" } else { file }) catch { _ => { std.sys.Stdio.eprintln("bludcord: $file cannot be read"); return 2 } }
+    let p = read_preview(text, bot, std.sys.Clock.wall().ns / 1_000_000)
+    if p.wrong != "" { std.sys.Stdio.eprintln("bludcord: ${p.wrong}"); return 2 }
+    let beside = if file == "-" { "." } else { std.path.parent(file) catch { _ => "." } }
+    let scratch = "${desk.scratch_dir()}/bludcord-preview-${std.sys.Clock.wall().ns}"
+    if !bare_dir(desk.scratch_dir(), scratch) { std.sys.Stdio.eprintln("bludcord: $scratch cannot be made"); return 2 }
+    bring_along(mut p, if files != "" { files } else if beside == "" { "." } else { beside }, scratch)
+    for d in p.doubts { std.sys.Stdio.eprintln("note: $d") }
+    p.wide = wide
+    // What a click opens needs room as well.
+    let steps = if shot == "" { script.clone() } else { "rest\nfit${if script != "" { " 700" } else { "" }}\nrest\n$script\nrest\nshot $shot" }
+    open(site, .Preview(move p), steps)
 }

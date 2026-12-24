@@ -104,18 +104,36 @@ pub fn named_emoji_of(e: Emoji) -> str {
 }
 
 priv fn draw_menu(a: App, s: Skin, mut v: ui.View<Msg>, x: f32, y: f32, items: Vec<Item>) {
-    floating(mut v, s, "menu", x, y, 240.0, items.len().to_f32() * 34.0 + 12.0, 13.0, { move ev => still(move ev) }) { mut v =>
+    floating(mut v, s, "menu", x, y, 240.0, menu_h(items), 13.0, { move ev => still(move ev) }) { mut v =>
+        let top: f32 = 6.0
         for i in 0..items.len() {
             let k = items[i].clone()
-            let c = if k.hot { s.love } else { s.text }
-            tap(mut v, "item", i, 6.0, 6.0 + i.to_f32() * 34.0, 228.0, 34.0, ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(if k.hot { s.love } else { s.iris }, 0.2)) }, .Do(k.deed.clone())) { mut v =>
-                icon(mut v, "i", 0, k.icon, 9.0, 8.5, 17.0, if k.hot { s.love } else { s.dim })
-                let label = cut(mut v, k.label, 13.5, ui.FACE_MEDIUM, 162.0)
-                tell_line(mut v, a, label, 38.0, 0.0, 185.0, 34.0, Pen { size: 13.5, face: ui.FACE_MEDIUM, color: c })
+            let c = if k.off { s.faint } else if k.hot { s.love } else { s.text }
+            let at = top
+            top += item_h(k)
+            if k.head || k.off {
+                if k.head { let t = cut(mut v, std.text.upper(k.label), 11.0, ui.FACE_BOLD, 200.0); tell_line(mut v, a, t, 15.0, at + 5.0, 210.0, 22.0, Pen { size: 11.0, face: ui.FACE_BOLD, color: s.faint }) }
+                else { menu_words(a, s, mut v, k, 6.0, at, c) }
+                continue
+            }
+            tap(mut v, "item", i, 6.0, at, 228.0, item_h(k), ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(if k.hot { s.love } else { s.iris }, 0.2)) }, .Do(k.deed.clone())) { mut v =>
+                menu_words(a, s, mut v, k, 0.0, 0.0, c)
                 if k.deed is .More(_) { icon(mut v, "more", 0, .Right, 206.0, 10.0, 14.0, s.faint) }
             }
         }
     }
+}
+
+priv fn item_h(k: Item) -> f32 { if k.head { 28.0 } else if k.note != "" { 46.0 } else { 34.0 } }
+pub fn menu_h(items: Vec<Item>) -> f32 { let h: f32 = 12.0; for k in items { h += item_h(k) }; h }
+
+priv fn menu_words(a: App, s: Skin, mut v: ui.View<Msg>, k: Item, x: f32, y: f32, c: ui.Color) {
+    let two = k.note != ""
+    if k.emoji.name != "" { let _ = picture(mut v, a, "e", y.to_u64(), emoji_pic(k.emoji, 18.0, a.scene()), x + 9.0, y + if two { 14.0 } else { 8.0 }, 18.0, 18.0, 0.0) }
+    else { icon(mut v, "i", y.to_u64(), k.icon, x + 9.0, y + if two { 14.0 } else { 8.5 }, 17.0, if k.off { s.faint } else if k.hot { s.love } else { s.dim }) }
+    let label = cut(mut v, k.label, 13.5, ui.FACE_MEDIUM, 162.0)
+    tell_line(mut v, a, label, x + 38.0, y + if two { 4.0 } else { 0.0 }, 185.0, if two { 21.0 } else { 34.0 }, Pen { size: 13.5, face: ui.FACE_MEDIUM, color: c })
+    if two { let note = cut(mut v, k.note, 11.5, 0, 178.0); tell_line(mut v, a, note, x + 38.0, y + 23.0, 185.0, 17.0, Pen { size: 11.5, color: s.faint }) }
 }
 
 priv fn draw_card(a: App, s: Skin, mut v: ui.View<Msg>, user: u64, x: f32, y: f32) {
@@ -210,15 +228,15 @@ priv fn place_roles(mut v: ui.View<Msg>, a: App, s: Skin, roles: Vec<Role>, most
 }
 
 /// Breaks plain text at spaces into at most `most` lines.
-pub fn wrap_plain(mut v: ui.View<Msg>, text: str, size: f32, w: f32, most: u64) -> Vec<str> {
+pub fn wrap_plain(mut v: ui.View<Msg>, text: str, size: f32, w: f32, most: u64, face: u8 = 0) -> Vec<str> {
     let out: Vec<str> = []
     let line = ""
     for word in text.split_whitespace() {
         let next = if line == "" { word.clone() } else { "$line $word" }
-        if width_of(mut v, next, size, 0) <= w { line = next; continue }
-        if out.len() + 1 >= most { out.push(cut(mut v, "$next…", size, 0, w)); return out }
+        if width_of(mut v, next, size, face) <= w { line = next; continue }
+        if out.len() + 1 >= most { out.push(cut(mut v, "$next…", size, face, w)); return out }
         if line != "" { out.push(line) }
-        line = cut(mut v, word, size, 0, w)
+        line = cut(mut v, word, size, face, w)
     }
     if line != "" { out.push(line) }
     out

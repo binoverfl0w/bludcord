@@ -3,7 +3,7 @@
 namespace bludcord
 
 /// A bot's form, in this program's own terms.
-pub struct Modal { pub app: u64 = 0, pub id: u64 = 0, pub channel: u64 = 0, pub custom: str = "", pub title: str = "", pub nonce: str = "", pub fields: Vec<Entry> = [] }
+pub struct Modal { pub app: u64 = 0, pub who: str = "", pub id: u64 = 0, pub channel: u64 = 0, pub custom: str = "", pub title: str = "", pub nonce: str = "", pub fields: Vec<Entry> = [] }
 
 /// One thing a command wants to be told.
 @derive(Eq, Show)
@@ -11,13 +11,28 @@ pub struct Opt {
     /// 3 text, 4 a whole number, 5 yes or no, 6 a person, 7 a channel, 8 a role, 9 a person or a role, 10 a number, 11 a file.
     pub kind: u64 = 3
     pub name: str = ""
+    /// What it is called in the user's language.
+    pub shown: str = ""
     pub about: str = ""
     pub needed: bool = false
     pub choices: Vec<Choice> = []
     /// The bot suggests as one writes.
     pub offers: bool = false
     pub kinds: Vec<u64> = []
+    /// The least and the most a number may be, and how many characters a text has.
+    pub low: Option<f64> = .None
+    pub high: Option<f64> = .None
+    pub short: u64 = 0
+    pub long: u64 = 0
 }
+
+priv fn Opt.is_file(o: Opt) -> bool { o.kind == 11 }
+/// Anything at all can be written for it.
+pub fn Opt.is_free(o: Opt) -> bool { o.kind == 3 && o.choices.len() == 0 }
+
+/// Who may use a command and where, as those who keep the server have set it.
+@derive(Eq, Show)
+pub struct Gate { pub user: Option<bool> = .None, pub roles: Vec<(u64, bool)> = [], pub rooms: Vec<(u64, bool)> = [] }
 
 /// A command as it is used: one below another counts by itself.
 pub struct Command {
@@ -25,19 +40,43 @@ pub struct Command {
     pub app: u64 = 0
     pub app_name: str = ""
     pub icon: str = ""
-    /// 1 is written after a slash, 2 is for a person, 3 for a message.
+    /// The bot's own user.
+    pub bot: u64 = 0
+    /// 1 is written after a slash, 2 is for a person, 3 for a message, 4 opens the app's activity.
     pub kind: u64 = 1
     pub guild: u64 = 0
     pub version: str = ""
     /// The names from the command itself down to this one.
     pub path: Vec<str> = []
+    /// The same in the user's language.
+    pub told: Vec<str> = []
     pub about: str = ""
     pub options: Vec<Opt> = []
+    /// Only for channels marked as not for everyone.
+    pub adult: bool = false
+    /// Where it can be used: 0 servers, 1 the bot's own conversation, 2 other private ones. Empty for everywhere.
+    pub places: Vec<u64> = []
+    /// The rights it takes unless the server says otherwise.
+    pub takes: Option<u64> = .None
+    pub gate: Gate = Gate {}
+    pub app_gate: Gate = Gate {}
+    /// The user added the app to their own account, not the server.
+    pub own: bool = false
     /// The command as Discord describes it, which has to be sent back with it.
     pub raw: str = ""
 }
 
+/// What tells it from others.
 pub fn Command.name(c: Command) -> str { std.text.join(c.path, " ") }
+/// What the user reads.
+pub fn Command.shown(c: Command) -> str { std.text.join(if c.told.len() == c.path.len() { c.told } else { c.path }, " ") }
+/// Whether it is written into the box, and not found in a menu.
+priv fn Command.written_out(c: Command) -> bool { c.kind == 1 || c.kind == 4 }
+/// As it is named in lists: with a slash if that is how it is used.
+pub fn Command.sign(c: Command) -> str { if c.written_out() { "/${c.shown()}" } else { c.shown() } }
+
+/// Lists of commands give the name in the user's language, and the one it goes by beside it.
+priv fn true_name(n: std.json.DocNode) -> str { let t = jstr(n, "name_default"); if t != "" { t } else { jstr(n, "name") } }
 
 priv fn told_name(n: std.json.DocNode, key: str) -> str { let t = jstr(n, "${key}_localized"); if t != "" { t } else { jstr(n, key) } }
 
@@ -52,18 +91,44 @@ priv fn opt_of(o: std.json.DocNode) -> Opt {
     jeach(o, "choices") { c => choices.push(offer_of(c)) }
     let kinds: Vec<u64> = []
     jeach(o, "channel_types") { k => kinds.push(k.as_u64() ?? 0) }
-    Opt { kind: jnum(o, "type"), name: jstr(o, "name"), about: told_name(o, "description"), needed: jbool(o, "required"), choices, offers: jbool(o, "autocomplete"), kinds }
+    Opt { kind: jnum(o, "type"), name: true_name(o), shown: told_name(o, "name"), about: told_name(o, "description"), needed: jbool(o, "required"), choices, offers: jbool(o, "autocomplete"), kinds, low: bound_of(o, "min_value"), high: bound_of(o, "max_value"), short: jnum(o, "min_length"), long: jnum(o, "max_length") }
 }
+
+priv fn bound_of(n: std.json.DocNode, key: str) -> Option<f64> { if jget(n, key) is .Some(v) { v.as_f64() } else { .None } }
+
+priv fn gate_of(n: std.json.DocNode) -> Gate {
+    let .Some(p) = jget(n, "permissions") else { return Gate {} }
+    Gate { user: if jget(p, "user") is .Some(u) { u.as_bool() } else { .None }, roles: rules_in(p, "roles"), rooms: rules_in(p, "channels") }
+}
+
+priv fn rules_in(n: std.json.DocNode, key: str) -> Vec<(u64, bool)> {
+    let out: Vec<(u64, bool)> = []
+    let .Some(all) = jget(n, key) else { return out }
+    if !all.is_object() { return out }
+    let it = all.fields()
+    while it.next(all) is .Some(f) { out.push((num_in(f.key_str()), f.value.as_bool() ?? false)) }
+    out
+}
+
+/// What a list of commands says of an app.
+@derive(Eq)
+struct Maker { name: str = "", icon: str = "", bot: u64 = 0, gate: Gate = Gate {} }
 
 /// Every command in what Discord lists for a server or a conversation.
 pub fn commands_of(n: std.json.DocNode) -> Vec<Command> {
     let out: Vec<Command> = []
-    let apps: Map<u64, (str, str)> = Map.new()
-    jeach(n, "applications") { a => apps.insert(jid(a, "id"), (jstr(a, "name"), jstr(a, "icon"))) }
+    let apps: Map<u64, Maker> = Map.new()
+    jeach(n, "applications") { a => apps.insert(jid(a, "id"), Maker { name: jstr(a, "name"), icon: jstr(a, "icon"), bot: if jid(a, "bot_id") != 0 { jid(a, "bot_id") } else if jget(a, "bot") is .Some(b) { jid(b, "id") } else { 0 }, gate: gate_of(a) }) }
     jeach(n, "application_commands") { c =>
         let app = jid(c, "application_id")
-        let (app_name, icon) = apps.get_cloned(app) ?? ("", "")
-        let base = Command { id: jid(c, "id"), app, app_name, icon, kind: jnum(c, "type"), guild: jid(c, "guild_id"), version: jstr(c, "version"), path: [jstr(c, "name")], about: told_name(c, "description"), raw: std.json.DocNode.encode(c) }
+        let by = apps.get_cloned(app) ?? Maker {}
+        let places: Vec<u64> = []
+        jeach(c, "contexts") { p => places.push(p.as_u64() ?? 0) }
+        let base = Command {
+            id: jid(c, "id"), app, app_name: by.name, icon: by.icon, bot: by.bot, kind: jnum(c, "type"), guild: jid(c, "guild_id"), version: jstr(c, "version")
+            path: [true_name(c)], told: [told_name(c, "name")], about: told_name(c, "description"), raw: std.json.DocNode.encode(c), adult: jbool(c, "nsfw"), places
+            takes: if jget(c, "default_member_permissions") is .Some(_) { .Some(num_in(jstr(c, "default_member_permissions"))) } else { .None }, gate: gate_of(c), app_gate: by.gate
+        }
         if base.kind == 0 { base.kind = 1 }
         spread(base, c, 0, mut out)
     }
@@ -80,8 +145,10 @@ priv fn spread(base: Command, n: std.json.DocNode, deep: u64, mut out: Vec<Comma
         if jnum(o, "type") <= 2 && deep < 3 {
             below = true
             let path: Vec<str> = [p.clone() for p in base.path]
-            path.push(jstr(o, "name"))
-            spread(Command { path, about: told_name(o, "description"), ..base.clone() }, o, deep + 1, mut out)
+            path.push(true_name(o))
+            let told: Vec<str> = [p.clone() for p in base.told]
+            told.push(told_name(o, "name"))
+            spread(Command { path, told, about: told_name(o, "description"), ..base.clone() }, o, deep + 1, mut out)
         } else { options.push(opt_of(o)) }
     }
     if !below { out.push(Command { options, ..base.clone() }) }
@@ -90,73 +157,504 @@ priv fn spread(base: Command, n: std.json.DocNode, deep: u64, mut out: Vec<Comma
 /// Which list of commands goes for the open channel: the server's, or the conversation's own.
 pub fn App.command_home(a: App) -> u64 { let g = a.guild(); if g != 0 { g } else { a.open } }
 
-/// Asks once for the commands that can be used here.
+/// Where the commands are kept that came with the user's own account, not with a server.
+pub const OWN_COMMANDS: u64 = 0
+
+/// Asks once for the commands that can be used here: those of the place, and the user's own.
 pub fn App.learn_commands(mut a: App) {
     let home = a.command_home()
-    if home == 0 || a.store.bot || a.commands.contains(home) { return }
+    if home == 0 || a.store.bot { return }
     // What is asked for counts as known, so that it is asked for once.
-    a.commands.insert(home, [])
-    a.wish(.Ask(Job { tag: .Index { home }, path: if a.guild() != 0 { "/guilds/$home/application-command-index" } else { "/channels/$home/application-command-index" } }))
+    if !a.commands.contains(home) {
+        a.commands.insert(home, [])
+        a.wish(.Ask(Job { tag: .Index { home }, path: if a.guild() != 0 { "/guilds/$home/application-command-index" } else { "/channels/$home/application-command-index" } }))
+    }
+    if !a.commands.contains(OWN_COMMANDS) {
+        a.commands.insert(OWN_COMMANDS, [])
+        a.wish(.Ask(Job { tag: .Index { home: OWN_COMMANDS }, path: "/users/@me/application-command-index" }))
+    }
 }
 
-pub fn App.find_command(a: App, id: u64, path: str) -> Option<Command> {
-    if a.commands.get_view(a.command_home()) is .Some(all) { for i in 0..all.len() { if all[i].id == id && (path == "" || all[i].name() == path) { return .Some(all[i].clone()) } } }
-    .None
+/// Takes in a list of commands that came.
+pub fn App.took_commands(mut a: App, home: u64, move all: Vec<Command>) {
+    if home == OWN_COMMANDS { for c in mut all { c.own = true } }
+    a.commands.insert(home, move all)
+    if a.edit.text.starts_with("/") { a.suggest() }
 }
+
+/// Runs `body` over what can be used in the open channel, none of it twice.
+pub fn App.each_command(a: App, body: |view Command| -> ()) {
+    let seen: Vec<u64> = []
+    let home = a.command_home()
+    if home == 0 { return }
+    let here = a.stand_here()
+    for at in [home, OWN_COMMANDS] {
+        let .Some(all) = a.commands.get_view(at) else { continue }
+        for i in 0..all.len() {
+            if at == OWN_COMMANDS && seen.contains(all[i].id) { continue }
+            if at != OWN_COMMANDS { seen.push(all[i].id) }
+            if here.allows(all[i]) { body(all[i]) }
+        }
+    }
+}
+
+/// What decides in the open channel which commands may be used there.
+pub struct Footing {
+    known: bool = false, guild: u64 = 0
+    /// The channel, or the one a thread belongs to.
+    room: u64 = 0
+    adult: bool = false, rights: u64 = 0, roles: Vec<u64> = []
+    /// In a private conversation of two: the other one.
+    with: User = User {}
+}
+
+pub fn App.stand_here(a: App) -> Footing {
+    let g = a.guild()
+    let .Some(c) = a.store.channels.get_view(a.open) else { return Footing {} }
+    if g == 0 { return Footing { known: true, with: if c.kind is .Dm && c.people.len() > 0 { a.store.user(c.people[0]) } else { User {} } } }
+    let parent = if c.kind is .Thread { c.parent } else { 0 }
+    let adult = c.nsfw || (if a.store.channels.get_view(parent) is .Some(p) { p.nsfw } else { false })
+    Footing { known: true, guild: g, room: if parent != 0 { parent } else { a.open }, adult, rights: a.store.perms(a.open), roles: if a.store.guilds.get_view(g) is .Some(x) { x.mine.clone() } else { [] } }
+}
+
+/// Whether the user may use a command there, by Discord's rules.
+pub fn Footing.allows(h: Footing, c: Command) -> bool {
+    if !h.known { return true }
+    if h.guild == 0 {
+        // The bot's own conversation is another place than those with other people.
+        let theirs = h.with.id != 0 && (if c.bot != 0 { h.with.id == c.bot } else { h.with.bot })
+        return c.places.len() == 0 || c.places.contains(if theirs { 1 } else { 2 })
+    }
+    if c.places.len() > 0 && !c.places.contains(0) || c.adult && !h.adult { return false }
+    if (h.rights & ADMIN) != 0 { return true }
+    if (h.rights & USE_COMMANDS) == 0 { return false }
+    if c.own { return true }
+    // What is said of the command counts more than what is said of its app.
+    let room = c.gate.on_room(h)
+    if room is .None { room = c.app_gate.on_room(h) }
+    if room == .Some(false) { return false }
+    if c.gate.on_person(h) is .Some(on) { return on }
+    if c.app_gate.on_person(h) == .Some(false) { return false }
+    if c.takes is .Some(need) { need != 0 && (h.rights & need) == need } else { true }
+}
+
+/// What a gate says of a channel: of that one first, then of all.
+priv fn Gate.on_room(gate: Gate, h: Footing) -> Option<bool> {
+    let said: Option<bool> = .None
+    for (id, on) in gate.rooms { if id == h.room || (id == h.guild - 1 && said is .None) { said = .Some(on) } }
+    said
+}
+
+/// What a gate says to someone: of themselves first, then of their roles, then of everyone.
+priv fn Gate.on_person(gate: Gate, h: Footing) -> Option<bool> {
+    if gate.user is .Some(on) { return .Some(on) }
+    let said: Option<bool> = .None
+    for (id, on) in gate.roles { if h.roles.contains(id) && id != h.guild { said = .Some(on || said == .Some(true)) } }
+    if said is .None { for (id, on) in gate.roles { if id == h.guild { said = .Some(on) } } }
+    said
+}
+
+/// The first command that can be used here and that `fits`.
+pub fn App.first_command(a: App, fits: |view Command| -> bool) -> Option<Command> {
+    let hit: Option<Command> = .None
+    a.each_command { c => if hit is .None && fits(c) { hit = .Some(c.to_owned()) } }
+    hit
+}
+
+pub fn App.find_command(a: App, id: u64, path: str) -> Option<Command> { a.first_command { c => c.id == id && (path == "" || c.name() == path) } }
+/// The activity of an app, if it has one that can be opened here.
+pub fn App.activity_of(a: App, app: u64) -> Option<Command> { a.first_command { c => c.kind == 4 && c.app == app } }
+/// What an app is called whose commands are known.
+pub fn App.app_called(a: App, app: u64) -> str { (a.first_command({ c => c.app == app }) ?? Command {}).app_name.clone() }
+
+// ---- writing one ----
+
+/// What is remembered of the command in the box, besides the text there.
+pub struct Slash {
+    /// The one that was chosen among those of one name, so that writing on does not go back to another's.
+    pub run: u64 = 0
+    pub path: str = ""
+    /// What was chosen for its options: for which, what stands in the box for it, and what is sent.
+    pub told: Vec<(str, str, str)> = []
+    pub ask: Asking = Asking {}
+}
+
+/// What its bot suggests for the option that is being written: for which one it is asked, with which
+/// text, when, and as which question; and what it said.
+pub struct Asking { pub key: str = "", pub text: Option<str> = .None, pub due: i64 = 0, pub nonce: str = "", pub found: Vec<Choice> = [] }
+
+/// The command that stands in the box with its whole name.
+pub struct Written {
+    pub c: Command
+    /// All that is written after it, and how that is parted among its options.
+    pub rest: str
+    pub spans: Vec<Telling>
+    /// Which of these the caret stands in.
+    at: Option<u64> = .None
+}
+
+/// Which option is told something, and from where to where in the box its value goes.
+@derive(Copy, Eq, Show)
+pub struct Telling { pub opt: u64, pub from: u64, pub to: u64 }
+
+/// How many characters of what is written after the slash are the command's name, 0 if it is another.
+priv fn Command.named(c: Command, want: str) -> u64 {
+    let best: u64 = 0
+    for name in [std.text.lower(c.shown()), c.name()] { if (want == name || want.starts_with("$name ")) && name.len() > best { best = name.len() } }
+    best
+}
+
+pub fn App.written(a: App) -> Option<Written> {
+    let e = a.edit
+    if !e.text.starts_with("/") { return .None }
+    let want = std.text.lower(part(e.text, 1, e.text.len()))
+    let best: Option<Command> = .None
+    let long: u64 = 0
+    // Of several by the same name it is the one that was chosen, or else the one that is listed first.
+    let first = ""
+    a.each_command { c => if c.written_out() {
+        let n = c.named(want)
+        if n > 0 && n >= long {
+            let turn = if c.id == a.slash.run && c.name() == a.slash.path { "" } else { "1${c.shown()} ${c.app_name}" }
+            if n > long || turn < first { long = n; first = turn; best = .Some(c.to_owned()) }
+        }
+    } }
+    let .Some(c) = best else { return .None }
+    let off = std.num.min(1 + long, e.text.len())
+    let spans = spans_of(c, e.text, off)
+    let at: Option<u64> = .None
+    if !a.side && a.editing == 0 && !a.store.bot && e.at == e.mark && e.at > off && !e.text.contains("\n") {
+        for i in 0..spans.len() { if at is .None && e.at >= spans[i].from && e.at <= spans[i].to { at = .Some(i) } }
+    }
+    .Some(Written { c: c.clone(), rest: std.text.trim(part(e.text, off, e.text.len())), spans, at })
+}
+
+/// The option whose value is being written where the caret stands.
+pub fn Written.here(w: Written) -> Option<Telling> { if w.at is .Some(i) { .Some(w.spans[i]) } else { .None } }
+
+/// The options that nothing is said of yet.
+priv fn Written.left(w: Written) -> Vec<u64> { w.c.untold([s.opt for s in w.spans]) }
+
+/// The options of a command that are not among those `told`, first those that have to be.
+priv fn Command.untold(c: Command, told: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for must in [true, false] { for i in 0..c.options.len() { if c.options[i].needed == must && !told.contains(i) { out.push(i) } } }
+    out
+}
+
+/// The same command, and that option.
+pub fn App.telling(a: App) -> Option<(Written, Telling)> {
+    let .Some(w) = a.written() else { return .None }
+    if w.here() is .Some(s) { .Some((w.clone(), s)) } else { .None }
+}
+
+/// Parts what is written after a command, from `off` on, among its options: `name: value`, where a
+/// value goes on until the next name. What comes before any name is for the first that has to be told.
+pub fn spans_of(c: Command, all: str, off: u64) -> Vec<Telling> {
+    let text = part(all, off, all.len())
+    let out: Vec<Telling> = []
+    // Where each name starts, where its value begins, and whose it is.
+    let marks: Vec<(u64, u64, u64)> = []
+    let low = std.text.ascii_lower_str(text)
+    for i in 0..c.options.len() {
+        for name in [c.options[i].name.clone(), std.text.ascii_lower_str(c.options[i].shown)] {
+            if name == "" { continue }
+            let from: u64 = 0
+            while find_at(std.bytes.of_str(low), from, "$name:") is .Some(at) {
+                from = at + name.len() + 1
+                let taken = false
+                for m in marks { if m.2 == i || m.0 == at { taken = true } }
+                if !taken && (at == 0 || part(low, at - 1, at) == " ") { marks.push((at, from, i)) }
+            }
+        }
+    }
+    marks.sort_by_key { m => m.0 }
+    let end = if marks.len() > 0 { marks[0].0 } else { text.len() }
+    if std.text.trim(part(text, 0, end)) != "" {
+        let at: u64 = 0
+        while part(text, at, at + 1) == " " { at += 1 }
+        for i in c.untold([m.2 for m in marks]) { if !c.options[i].is_file() { out.push(Telling { opt: i, from: off + at, to: off + end }); break } }
+    }
+    for k in 0..marks.len() { out.push(Telling { opt: marks[k].2, from: off + marks[k].1, to: off + if k + 1 < marks.len() { marks[k + 1].0 } else { text.len() } }) }
+    out
+}
+
+/// What stands in the box for an option.
+priv fn App.said_in(a: App, s: Telling) -> str { std.text.trim(part(a.edit.text, s.from, s.to)) }
 
 /// Commands that fit what stands in the box after its slash.
-pub fn App.hint_commands(mut a: App) -> bool {
+pub fn App.hint_commands(mut a: App, w: Option<Written>) -> bool {
     let text = a.edit.text.clone()
-    if !text.starts_with("/") || a.editing != 0 || a.store.bot || text.contains("\n") || a.stands.len() > 0 { return false }
+    if !text.starts_with("/") { a.slash = Slash {}; return false }
+    if a.editing != 0 || a.store.bot || text.contains("\n") || a.stands.len() > 0 && w is .None { return false }
     a.learn_commands()
     let want = std.text.lower(std.text.trim(part(text, 1, text.len())))
     let found: Vec<(u64, str, Hint)> = []
-    if a.commands.get_view(a.command_home()) is .Some(all) {
-        for i in 0..all.len() {
-            let c = all[i].clone()
-            if c.kind != 1 { continue }
-            let name = c.name()
-            let fit = near(name, want)
-            // What follows the whole name is for the command.
-            if want.starts_with("$name ") { fit = 4 }
-            if fit > 1 || want == "" { found.push((9 - fit, name.clone(), Hint { label: "/$name", note: if c.about != "" { c.about.clone() } else { c.app_name.clone() }, put: "", wire: "", run: c.id, path: name })) }
+    let sc = a.scene()
+    a.each_command { c =>
+        if !c.written_out() { return }
+        let name = c.shown()
+        // What follows the whole name is for the command; and the longest name is meant.
+        let whole = c.named(want)
+        let fit = if whole > 0 { 10 + whole } else { std.num.max(near(name, want), if near(c.name(), want) > 1 { 2 } else { 0 }) }
+        // By the name of its app too, for whoever knows only that.
+        if fit < 2 && want.len() > 1 && near(c.app_name, want) > 1 { fit = 2 }
+        if fit > 1 || want == "" {
+            let left = if whole > 0 { c.untold([s.opt for s in spans_of(c, want, whole)]) } else { [] }
+            let says = if left.len() > 0 { "Tab: ${std.text.join([if c.options[i].needed { c.options[i].shown.clone() } else { "(${c.options[i].shown})" } for i in left], "  ")}" } else { c.about.clone() }
+            // Whose it is comes first and always: several bots may have a command of the same name.
+            let about = std.text.join([x.clone() for x in [c.app_name.clone(), says] if x != ""], " · ")
+            found.push((99 - fit, "$name ${c.app_name}", Hint { label: "/$name", note: about, icon: .Slash, pic: if c.icon != "" { .Some(app_pic(c.app, c.icon, 24.0, sc)) } else { .None }, run: c.id, path: c.name() }))
         }
     }
     found.sort_by_key { p => (p.0, p.1.clone()) }
-    a.hints.clear()
-    for (_, _, h) in found { if a.hints.len() < 8 { a.hints.push(h.clone()) } }
-    a.hint_at = std.num.min(a.hint_at, std.num.max(a.hints.len(), 1) - 1)
+    a.hints = [h.clone() for (_, _, h) in found]
+    a.keep_place(want)
+    // Once the name is whole, the one that was chosen stays, unless a longer name is meant by now.
+    for i in 0..found.len() { if found[i].0 < 89 && found[i].0 == found[0].0 && a.hints[i].run == a.slash.run && a.hints[i].path == a.slash.path { a.hint_at = i } }
     a.hints.len() > 0
 }
 
-/// Starts a command: at once if it needs to be told nothing, or with a form.
+/// Among suggestions for the same text as before the same one stays chosen.
+priv fn App.keep_place(mut a: App, want: str) {
+    a.hint_at = if want != a.hint_for { 0 } else { std.num.min(a.hint_at, std.num.max(a.hints.len(), 1) - 1) }
+    a.hint_for = want.clone()
+}
+
+/// Remembers the command that is chosen now.
+pub fn App.keep_hint(mut a: App) {
+    if a.hint_at < a.hints.len() && a.hints[a.hint_at].run != 0 { a.slash.run = a.hints[a.hint_at].run; a.slash.path = a.hints[a.hint_at].path.clone() }
+}
+
+/// Tab on a command: its whole name, and then one option after the other. Nothing is run by it.
+/// False when what is chosen is no command.
+pub fn App.fill_out(mut a: App) -> bool {
+    if a.hint_at >= a.hints.len() || a.hints[a.hint_at].run == 0 { return false }
+    a.keep_hint()
+    let .Some(c) = a.find_command(a.slash.run, a.slash.path) else { return false }
+    let .Some(w) = a.written() else { a.begin_command(c); return true }
+    let left = w.left()
+    if left.len() == 0 { return true }
+    let next = left[0]
+    let head = std.text.trim(a.edit.text)
+    // The start of an option's name is completed, unless it may as well be text.
+    let words = head.split(" ")
+    let word = std.text.lower(words[words.len() - 1])
+    let free = if w.here() is .Some(s) { w.c.options[s.opt].is_free() } else { true }
+    if !free && word != "" && !word.contains(":") {
+        for i in left { if std.text.lower(w.c.options[i].shown).starts_with(word) { next = i; head = std.text.trim(part(head, 0, head.len() - word.len())); break } }
+    }
+    a.edit.replace(0, a.edit.text.len(), "$head ${w.c.options[next].shown}:")
+    a.suggest()
+    true
+}
+
+/// Puts a command into the box, up to where it has to be told something.
+priv fn App.begin_command(mut a: App, c: Command) {
+    let left = c.untold([])
+    a.edit.replace(0, a.edit.text.len(), "/${c.shown()} ${if left.len() > 0 && c.options[left[0]].needed { "${c.options[left[0]].shown}:" } else { "" }}")
+    a.hint_off = ""
+    a.suggest()
+}
+
+pub fn app_pic(app: u64, art: str, size: f32, g: Scene) -> Pic {
+    let n = px(size, g.scale)
+    .Net { url: "${g.cdn}/app-icons/$app/$art.png?size=${up_to(n)}", w: n, h: n, cover: true }
+}
+
+/// Moves the caret to an option in the box, which is put there if it is not yet.
+priv fn App.point_to(mut a: App, w: Written, i: u64) {
+    for s in w.spans {
+        if s.opt != i { continue }
+        let at = s.to
+        while at > s.from && part(a.edit.text, at - 1, at) == " " { at -= 1 }
+        a.edit.at = at
+        a.edit.mark = at
+        return
+    }
+    a.edit.replace(0, a.edit.text.len(), "${std.text.trim(a.edit.text)} ${w.c.options[i].shown}:")
+}
+
+/// What was chosen for an option under the name that stands in the box for it.
+priv fn App.told_value(a: App, key: str, put: str) -> Option<str> {
+    for t in a.slash.told { if t.0 == key && t.1 == put { return .Some(t.2.clone()) } }
+    .None
+}
+
+/// What can be chosen for the option that is being written: its own choices, people, channels and
+/// roles, or what the bot suggests. False when there is nothing to choose, or it is chosen already.
+pub fn App.hint_choices(mut a: App, w: Option<Written>) -> bool {
+    let spot: Option<Telling> = if w is .Some(x) { x.here() } else { .None }
+    let .Some(w) = w else { a.slash.ask = Asking {}; return false }
+    let .Some(s) = spot else { a.slash.ask = Asking {}; return false }
+    let o = w.c.options[s.opt].clone()
+    a.hint_head = std.text.join([x.clone() for x in [o.shown.clone(), o.about.clone(), limits_of(o)] if x != ""], "  ·  ")
+    // Dismissed with Escape: stays away until another option is told.
+    let turn = "told ${s.opt}"
+    if a.hint_off != turn { a.hint_off = "" }
+    let said = a.said_in(s)
+    let key = if o.offers { "${w.c.id} ${w.c.name()} ${o.name}" } else { "" }
+    if a.slash.ask.key != key { a.slash.ask = Asking { key } }
+    if a.told_value(o.name, said) is .Some(_) { a.slash.ask.due = 0; return false }
+    if a.hint_off == turn { return false }
+    let e = entry_for(o)
+    let found: Vec<Choice> = []
+    if o.is_file() { found.push(Choice { label: "Choose a file" }) }
+    else if o.offers {
+        // Asked once the typing pauses; until the answer is there, what was suggested before stays.
+        if a.slash.ask.text != .Some(said.clone()) { a.slash.ask.text = .Some(said.clone()); a.slash.ask.due = a.now + if said == "" { 1 } else { 300 } }
+        found = a.slash.ask.found.clone()
+    } else if e.kind is .Pick {
+        let want = bare_name(e, said)
+        found = a.picks(e, want)
+        if e.from is .People | .Both { a.seek_people(want) }
+        let same = false
+        for x in found { if std.text.lower(x.label) == std.text.lower(want) { same = true } }
+        if same && (found.len() == 1 || part(a.edit.text, s.from, a.edit.at).ends_with(" ")) { return false }
+    }
+    if found.len() == 0 { return false }
+    for x in found {
+        let role = x.note == "Role"
+        let (sign, icon): (str, Icon) = match e.from { .People | .Roles | .Both => ("@", .People), .Rooms => ("#", .Hash), .Own => ("", if o.is_file() { .File } else { .Dot }) }
+        let user = if e.from is .People || (e.from is .Both && !role) { num_in(x.value) } else { 0 }
+        a.hints.push(Hint { label: "$sign${x.label}", note: x.note.clone(), icon, put: "$sign${x.label}", wire: x.value.clone(), user, opt: .Some(s.opt) })
+    }
+    a.keep_place("$turn $said")
+    true
+}
+
+/// Between which a value has to be, in a few words.
+priv fn limits_of(o: Opt) -> str {
+    let most = if o.long > 0 && o.long < 1000 { "up to ${o.long} characters" } else { "" }
+    if o.low is .Some(x) { if o.high is .Some(y) { "${plain(x)} to ${plain(y)}" } else { "${plain(x)} or more" } } else if o.high is .Some(y) { "${plain(y)} or less" } else { most }
+}
+
+/// Takes what is chosen among the suggestions for an option, and goes on to what still has to be told.
+pub fn App.take_choice(mut a: App, n: u64) {
+    let h = a.hints[n].clone()
+    let .Some((w, s)) = a.telling() else { return }
+    if w.c.options[s.opt].is_file() { a.wish(.PickFiles) } else { a.tell_here(h.put, h.wire) }
+}
+
+/// Writes a value for the option at the caret under a name of its own.
+priv fn App.tell_here(mut a: App, name: str, value: str) {
+    let .Some((w, s)) = a.telling() else { return }
+    let put = std.text.trim(name.replace("\n", " "))
+    let key = w.c.options[s.opt].name.clone()
+    a.slash.told.retain { t => t.0 != key }
+    a.slash.told.push((key, put.clone(), value.clone()))
+    let last = s.to == a.edit.text.len()
+    a.edit.replace(s.from, s.to, "$put ")
+    if last && a.written() is .Some(now) {
+        let left = now.left()
+        if left.len() > 0 && now.c.options[left[0]].needed { a.edit.write("${now.c.options[left[0]].shown}:") }
+    }
+    a.suggest()
+}
+
+/// A file that was picked or dropped goes to the option of the command in the box that waits for one.
+/// False where none does.
+pub fn App.hand_over(mut a: App, path: str) -> bool {
+    if a.side || a.editing != 0 || a.store.bot { return false }
+    let .Some(w) = a.written() else { return false }
+    let here = if w.here() is .Some(s) { w.c.options[s.opt].is_file() } else { false }
+    if !here {
+        let free: Vec<u64> = [i for i in w.left() if w.c.options[i].is_file()]
+        if free.len() == 0 { return false }
+        a.point_to(w, free[0])
+    }
+    a.tell_here(file_name(path), path)
+    true
+}
+
+/// What someone or something is called, without the sign in front.
+priv fn bare_name(e: Entry, text: str) -> str { if !(e.from is .Own) && (text.starts_with("@") || text.starts_with("#")) { part(text, 1, text.len()) } else { text.clone() } }
+
+/// Puts what was typed for an option into its entry: a choice, a person, a channel or a role by
+/// name, or the text itself. False when nothing goes by that name.
+priv fn App.tell_entry(a: App, mut e: Entry, text: str) -> bool {
+    if text == "" { return true }
+    if a.told_value(e.key, text) is .Some(v) { e.chosen = [v]; return true }
+    if e.kind is .File { return false }
+    // In a text, people and emoji are told by their ids.
+    if !(e.kind is .Pick) { e.text = if e.tag == 3 { a.wired(text) } else { text.clone() }; return true }
+    let id = digits_in(text)
+    if !(e.from is .Own) && id != "" && (text == id || text.starts_with("<")) { e.chosen = [id]; return true }
+    let want = std.text.lower(bare_name(e, text))
+    for c in a.picks(e, want) { if std.text.lower(c.label) == want || std.text.lower(c.note) == want || c.value == want { e.chosen = [c.value.clone()]; return true } }
+    // "y" for yes, and anything else that can mean only one.
+    let close: Vec<Choice> = [c.clone() for c in a.picks(e, want) if std.text.lower(c.label).starts_with(want)]
+    if close.len() == 1 { e.chosen = [close[0].value.clone()]; return true }
+    false
+}
+
+priv fn digits_in(text: str) -> str { let out = ""; for b in std.bytes.of_str(text) { if b >= '0' && b <= '9' { std.text.push_byte(mut out, b) } }; out }
+
+/// The options of a command filled with what is written after it; and which of them is wrong or
+/// missing, with the reason where something is wrong.
+priv fn App.entries_told(a: App, w: Written) -> (Vec<Entry>, Option<(u64, str)>) {
+    let all: Vec<Entry> = [entry_for(o) for o in w.c.options]
+    let wrong: Option<(u64, str)> = .None
+    for s in w.spans {
+        let said = a.said_in(s)
+        if !a.tell_entry(mut all[s.opt], said) && wrong is .None { wrong = .Some((s.opt, "“${all[s.opt].label}”: nothing here is called “$said”")) }
+    }
+    if wrong is .Some(_) { return (all, wrong) }
+    for i in 0..all.len() {
+        let e = all[i]
+        let empty = e.chosen.len() == 0 && std.text.trim(e.text) == ""
+        if empty { if e.needed { return (all, .Some((i, ""))) }; continue }
+        let why = wrong_with(e)
+        if why == "" && e.chosen.len() == 0 { why = wrong_number(e, std.text.trim(e.text)) }
+        if why != "" { return (all, .Some((i, why))) }
+    }
+    (all, .None)
+}
+
+/// Starts a command if it has been told all it needs. Otherwise it is in the box afterwards, with
+/// the caret where something is missing or wrong.
 pub fn App.start_command(mut a: App, id: u64, path: str) {
     let .Some(c) = a.find_command(id, path) else { return }
-    a.edit = Edit {}
-    a.stands.clear()
-    a.hints.clear()
-    let _ = a.drafts.remove(a.open)
-    if c.options.len() == 0 { a.run_command(c, "", []); a.say("/${c.name()} sent to ${c.app_name}", false); return }
-    let f = Form { title: "/${c.name()}", note: if c.about != "" { "${c.about} · ${c.app_name}" } else { c.app_name.clone() }, yes: "Run", said: "/${c.name()} sent to ${c.app_name}", duty: .Run { id, path: path.clone() }, entries: [] }
-    for o in c.options {
-        let e = Entry { key: o.name.clone(), label: o.name.clone(), hint: o.about.clone(), needed: o.needed, tag: o.kind, offers: o.offers, kinds: o.kinds.clone(), picks: [x.clone() for x in o.choices] }
-        match o.kind {
-            5 => { e.kind = .Pick; e.picks = [Choice { label: "Yes", value: "true" }, Choice { label: "No", value: "false" }] }
-            6 => { e.kind = .Pick; e.from = .People }
-            7 => { e.kind = .Pick; e.from = .Rooms }
-            8 => { e.kind = .Pick; e.from = .Roles }
-            9 => { e.kind = .Pick; e.from = .Both }
-            11 => e.kind = .File
-            _ => if o.choices.len() > 0 { e.kind = .Pick }
+    let ours = a.edit.text.starts_with("/") && !a.side && a.editing == 0
+    a.slash.run = id
+    a.slash.path = path.clone()
+    let options = ""
+    let files: Vec<str> = []
+    if c.options.len() > 0 {
+        let whole: Option<Written> = if ours { a.written() } else { .None }
+        let .Some(w) = whole else { a.begin_command(c); a.wish(.FocusBox); return }
+        if w.c.id != id || w.c.name() != path { a.begin_command(c); a.wish(.FocusBox); return }
+        let (all, wrong) = a.entries_told(w)
+        if wrong is .Some((i, why)) {
+            a.point_to(w, i)
+            a.hint_off = ""
+            a.suggest()
+            if why != "" { a.fail(why) }
+            a.wish(.FocusBox)
+            return
         }
-        f.entries.push(e)
+        let (said, along) = told_options(all, "")
+        options = said
+        files = along
     }
-    a.form_turn += 1
-    f.turn = a.form_turn
-    a.form = move f
-    a.over = .Form
-    a.slides[Pane.Form.ix()] = 0.0
-    a.wish(.FocusField)
+    if ours { a.empty_box(); let _ = a.drafts.remove(a.open) }
+    a.send_command(c, options, files, 0)
+    a.say("${c.sign()} sent to ${c.app_name}", false)
+}
+
+/// How an option is filled in.
+priv fn entry_for(o: Opt) -> Entry {
+    let e = Entry { key: o.name.clone(), label: o.shown.clone(), hint: o.about.clone(), needed: o.needed, tag: o.kind, kinds: o.kinds.clone(), picks: [x.clone() for x in o.choices], low: o.low, high: o.high, short: o.short, long: o.long }
+    match o.kind {
+        5 => { e.kind = .Pick; e.picks = [Choice { label: "Yes", value: "true" }, Choice { label: "No", value: "false" }] }
+        6 => { e.kind = .Pick; e.from = .People }
+        7 => { e.kind = .Pick; e.from = .Rooms }
+        8 => { e.kind = .Pick; e.from = .Roles }
+        9 => { e.kind = .Pick; e.from = .Both }
+        11 => e.kind = .File
+        _ => if o.choices.len() > 0 { e.kind = .Pick }
+    }
+    e
 }
 
 /// Is this text a number of the kind asked for?
@@ -164,33 +662,40 @@ priv fn is_number(text: str, whole: bool) -> bool {
     try { if whole { let _ = std.num.parse_i64(text)? } else { let _ = std.num.parse_f64(text)? }; true } catch { _ => false }
 }
 
-/// The options as Discord wants them, or what is wrong with one.
-priv fn App.told_options(a: App, focus: str) -> (Vec<str>, Vec<str>, str) {
+/// What keeps a text from being the number that is asked for.
+pub fn wrong_number(e: Entry, v: str) -> str {
+    if e.tag != 4 && e.tag != 10 { return "" }
+    if !is_number(v, e.tag == 4) { return "“${e.label}” has to be a ${if e.tag == 4 { "whole number" } else { "number" }}" }
+    let n = (try std.num.parse_f64(v)).ok() ?? 0.0
+    if e.low is .Some(k) { if n < k { return "“${e.label}” has to be ${plain(k)} or more" } }
+    if e.high is .Some(k) { if n > k { return "“${e.label}” has to be ${plain(k)} or less" } }
+    ""
+}
+
+/// A number without a dot where it needs none.
+priv fn plain(k: f64) -> str { if k == k.to_i64().to_f64() { "${k.to_i64()}" } else { "$k" } }
+
+/// The options as Discord wants them, and the files that go with them. With `focus` the bot is only
+/// asked what fits there, and what is wrong elsewhere stays away.
+pub fn told_options(all: Vec<Entry>, focus: str) -> (str, Vec<str>) {
     let out: Vec<str> = []
     let files: Vec<str> = []
-    for e in a.form.entries {
+    for e in all {
         let v = if e.chosen.len() > 0 { e.chosen[0].clone() } else { std.text.trim(e.text) }
-        if v == "" && e.key != focus { continue }
+        if e.key == focus && focus != "" {
+            // As it is being written, whatever it is to become.
+            out.push("{\"type\":${e.tag},\"name\":${quoted(e.key)},\"value\":${quoted(std.text.trim(e.text))},\"focused\":true}")
+            continue
+        }
+        if v == "" || wrong_number(e, v) != "" { continue }
         let val = match e.tag {
-            4 | 10 => if is_number(v, e.tag == 4) { v.clone() } else if e.key == focus { quoted(v) } else { return ([], [], "“${e.label}” has to be a ${if e.tag == 4 { "whole number" } else { "number" }}") }
-            5 => v.clone()
+            4 | 10 | 5 => v.clone()
             11 => { files.push(v.clone()); "\"${files.len() - 1}\"" }
             _ => quoted(v)
         }
-        out.push("{\"type\":${e.tag},\"name\":${quoted(e.key)},\"value\":$val${if e.key == focus { ",\"focused\":true" } else { "" }}}")
+        out.push("{\"type\":${e.tag},\"name\":${quoted(e.key)},\"value\":$val}")
     }
-    (out, files, "")
-}
-
-/// Sends the command whose form has been filled in.
-pub fn App.run_filled(mut a: App, id: u64, path: str) -> str {
-    let .Some(c) = a.find_command(id, path) else { return "That command is gone" }
-    let (options, files, wrong) = a.told_options("")
-    if wrong != "" { return wrong }
-    a.run_command(c, std.text.join(options, ","), files)
-    a.say(a.form.said, false)
-    a.over = .None
-    ""
+    (std.text.join(out, ","), files)
 }
 
 /// What every interaction says of where it happens.
@@ -222,55 +727,66 @@ priv fn command_data(c: Command, options: str, files: Vec<str>, target: u64) -> 
     if target != 0 { b.str("target_id", "$target") }
     b.raw("options", inner)
     b.raw("application_command", c.raw)
-    b.raw("attachments", "[${std.text.join(["{\"id\":\"$i\",\"filename\":${quoted(file_name(files[i]))}}" for i in 0..files.len()], ",")}]")
+    b.raw("attachments", told_files(files))
     b.done()
 }
 
-pub fn App.run_command(mut a: App, c: Command, options: str, files: Vec<str>) { a.send_command(c, options, files, 0) }
+/// The files that come along, by the numbers they are called by.
+priv fn told_files(files: Vec<str>) -> str { "[${std.text.join(["{\"id\":\"$i\",\"filename\":${quoted(file_name(files[i]))}}" for i in 0..files.len()], ",")}]" }
+
+/// Puts a command that a message names into the box, to go on from there.
+pub fn App.name_command(mut a: App, id: u64, name: str) {
+    if a.store.bot || a.open == 0 { return }
+    a.stop_edit()
+    a.empty_box()
+    a.slash.run = id
+    a.slash.path = name.clone()
+    a.hint_off = ""
+    if a.find_command(id, name) is .Some(c) { a.begin_command(c) } else { a.edit = Edit.of("/$name "); a.suggest() }
+    a.wish(.FocusBox)
+}
 
 pub fn App.send_command(mut a: App, c: Command, options: str, files: Vec<str>, target: u64) {
     let b = a.interaction(2, c.app, a.open)
     b.raw("data", command_data(c, options, files, target))
-    b.str("analytics_location", if c.kind == 1 { "slash_ui" } else { "context_menu" })
+    b.str("analytics_location", if c.written_out() { "slash_ui" } else { "context_menu" })
     a.wish(.Mail(Job { tag: .Do("The command could not be sent"), verb: .Post, path: "/interactions", body: b.done(), files: files.clone() }))
 }
 
 /// Asks the bot what fits what is being written in one option.
 pub fn App.ask_offers(mut a: App) {
-    a.form_due = 0
-    if !(a.over is .Form) { return }
-    let .Run { id, path } = a.form.duty else { return }
-    let key = a.offer_key.clone()
-    let .Some(c) = a.find_command(id, path) else { return }
-    let (options, _, _) = a.told_options(key)
-    let b = a.interaction(4, c.app, a.open)
+    a.slash.ask.due = 0
+    let .Some((w, s)) = a.telling() else { return }
+    if !w.c.options[s.opt].offers { return }
+    let (all, _) = a.entries_told(w)
+    let (options, _) = told_options(all, w.c.options[s.opt].name)
+    let b = a.interaction(4, w.c.app, a.open)
     // Whether it answers does not matter to anyone.
-    a.offer_nonce = (a.pressed.pop() ?? ("", 0)).0
-    b.raw("data", command_data(c, std.text.join(options, ","), [], 0))
+    a.slash.ask.nonce = (a.pressed.pop() ?? ("", 0)).0
+    b.raw("data", command_data(w.c, options, [], 0))
     a.wish(.Ask(Job { tag: .Hush, verb: .Post, path: "/interactions", body: b.done() }))
 }
 
 /// Takes in what the bot suggests.
 pub fn App.offered(mut a: App, nonce: str, choices: Vec<Choice>) {
-    if nonce != a.offer_nonce || !(a.over is .Form) { return }
-    for e in mut a.form.entries { if e.key == a.offer_key { e.picks = [c.clone() for c in choices] } }
+    if nonce == "" || nonce != a.slash.ask.nonce { return }
+    a.slash.ask.found = [c.clone() for c in choices]
+    a.suggest()
 }
 
 /// The buttons and lists of a message, in the order they stand.
-pub fn knobs_of(parts: Vec<Part>, mut out: Vec<Knob>) {
-    for p in parts {
-        match p {
-            .Row(all) => for k in all { out.push(k.clone()) }
-            .Aside { knob, .. } => if knob is .Some(k) { out.push(k.clone()) }
-            .Frame { parts: inner, .. } => knobs_of(inner, mut out)
-            _ => {}
-        }
-    }
+pub fn knobs_of(parts: Vec<Part>) -> Vec<Knob> {
+    let out: Vec<Knob> = []
+    each_part(parts) { p => match p {
+        .Row(all) => for k in all { out.push(k.clone()) }
+        .Aside { knob, .. } => if knob is .Some(k) { out.push(k.clone()) }
+        _ => {}
+    } }
+    out
 }
 
 priv fn App.knob_at(a: App, message: u64, n: u64) -> Option<Knob> {
-    let all: Vec<Knob> = []
-    knobs_of(a.find_message(message).parts, mut all)
+    let all = knobs_of(a.find_message(message).parts)
     if n < all.len() { .Some(all[n].clone()) } else { .None }
 }
 
@@ -284,7 +800,35 @@ pub fn App.press(mut a: App, message: u64, n: u64) {
         a.send_press(message, k, [])
         return
     }
+    if k.kind == 25 { a.open_steps(message, n, k); return }
     a.open_shelf(.Select { channel: a.open, message, n })
+}
+
+/// Where in the window a button of a message in the open channel ends, to hang something below it.
+priv fn App.below_knob(a: App, message: u64, n: u64) -> Option<(f32, f32)> {
+    let want: Act = .Press { n }
+    for r in a.rows {
+        let .Some(m) = a.row_message(r) else { continue }
+        if m.id != message { continue }
+        let .Some(k) = a.laid.get_view(message) else { continue }
+        for s in k.sheet.spots { if s.act == want { return .Some((a.main_x() + s.x, 8.0 + a.log_top() + r.y + s.y + s.h + 4.0)) } }
+    }
+    .None
+}
+
+/// The menu behind the three dots of a bot's message.
+priv fn App.open_steps(mut a: App, message: u64, n: u64, k: Knob) {
+    let items: Vec<Item> = [Item { label: k.steps[i].label.clone(), note: k.steps[i].note.clone(), icon: if k.steps[i].url != "" { .Link } else { .Dot }, emoji: k.steps[i].emoji.clone(), hot: k.steps[i].hot, off: k.steps[i].off, head: k.steps[i].head, deed: .Step { message, n, k: i } } for i in 0..k.steps.len()]
+    if items.len() == 0 { return }
+    let (x, y) = a.below_knob(message, n) ?? (a.w * 0.5, a.h * 0.3)
+    a.menu(x, y, items)
+}
+
+pub fn App.take_step(mut a: App, message: u64, n: u64, k: u64) {
+    let .Some(b) = a.knob_at(message, n) else { return }
+    if k >= b.steps.len() || b.steps[k].off || b.steps[k].head { return }
+    let t = b.steps[k].clone()
+    if t.url != "" { a.browse(t.url) } else { a.send_press(message, Knob { kind: 26, id: t.id }, []) }
 }
 
 priv fn App.send_press(mut a: App, message: u64, k: Knob, values: Vec<str>) {
@@ -294,7 +838,7 @@ priv fn App.send_press(mut a: App, message: u64, k: Knob, values: Vec<str>) {
     let b = a.interaction(3, app, m.channel)
     b.str("message_id", "$message")
     b.num("message_flags", m.flags)
-    let more = if k.kind == 2 { "" } else { ",\"type\":${k.kind},\"values\":[${std.text.join([quoted(v) for v in values], ",")}]" }
+    let more = if k.kind == 2 || k.kind == 26 { "" } else { ",\"type\":${k.kind},\"values\":[${std.text.join([quoted(v) for v in values], ",")}]" }
     b.raw("data", "{\"component_type\":${k.kind},\"custom_id\":${quoted(k.id)}$more}")
     a.wish(.Mail(Job { tag: .Do("The bot could not be reached"), verb: .Post, path: "/interactions", body: b.done() }))
 }
@@ -307,61 +851,80 @@ pub fn App.send_choice(mut a: App, channel: u64, message: u64, n: u64, values: V
 pub fn App.select_shelf(a: App, channel: u64, message: u64, n: u64) -> Shelf {
     let _ = channel
     let k = a.knob_at(message, n) ?? Knob {}
-    Shelf { title: if k.label != "" { k.label.clone() } else { "Choose" }, note: if k.most > 1 { "Up to ${k.most}" } else { "" }, most: std.num.max(k.most, 1), least: k.least, yes: "Choose", picked: [c.value.clone() for c in k.choices if c.on] }
+    let picked: Vec<str> = [c.value.clone() for c in k.choices if c.on]
+    for v in k.picked { picked.push(v.clone()) }
+    Shelf { title: if k.label != "" { k.label.clone() } else { "Choose" }, note: if k.most > 1 { "Up to ${k.most}" } else { "" }, most: std.num.max(k.most, 1), least: k.least, yes: "Choose", picked, seeks: k.kind == 5 || k.kind == 7 }
 }
+
+/// Out of what a list of a bot is made, by Discord's number for it.
+priv fn source_of(kind: u64) -> Source { match kind { 5 => .People, 6 => .Roles, 7 => .Both, 8 => .Rooms, _ => .Own } }
 
 pub fn App.select_slips(a: App, channel: u64, message: u64, n: u64) -> Vec<Slip> {
     let _ = channel
     let k = a.knob_at(message, n) ?? Knob {}
-    let from: Source = match k.kind { 5 => .People, 6 => .Roles, 7 => .Both, 8 => .Rooms, _ => .Own }
+    let from = source_of(k.kind)
     let sc = a.scene()
     let e = Entry { from, kinds: k.kinds.clone(), picks: [c.clone() for c in k.choices] }
     [Slip {
         label: c.label.clone(), note: c.note.clone(), value: c.value.clone(), color: c.color, icon: match from { .Roles => .Shield, .Rooms => .Hash, _ => .Dot }
         user: if (from is .People | .Both) && c.color == 0 && c.note != "Role" { num_in(c.value) } else { 0 }
         pic: if c.emoji.name != "" { Option<Pic>.Some(emoji_pic(c.emoji, 26.0, sc)) } else { .None }
-    } for c in a.picks(e, "")]
+    } for c in a.picks(e, a.shelf.query)]
 }
 
 /// A bot answered, or failed to.
-pub fn App.answered(mut a: App, nonce: str, good: bool) {
+pub fn App.answered(mut a: App, nonce: str, good: bool, why: u64) {
     let ours = false
     for p in a.pressed { if p.0 == nonce { ours = true } }
     if !ours { return }
     // Kept when all is well: the bot's form may come after its answer.
-    if !good { a.pressed.retain { p => p.0 != nonce }; a.fail("The bot did not answer") }
+    if !good { a.pressed.retain { p => p.0 != nonce }; a.fail(bot_trouble(why)) }
 }
 
 // ---- forms ----
 
 pub fn modal_of(n: std.json.DocNode) -> Modal {
     let m = Modal { id: jid(n, "id"), channel: jid(n, "channel_id"), custom: jstr(n, "custom_id"), title: jstr(n, "title"), nonce: jnonce(n) }
-    if jget(n, "application") is .Some(a) { m.app = jid(a, "id") }
+    if jget(n, "application") is .Some(a) { m.app = jid(a, "id"); m.who = jstr(a, "name") }
     if m.app == 0 { m.app = jid(n, "application_id") }
     jeach(n, "components") { c => match jnum(c, "type") {
         1 => jeach(c, "components") { t => m.fields.push(entry_of(t, jstr(t, "label"), "", false)) }
         18 => if jget(c, "component") is .Some(t) { m.fields.push(entry_of(t, jstr(c, "label"), jstr(c, "description"), true)) }
         10 => m.fields.push(Entry { kind: .Note, label: jstr(c, "content") })
-        _ => {}
+        n => m.fields.push(odd_entry(n))
     } }
     m
 }
 
+/// Something in a form that is newer than this program.
+priv fn odd_entry(kind: u64) -> Entry { Entry { kind: .Note, tag: std.num.max(kind, 1), label: "Here is something that this version of bludcord does not know" } }
+
 priv fn entry_of(t: std.json.DocNode, label: str, about: str, framed: bool) -> Entry {
     let kind = jnum(t, "type")
-    let e = Entry { key: jstr(t, "custom_id"), label: label.clone(), hint: if about != "" { about.clone() } else { jstr(t, "placeholder") }, tag: kind, framed, needed: if jget(t, "required") is .Some(r) { r.as_bool() ?? true } else { true }, long: jnum(t, "max_length") }
+    let e = Entry { key: jstr(t, "custom_id"), label: label.clone(), hint: if about != "" { about.clone() } else { jstr(t, "placeholder") }, tag: kind, framed, needed: if jget(t, "required") is .Some(r) { r.as_bool() ?? true } else { true }, long: jnum(t, "max_length"), short: jnum(t, "min_length") }
     match kind {
         4 => { let v = jstr(t, "value"); if jnum(t, "style") == 2 { e.kind = .Tall; e.edit = Edit.of(v) } else { e.text = v } }
         23 => { e.kind = .Flag; e.on = jbool(t, "default"); e.needed = false }
-        19 => { e.kind = .Note; e.label = "“$label”: this bot asks for a file here, which bludcord cannot hand in"; e.needed = false }
-        _ => {
-            e.kind = .Pick
-            e.most = std.num.max(jnum(t, "max_values"), 1)
-            if kind == 22 && jnum(t, "max_values") == 0 { e.most = 10 }
-            e.from = match kind { 5 => .People, 6 => .Roles, 7 => .Both, 8 => .Rooms, _ => .Own }
-            jeach(t, "options") { o => let c = choice_of(o); if c.on { e.chosen.push(c.value.clone()) }; e.picks.push(c) }
-            jeach(t, "channel_types") { k => e.kinds.push(k.as_u64() ?? 0) }
+        19 => {
+            e.kind = .File
+            e.most = std.num.min(std.num.max(jnum(t, "max_values"), 1), 10)
+            if jget(t, "min_values") is .Some(v) { e.least = v.as_u64() ?? 1 }
+            jeach(t, "file_types") { x => if x.as_str() is .Some(w) { e.types.push(std.text.lower(w)) } }
+            if e.hint == "" { e.hint = if e.most > 1 { "Up to ${e.most} files" } else { "Choose a file" } }
         }
+        28 => { e.kind = .Swatch; e.hint = "#c4a7e7"; if jget(t, "default") is .Some(v) { e.text = hex_of((v.as_u64() ?? 0).to_u32()) } }
+        3 | 5 | 6 | 7 | 8 | 21 | 22 => {
+            let k = knob_of(t)
+            e.kind = .Pick
+            e.from = source_of(kind)
+            e.least = k.least
+            e.most = if kind == 22 && jnum(t, "max_values") == 0 { 10 } else { k.most }
+            e.kinds = k.kinds.clone()
+            e.chosen = [c.value.clone() for c in k.choices if c.on]
+            for v in k.picked { e.chosen.push(v.clone()) }
+            e.picks = k.choices.clone()
+        }
+        n => return odd_entry(n)
     }
     e
 }
@@ -369,8 +932,7 @@ priv fn entry_of(t: std.json.DocNode, label: str, about: str, framed: bool) -> E
 pub fn App.open_modal(mut a: App, m: Modal) {
     a.pressed.retain { p => p.0 != m.nonce }
     a.form_turn += 1
-    let who = ""
-    if a.commands.get_view(a.command_home()) is .Some(all) { for i in 0..all.len() { if all[i].app == m.app { who = all[i].app_name.clone() } } }
+    let who = if m.who != "" { m.who.clone() } else { a.app_called(m.app) }
     a.form = Form { title: m.title.clone(), note: if who != "" { "Goes to $who. Tell it no passwords." } else { "Goes to a bot. Tell it no passwords." }, yes: "Send", said: "Sent", turn: a.form_turn, duty: .Modal { app: m.app, id: m.id, channel: if m.channel != 0 { m.channel } else { a.open }, custom: m.custom.clone() }, entries: [e.clone() for e in m.fields] }
     a.over = .Form
     a.slides[Pane.Form.ix()] = 0.0
@@ -380,12 +942,19 @@ pub fn App.open_modal(mut a: App, m: Modal) {
 /// Sends a bot's form back, built as it came.
 pub fn App.answer_modal(mut a: App, app: u64, id: u64, channel: u64, custom: str) {
     let rows: Vec<str> = []
+    let files: Vec<str> = []
     for e in a.form.entries {
         if e.kind is .Note { if e.tag == 0 { rows.push("{\"type\":10}") }; continue }
         let text = if e.kind is .Tall { e.edit.text.clone() } else { e.text.clone() }
         let val = match e.tag {
             4 => "\"value\":${quoted(text)}"
             23 => "\"value\":${e.on}"
+            28 => "\"value\":${if color_of(e.text) is .Some(c) { "$c" } else { "null" }}"
+            19 => {
+                let ids: Vec<str> = []
+                for f in e.chosen { ids.push("\"${files.len()}\""); files.push(f.clone()) }
+                "\"values\":[${std.text.join(ids, ",")}]"
+            }
             21 => "\"value\":${if e.chosen.len() > 0 { quoted(e.chosen[0]) } else { "null" }}"
             _ => "\"values\":[${std.text.join([quoted(v) for v in e.chosen], ",")}]"
         }
@@ -393,6 +962,6 @@ pub fn App.answer_modal(mut a: App, app: u64, id: u64, channel: u64, custom: str
         rows.push(if e.framed { "{\"type\":18,\"component\":$one}" } else { "{\"type\":1,\"components\":[$one]}" })
     }
     let b = a.interaction(5, app, channel)
-    b.raw("data", "{\"id\":\"$id\",\"custom_id\":${quoted(custom)},\"components\":[${std.text.join(rows, ",")}]}")
-    a.wish(.Mail(Job { tag: .Form { turn: a.form.turn }, verb: .Post, path: "/interactions", body: b.done() }))
+    b.raw("data", "{\"id\":\"$id\",\"custom_id\":${quoted(custom)},\"components\":[${std.text.join(rows, ",")}]${if files.len() > 0 { ",\"attachments\":${told_files(files)}" } else { "" }}}")
+    a.wish(.Mail(Job { tag: .Form { turn: a.form.turn }, verb: .Post, path: "/interactions", body: b.done(), files }))
 }

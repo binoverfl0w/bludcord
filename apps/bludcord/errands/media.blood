@@ -34,7 +34,12 @@ pub fn media_worker(site: Site, cache: str, key: std.sync.Shared<std.sync.Mutex<
         let p = asks.recv() catch { _ => return }
         let film = match p {
             .Glyph { text, size, ink } => glyph(text, size, ink)
-            .Net { url, w, h, cover } => if site.cdn == "demo:" { demo_paint(url, w, h) } else {
+            .Net { url, w, h, cover } => if site.local && !url.starts_with("http") {
+                let still = url.ends_with(STILL)
+                let path = if still { part(url, 0, url.len() - STILL.len()) } else { url.clone() }
+                let data: Vec<u8> = std.sys.Fs.read(path) catch { _ => [] }
+                played(path, data, w, h, cover, still)
+            } else if site.cdn == "demo:" { demo_paint(url, w, h) } else {
                 let face = key.with_mutex { mut p => p.face.clone() }
                 fetched(site, cache, face, url, w, h, cover)
             }

@@ -23,10 +23,13 @@ That Discord may limit or close an account used with another program is known, a
 
 - The token is kept in the system's keyring. Without one it is in `~/.config/bludcord/token`, which only you can read. Your password
   never reaches bludcord: you type it into Discord's own page, in a browser.
+- When you open an activity, the token is told to Discord's own page in a private browser window, over a pipe that only that
+  browser and bludcord hold. The page of the activity itself never gets it, and the window's profile is removed when it closes.
 - The last messages of the open channel are kept unencrypted in `~/.cache/bludcord`, readable only by you. **Start where you left** in the
   settings switches that off.
 - Pictures are only fetched from Discord and the GIF services it uses, so an address in a message does not tell its sender
   who read it.
+  `bludcord --preview` is the exception: it fetches the pictures that the file it is given names, wherever they are.
 - Once a day GitHub is asked for the number of the last release, without anything of the account. Only a number is taken from the
   answer; the page that a click then opens is always this repository's. **New versions** in the settings switches it off.
 - Vector stickers, films and calls are read by separate programs. On Linux the one for calls and films gives up new privileges and

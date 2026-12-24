@@ -195,7 +195,7 @@ pub fn App.suggest_find(mut a: App) {
                 if want == "" || fit > 1 { found.push((9 - fit, std.text.lower(shown), Hint { label: shown.clone(), note: name.clone(), put: "$key:${name.replace(" ", "")}", wire: "", user: id })) }
             }
             // Names not known yet are asked for.
-            if guild != 0 && want.len() >= 2 && a.asked != "$guild $want" { a.asked = "$guild $want"; a.wish(.Say(members_json(guild, want, 20))) }
+            a.seek_people(want)
         }
         "in" => {
             let want = value.replace("#", "")
@@ -230,7 +230,8 @@ pub fn App.suggest_find(mut a: App) {
 
 /// More names became known: what is being written may be one of them.
 pub fn App.suggest_again(mut a: App) {
-    if a.edit.hint() is .Some((sign, _, _)) { if sign == '@' && a.hint_at == 0 { a.suggest() } }
+    if a.telling() is .Some(_) { a.suggest() }
+    else if a.edit.hint() is .Some((sign, _, _)) { if sign == '@' && a.hint_at == 0 { a.suggest() } }
     let word = std.text.lower(find_word(a.find))
     let first = if a.find_at is .Some(n) { n == 0 } else { true }
     if first && !a.find_done && !a.hits_busy && (word.starts_with("from:") || word.starts_with("mentions:")) { a.suggest_find() }

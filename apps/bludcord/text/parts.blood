@@ -2,7 +2,7 @@
 namespace bludcord
 
 /// How far the laying has come: the next picture, file and button of the message.
-pub struct Tally { pub pic: u64 = 0, pub file: u64 = 0, pub knob: u64 = 0, pub veil: u32 = 0 }
+pub struct Tally { pub pic: u64 = 0, pub file: u64 = 0, pub knob: u64 = 0, pub veil: u32 = 0, pub fold: u64 = 0 }
 
 pub fn lay_parts(mut out: Sheet, mut c: Widths, s: Store, g: Scene, m: Message, parts: Vec<Part>, left: f32, right: f32, from: f32, mut n: Tally) -> f32 needs { Meter } {
     let y = from
@@ -14,7 +14,7 @@ pub fn lay_parts(mut out: Sheet, mut c: Widths, s: Store, g: Scene, m: Message, 
                 out.lay(move t, 0.0, 0.0)
                 y += h + 4.0
             }
-            .Row(all) => y = lay_row(mut out, mut c, g, all, left, right, y, mut n)
+            .Row(all) => y = lay_row(mut out, mut c, s, g, all, left, right, y, mut n)
             .Aside { text, knob, thumb } => {
                 let end = right
                 let low = y
@@ -28,7 +28,7 @@ pub fn lay_parts(mut out: Sheet, mut c: Widths, s: Store, g: Scene, m: Message, 
                 }
                 if knob is .Some(k) {
                     let w = knob_w(mut c, k, right - left)
-                    lay_knob(mut out, mut c, g, k, right - w, y + 3.0, w, n.knob)
+                    lay_knob(mut out, mut c, s, g, k, right - w, y + 3.0, w, n.knob)
                     n.knob += 1
                     end = right - w - 14.0
                     low = y + 41.0
@@ -64,11 +64,45 @@ pub fn lay_parts(mut out: Sheet, mut c: Widths, s: Store, g: Scene, m: Message, 
                     for w in mut card.pics { w.veil = key }
                     for w in mut card.spots { w.veil = key }
                 }
+                // A plain button has the card's own colour, and would be gone on it. Teams' have an edge.
+                if g.cast >= 0.0 { for p in mut card.plates { if p.fill is .Chip { p.fill = .Bit } } }
                 out.plates.push(Plate { x: left, y: top, w: end - left, h, radius: 11.0, fill: .Card })
                 if color != 0 { out.plates.push(Plate { x: left + 7.0, y: top + 10.0, w: 3.0, h: h - 20.0, radius: 1.5, fill: .Bar(color) }) }
                 if veiled { out.spots.push(Spot { x: left, y: top, w: end - left, h, act: .Reveal { n: key }, touch: .Glow, radius: 11.0, hint: "Show what is hidden" }) }
                 out.lay(move card, 0.0, 0.0)
                 y = top + h + 4.0
+            }
+            .Fold { label, note, open, parts: inner } => {
+                let nth = n.fold
+                n.fold += 1
+                let top = y + 3.0
+                let end = std.num.min(right, left + 520.0)
+                let lines = if note != "" { rows_of(mut c, note, 12.5, end - left - 44.0) } else { [] }
+                let two = std.num.min(lines.len(), 2)
+                let h = 34.0 + two.to_f32() * 17.0 + if two > 0 { 5.0 } else { 0.0 }
+                out.plates.push(Plate { x: left, y: top, w: end - left, h, radius: 9.0, fill: .Chip })
+                out.pics.push(Shown { x: left + 11.0, y: top + 9.0, w: 16.0, h: 16.0, what: .Icon(if open { .Down } else { .Right }), ink: .Dim })
+                out.words.push(Word { x: left + 36.0, y: top, w: end - left - 46.0, h: 34.0, text: c.fit(label, 14.0, ui.FACE_SEMIBOLD, end - left - 48.0), size: 14.0, face: ui.FACE_SEMIBOLD, ink: .Text })
+                for i in 0..two {
+                    let t = part(note, lines[i].from, if i == 1 { note.len() } else { lines[i].to })
+                    out.words.push(Word { x: left + 36.0, y: top + 29.0 + i.to_f32() * 17.0, w: end - left - 42.0, h: 17.0, text: c.fit(t, 12.5, 0, end - left - 44.0), size: 12.5, ink: .Dim })
+                }
+                out.spots.push(Spot { x: left, y: top, w: end - left, h, act: .Fold { n: nth }, touch: .Glow, radius: 9.0 })
+                y = top + h + 4.0
+                // Laid even when it is shut: what comes after it is counted from the message's start.
+                let inside = Sheet {}
+                let low = lay_parts(mut inside, mut c, s, g, m, inner, left + 20.0, end, y, mut n)
+                if open {
+                    out.plates.push(Plate { x: left + 7.0, y: y + 2.0, w: 2.0, h: low - y - 4.0, radius: 1.0, fill: .Quote })
+                    out.lay(move inside, 0.0, 0.0)
+                    y = low + 2.0
+                }
+            }
+            .Odd(_) => {
+                out.pics.push(Shown { x: left, y: y + 4.0, w: 14.0, h: 14.0, what: .Icon(.Warn), ink: .Faint })
+                let t = "Here is something that this version of bludcord does not know"
+                out.words.push(Word { x: left + 20.0, y: y + 1.0, w: right - left - 20.0, h: 20.0, text: c.fit(t, 12.5, FACE_ITALIC, right - left - 22.0), size: 12.5, face: FACE_ITALIC, ink: .Faint })
+                y += 24.0
             }
         }
     }
@@ -76,6 +110,7 @@ pub fn lay_parts(mut out: Sheet, mut c: Widths, s: Store, g: Scene, m: Message, 
 }
 
 priv fn knob_w(mut c: Widths, k: Knob, room: f32) -> f32 needs { Meter } {
+    if k.kind == 25 { return 40.0 }
     if k.kind != 2 { return std.num.min(room, 380.0) }
     let w = 28.0 + c.of(k.label, 13.5, ui.FACE_SEMIBOLD)
     if k.emoji.name != "" { w += if k.label == "" { 18.0 } else { 24.0 } }
@@ -83,26 +118,34 @@ priv fn knob_w(mut c: Widths, k: Knob, room: f32) -> f32 needs { Meter } {
     std.num.min(std.num.max(w, 44.0), room)
 }
 
-priv fn lay_row(mut out: Sheet, mut c: Widths, g: Scene, all: Vec<Knob>, left: f32, right: f32, from: f32, mut n: Tally) -> f32 needs { Meter } {
+priv fn lay_row(mut out: Sheet, mut c: Widths, s: Store, g: Scene, all: Vec<Knob>, left: f32, right: f32, from: f32, mut n: Tally) -> f32 needs { Meter } {
     let x = left
     let y = from + 5.0
     for k in all {
         let w = knob_w(mut c, k, right - left)
         if x > left && x + w > right { x = left; y += 40.0 }
-        lay_knob(mut out, mut c, g, k, x, y, w, n.knob)
+        lay_knob(mut out, mut c, s, g, k, x, y, w, n.knob)
         n.knob += 1
         x += w + 7.0
     }
     y + 40.0
 }
 
-priv fn lay_knob(mut out: Sheet, mut c: Widths, g: Scene, k: Knob, x: f32, y: f32, w: f32, at: u64) needs { Meter } {
+priv fn lay_knob(mut out: Sheet, mut c: Widths, s: Store, g: Scene, k: Knob, x: f32, y: f32, w: f32, at: u64) needs { Meter } {
     let h: f32 = 34.0
+    if k.kind == 25 {
+        out.plates.push(Plate { x, y, w, h, radius: 9.0, fill: .Chip })
+        out.pics.push(Shown { x: x + 11.0, y: y + 8.0, w: 18.0, h: 18.0, what: .Icon(.Dots), ink: .Dim })
+        out.spots.push(Spot { x, y, w, h, act: .Press { n: at }, touch: .Glow, radius: 9.0, hint: "More" })
+        return
+    }
     let lit = k.kind == 2 && !k.off && (k.style == 1 || k.style == 3 || k.style == 4)
-    out.plates.push(Plate { x, y, w, h, radius: 9.0, fill: if k.kind != 2 { .Code } else if lit { .Push(k.style) } else { .Chip } })
+    out.plates.push(Plate { x, y, w, h, radius: 9.0, fill: if lit { .Push(k.style) } else { .Chip } })
     let ink: Ink = if k.off { .Faint } else if lit { .OnFill } else { .Text }
     if k.kind != 2 {
-        let now = std.text.join([o.label.clone() for o in k.choices if o.on], ", ")
+        let names: Vec<str> = [o.label.clone() for o in k.choices if o.on]
+        for p in k.picked { names.push(picked_name(s, g.guild, num_in(p))) }
+        let now = std.text.join(names, ", ")
         let text = if now != "" { now.clone() } else if k.label != "" { k.label.clone() } else { "Choose" }
         out.words.push(Word { x: x + 13.0, y, w: w - 44.0, h, text: c.fit(text, 13.5, 0, w - 48.0), size: 13.5, ink: if now != "" && !k.off { .Text } else { .Dim } })
         out.pics.push(Shown { x: x + w - 28.0, y: y + 9.0, w: 16.0, h: 16.0, what: .Icon(.Down), ink: .Faint })
@@ -119,6 +162,13 @@ priv fn lay_knob(mut out: Sheet, mut c: Widths, g: Scene, k: Knob, x: f32, y: f3
         if k.label != "" { out.words.push(Word { x: tx, y, w: room + 2.0, h, text: c.fit(k.label, 13.5, ui.FACE_SEMIBOLD, room + 1.0), size: 13.5, face: ui.FACE_SEMIBOLD, ink }) }
     }
     if !k.off { out.spots.push(Spot { x, y, w, h, act: .Press { n: at }, touch: .Glow, radius: 9.0, hint: if k.url != "" { k.url.clone() } else { "" } }) }
+}
+
+/// Someone, a role or a channel, whichever goes by this id.
+priv fn picked_name(s: Store, guild: u64, id: u64) -> str {
+    if s.channels.contains(id) { return "#${s.title(id)}" }
+    if s.guilds.get_view(guild) is .Some(g) { if g.role(id) is .Some(r) { return "@${r.name}" } }
+    s.name_in(guild, id)
 }
 
 /// A voice message: a button, how loud it is over time, and how long.

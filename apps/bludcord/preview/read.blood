@@ -1,0 +1,267 @@
+/// Drawing what a bot sends, without Discord: `bludcord --preview reply.json --shot reply.png`.
+///
+/// What is read is what a bot hands to Discord: a message, an answer to an interaction, a form, or a list
+/// of these, drawn one under the other. In a list each may also be the request it was sent with, as
+/// `{"route":"PATCH /webhooks/1/abc/messages/@original","body":{..}}`; then a message that is changed or
+/// deleted later is drawn as it is in the end. `{"used":"/roll sides:6"}` says what the next one answers. Discord fills in who wrote it, when, and whom it names; here
+/// that is made up where the file does not say it.
+namespace bludcord
+
+/// Where it is shown. The numbers are those that the pretend Discord of discord.blood uses.
+const STAGE_HOUSE: u64 = 200
+const STAGE_ROOM: u64 = 100
+const STAGE_BOT: u64 = 1
+const STAGE_USER: u64 = 500
+
+pub struct Preview {
+    pub messages: Vec<Message> = []
+    pub form: Option<Modal> = .None
+    pub people: Vec<User> = []
+    pub roles: Vec<Role> = []
+    pub rooms: Vec<Channel> = []
+    /// What Discord would refuse, or show otherwise.
+    pub doubts: Vec<str> = []
+    /// Why there is nothing to draw.
+    pub wrong: str = ""
+    pub bot: User = User { id: STAGE_BOT, name: "Your bot", bot: true }
+    pub wide: f32 = 640.0
+    /// Where the pictures from the web lie while it is shown.
+    pub scratch: str = ""
+    /// What the next message answers, and which one was the first answer to an interaction.
+    used: str = ""
+    first: Option<u64> = .None
+}
+
+pub fn read_preview(text: str, bot: str, now: i64) -> Preview {
+    let p = Preview {}
+    if bot != "" { p.bot.name = bot.clone() }
+    let doc = std.json.Doc.parse(text) catch { _ => { p.wrong = "this is not JSON"; return p } }
+    let n = doc.root()
+    p.people.push(User { id: STAGE_USER, name: "ada", global: "Ada" })
+    p.people.push(p.bot.clone())
+    if n.is_array() {
+        let it = n.elems()
+        while it.next(n) is .Some(one) { p.take(one, now) }
+    } else { p.take(n, now) }
+    p.name_all(text)
+    if p.messages.len() == 0 && p.form is .None && p.wrong == "" { p.wrong = "there is no message or form in it" }
+    p
+}
+
+priv fn Preview.take(mut p: Preview, n: std.json.DocNode, now: i64) {
+    if n.get("route") is .Some(_) { p.follow(n, now); return }
+    if jstr(n, "used") != "" { p.used = jstr(n, "used"); return }
+    if n.get("data") is .None && has_words(n) || n.get("type") is .None {
+        if n.get("title") is .Some(_) && n.get("custom_id") is .Some(_) { p.open(n) } else { p.add(n, now) }
+        return
+    }
+    // An answer to an interaction, as it is sent to `/callback`.
+    match jnum(n, "type") {
+        4 => if jget(n, "data") is .Some(d) { p.first = .Some(p.messages.len()); p.add(d, now) }
+        5 => {
+            let flags = if jget(n, "data") is .Some(d) { jnum(d, "flags") } else { 0 }
+            p.first = .Some(p.messages.len())
+            p.put(Message { id: 0, flags: flags | FLAG_THINKING }, now)
+        }
+        7 => if jget(n, "data") is .Some(d) { if p.messages.len() > 0 { p.change(d, p.messages.len() - 1) } else { p.add(d, now) } }
+        9 => if jget(n, "data") is .Some(d) { p.open(d) }
+        // Says that a click was noticed, and changes nothing.
+        6 => {}
+        8 => p.doubt("suggestions for an option are not drawn")
+        k => p.doubt("an answer of type $k has nothing to draw")
+    }
+}
+
+/// A request to Discord, as far as it is about messages.
+priv fn Preview.follow(mut p: Preview, n: std.json.DocNode, now: i64) {
+    let words = jstr(n, "route").split(" ")
+    if words.len() < 2 { return }
+    let path = words[1].clone()
+    if words[0] == "GET" { return }
+    if words[0] == "DELETE" {
+        if path.contains("/messages/") && !path.contains("/reactions") && p.messages.len() > 0 {
+            if path.ends_with("/@original") && p.first is .Some(at) && at < p.messages.len() { let _ = p.messages.remove(at) catch { _ => return }; p.first = .None }
+            else { let _ = p.messages.pop() catch { _ => return } }
+        }
+        return
+    }
+    let .Some(b) = n.get("body") else { return }
+    if b.as_str() is .Some(text) {
+        let doc = std.json.Doc.parse("$text") catch { _ => return }
+        p.sent(words[0], path, doc.root(), now)
+    } else { p.sent(words[0], path, b, now) }
+}
+
+priv fn Preview.sent(mut p: Preview, verb: str, path: str, n: std.json.DocNode, now: i64) {
+    if path.starts_with("/interactions/") { p.take(n, now); return }
+    if !(path.starts_with("/webhooks/") || path.starts_with("/channels/") && path.contains("/messages")) || path.contains("/reactions") { return }
+    if verb == "PATCH" {
+        if p.messages.len() == 0 { p.add(n, now); return }
+        // The others are told apart by numbers that only Discord knows; it is the last one nearly always.
+        let at = if path.ends_with("/@original") && p.first is .Some(k) && k < p.messages.len() { k } else { p.messages.len() - 1 }
+        p.change(n, at)
+        return
+    }
+    if verb != "POST" || path.ends_with("/bulk-delete") || path.ends_with("/crosspost") { return }
+    // The first word after “is thinking…” takes its place.
+    if path.starts_with("/webhooks/") && p.first is .Some(k) && k < p.messages.len() { if (p.messages[k].flags & FLAG_THINKING) != 0 { p.change(n, k); return } }
+    p.add(n, now)
+}
+
+/// Whether it has something of a message in it.
+priv fn has_words(n: std.json.DocNode) -> bool {
+    for key in ["content", "embeds", "components", "attachments", "poll", "sticker_items", "author"] { if n.get(key) is .Some(_) { return true } }
+    false
+}
+
+pub fn Preview.doubt(mut p: Preview, text: str) { if !p.doubts.contains(text) { p.doubts.push(text.clone()) } }
+
+priv fn Preview.open(mut p: Preview, n: std.json.DocNode) {
+    let m = modal_of(n)
+    m.id = 1
+    m.app = p.bot.id
+    m.who = p.bot.shown()
+    m.channel = STAGE_ROOM
+    for e in m.fields { if e.kind is .Note && e.tag > 1 { p.doubt("the form has a component of type ${e.tag}, which bludcord does not know") } }
+    p.names_in(n)
+    p.form = .Some(move m)
+}
+
+priv fn Preview.add(mut p: Preview, n: std.json.DocNode, now: i64) { let m = p.told(n, true); p.put(move m, now) }
+
+/// Message number `at` is changed, as by the answer to a click. What is not named stays, and so does who
+/// sees it.
+priv fn Preview.change(mut p: Preview, n: std.json.DocNode, at: u64) {
+    let m = p.told(n, false)
+    // Built of parts, it has neither text nor embeds of its own any more.
+    let built = (m.flags & FLAG_PARTS) != 0
+    m.flags |= p.messages[at].flags & (FLAG_ONLY_ME | FLAG_PARTS)
+    let by = named_in(n)
+    p.messages[at].amend(m, Named { text: by.text || built, embeds: by.embeds || built, files: by.files || m.files.len() > 0, flags: true, ..by })
+}
+
+/// The message in it, and what Discord would say to that. `whole` when it is a new one.
+priv fn Preview.told(mut p: Preview, n: std.json.DocNode, whole: bool) -> Message {
+    let m = message_of(n)
+    for e in mut m.embeds { if e.kind == "" { e.kind = "rich" } }
+    // The names a webhook sends under, and what discord.blood's `Said` calls these.
+    if jstr(n, "username") != "" && m.author.name == "" { m.author = User { id: p.bot.id, name: jstr(n, "username"), bot: true } }
+    let told = n.get("ephemeral") is .Some(_)
+    if jbool(n, "ephemeral") { m.flags |= FLAG_ONLY_ME }
+    if m.files.len() == 0 && !holds_new(m.parts) { jeach(n, "files") { f => if f.as_str() is .Some(name) { m.files.push(File { name: "$name" }) } } }
+    if holds_new(m.parts) {
+        if (m.flags & FLAG_PARTS) == 0 {
+            if !told { p.doubt("Discord refuses this: text, sections, containers and the like need the flag 32768 (IS_COMPONENTS_V2)") }
+            m.flags |= FLAG_PARTS
+        }
+        if jstr(n, "content") != "" || m.embeds.len() > 0 { p.doubt("Discord refuses this: content and embeds cannot go along with text, sections, containers and the like") }
+    }
+    if whole && m.text == "" && m.embeds.len() == 0 && m.parts.len() == 0 && m.files.len() == 0 && m.stickers.len() == 0 && m.poll is .None && (m.flags & FLAG_THINKING) == 0 { p.doubt("Discord refuses this: the message is empty") }
+    each_part(m.parts) { x => if x is .Odd(k) { p.doubt("there is a component of type $k, which bludcord does not know") } }
+    p.names_in(n)
+    m
+}
+
+priv fn Preview.put(mut p: Preview, move m: Message, now: i64) {
+    if p.used != "" && m.command == "" { m.command = p.used.clone(); m.asker = p.people[0].shown() }
+    p.used = ""
+    p.dress(mut m, now)
+    m.id = id_at(now) + p.messages.len()
+    p.messages.push(move m)
+}
+
+/// What Discord knows of it.
+priv fn Preview.dress(mut p: Preview, mut m: Message, now: i64) {
+    if m.author.name == "" { m.author = p.bot.clone() }
+    if m.author.id == 0 { m.author.id = p.bot.id }
+    // Buttons are answered by the bot, whoever the file says has written it.
+    if m.app == 0 { m.app = p.bot.id }
+    if m.at == 0 { m.at = now }
+    m.channel = STAGE_ROOM
+    m.guild = STAGE_HOUSE
+    let who = m.author.clone()
+    p.meet(who)
+    for u in m.mentions { p.meet(u.clone()) }
+}
+
+priv fn Preview.meet(mut p: Preview, u: User) { for o in p.people { if o.id == u.id { return } }; if u.id != 0 { p.people.push(u.clone()) } }
+
+/// What only goes with the flag for messages that are built of parts.
+priv fn holds_new(parts: Vec<Part>) -> bool { for x in parts { if !(x is .Row(_)) { return true } }; false }
+
+// ---- who and what is named ----
+
+/// People, roles and channels that a menu has chosen beforehand.
+priv fn Preview.names_in(mut p: Preview, n: std.json.DocNode) {
+    jeach(n, "default_values") { d => p.know(match jstr(d, "type") { "role" => '&', "channel" => '#', _ => '@' }, jid(d, "id")) }
+    for key in ["component", "accessory"] { if jget(n, key) is .Some(c) { p.names_in(c) } }
+    for key in ["components", "items"] { jeach(n, key) { c => p.names_in(c) } }
+}
+
+/// Everyone the text names with `<@5>`, `<@&5>` or `<#5>` exists, called as discord.blood calls them.
+priv fn Preview.name_all(mut p: Preview, text: str) {
+    let bits = text.split("<")
+    for i in 1..bits.len() {
+        let b = std.bytes.of_str(bits[i])
+        let at: u64 = 1
+        if b.len() < 3 || !(b[0] == '@' || b[0] == '#') { continue }
+        let kind = b[0]
+        if kind == '@' && (b[1] == '&' || b[1] == '!') { at = 2; if b[1] == '&' { kind = '&' } }
+        let from = at
+        while at < b.len() && b[at] >= '0' && b[at] <= '9' { at += 1 }
+        if at > from && at < b.len() && b[at] == '>' { p.know(kind, std.num.parse_u64(part(bits[i], from, at)) ?? 0) }
+    }
+}
+
+priv fn Preview.know(mut p: Preview, kind: u8, id: u64) {
+    if id == 0 { return }
+    if kind == '&' {
+        for r in p.roles { if r.id == id { return } }
+        p.roles.push(Role { id, name: "role$id", mentionable: true })
+    } else if kind == '#' {
+        for c in p.rooms { if c.id == id { return } }
+        p.rooms.push(Channel { id, guild: STAGE_HOUSE, name: "channel$id" })
+    } else { p.meet(User { id, name: "user$id" }) }
+}
+
+// ---- in the window ----
+
+/// The account that looks at it.
+pub fn preview_start(p: Preview) -> Event {
+    let roles: Vec<Role> = [Role { id: STAGE_HOUSE, name: "@everyone", perms: VIEW | SEND | REACT | ATTACH | HISTORY }]
+    for r in p.roles { roles.push(r.clone()) }
+    let channels: Vec<Channel> = [Channel { id: STAGE_ROOM, guild: STAGE_HOUSE, name: "preview" }]
+    for c in p.rooms { if c.id != STAGE_ROOM { channels.push(c.clone()) } }
+    .Start(Start {
+        me: p.people[0].clone()
+        guilds: [Arrival { guild: Guild { id: STAGE_HOUSE, name: "Preview", owner: STAGE_USER, roles }, channels, members: [Member { user: u.id } for u in p.people] }]
+        people: p.people.clone(), session: "preview", status: "online"
+    })
+}
+
+/// Shows it, and nothing else of the program.
+pub fn App.look_at(mut a: App, p: Preview) {
+    a.bare = true
+    a.prefs.calm = true
+    a.signed = true
+    a.hear(.Link(.Up))
+    a.hear(.Event(preview_start(p)))
+    a.go(STAGE_HOUSE)
+    a.enter(STAGE_ROOM)
+    a.hear(.Reply(.Page { channel: STAGE_ROOM, page: .Latest, asked: 50, messages: p.messages.clone() }))
+    if p.form is .Some(m) { a.open_modal(m) }
+    // Nobody is to be asked for anything; only pictures are still fetched.
+    a.wishes.retain { w => w is .Want(_) }
+}
+
+pub fn App.bare_over(a: App) -> bool { a.bare_all() > MOST_TALL }
+
+/// How tall the window has to be to show all of it.
+pub fn App.bare_h(a: App) -> f32 { std.f32.ceil(std.num.min(std.num.max(a.bare_all(), 60.0), MOST_TALL)) }
+
+priv fn App.bare_all(a: App) -> f32 {
+    let h: f32 = if a.store.logs.get_view(a.open) is .Some(l) { if l.msgs.len() > 0 { a.tall + 16.0 } else { 0.0 } } else { 0.0 }
+    if a.over is .Form { h = std.num.max(h, a.form.tall + (if a.form.note != "" { 82.0 } else { 62.0 }) + 68.0 + 70.0) }
+    h
+}
+pub const MOST_TALL: f32 = 8000.0

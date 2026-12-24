@@ -88,6 +88,8 @@ pub struct Shelf {
     /// When what is typed is asked for, 0 when there is nothing to ask.
     pub due: i64 = 0
     pub also: Vec<Item> = []
+    /// People are among it, more than are known here: the server is asked for the rest.
+    pub seeks: bool = false
 }
 
 /// A request to send, and what to say of it.
@@ -727,7 +729,7 @@ pub fn App.seek_shelf(mut a: App, text: str) {
     if a.shelf.query == text { return }
     a.shelf.query = text.clone()
     a.slides[Pane.Shelf.ix()] = 0.0
-    a.sift()
+    if a.shelf.stock is .Select { .. } { a.restock(); if a.shelf.seeks { a.seek_people(text) } } else { a.sift() }
     // Discord is asked once the typing pauses.
     if a.shelf.stock is .Gifs { .. } | .People { .. } | .NewAccess { .. } | .Holders { .. } { a.shelf.due = a.now + 350 }
 }

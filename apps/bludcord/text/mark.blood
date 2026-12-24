@@ -23,7 +23,7 @@ pub enum Bit {
     /// A moment, with the letter that says how to write it.
     Time { at: i64, style: str }
     Everyone(str)
-    Command(str)
+    Command { name: str, id: u64 }
 }
 
 @derive(Eq, Show)
@@ -289,7 +289,7 @@ priv fn read_angle(text: str, i: u64, look: Look, mut pen: Quill) -> u64 {
         return size
     }
     if at_is(b, i, "</") {
-        if find_at(b, i + 2, ":") is .Some(mid) { if mid < end { pen.add(.Command(part(text, i + 2, mid)), look); return size } }
+        if find_at(b, i + 2, ":") is .Some(mid) { if mid < end { pen.add(.Command { name: part(text, i + 2, mid), id: num_in(part(text, mid + 1, end)) }, look); return size } }
         return 0
     }
     if at_is(b, i, "<http://") || at_is(b, i, "<https://") {

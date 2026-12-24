@@ -197,7 +197,11 @@ pub fn Store.guild_name(s: Store, id: u64) -> str { if s.guilds.get_view(id) is 
 
 pub fn App.suggest(mut a: App) {
     a.hints.clear()
-    if !a.side && a.hint_commands() { return }
+    a.hint_head = ""
+    if !a.side {
+        let w = a.written()
+        if a.hint_choices(w) || !a.names_someone(w) && a.hint_commands(w) { return }
+    }
     let .Some((sign, start, word)) = a.edit.hint() else { a.hint_off = ""; return }
     let key = "$start"
     // Dismissed with Escape: stays away until another one begins.
@@ -220,10 +224,10 @@ pub fn App.suggest(mut a: App) {
             }
         }
         if a.store.guilds.get_view(guild) is .Some(gu) {
-            for r in gu.roles { if r.id != guild && r.mentionable { let fit = near(r.name, want); if fit > 1 { found.push((10 - fit, r.name.clone(), Hint { label: r.name.clone(), note: "Role", put: "@${r.name}", wire: "<@&${r.id}>" })) } } }
-            for n in ["everyone", "here"] { if fits(std.bytes.of_str(n), std.bytes.of_str(want)) > 1 && want != "" { found.push((8, n.clone(), Hint { label: n.clone(), note: "Tells the whole channel", put: "@$n", wire: "@$n" })) } }
+            for r in gu.roles { if r.id != guild && r.mentionable { let fit = near(r.name, want); if fit > 1 { found.push((10 - fit, r.name.clone(), Hint { label: r.name.clone(), note: "Role", icon: .People, put: "@${r.name}", wire: "<@&${r.id}>" })) } } }
+            for n in ["everyone", "here"] { if fits(std.bytes.of_str(n), std.bytes.of_str(want)) > 1 && want != "" { found.push((8, n.clone(), Hint { label: n.clone(), note: "Tells the whole channel", icon: .People, put: "@$n", wire: "@$n" })) } }
             // Names not known yet are asked for.
-            if word.len() >= 2 && a.asked != "$guild $want" { a.asked = "$guild $want"; a.wish(.Say(members_json(guild, word, 20))) }
+            a.seek_people(word)
         }
     } else if sign == '#' && guild != 0 {
         a.store.channels.for_each { id, c =>
@@ -255,22 +259,39 @@ pub fn App.suggest(mut a: App) {
     }
     found.sort_by_key { p => (p.0, p.1.clone()) }
     for (_, _, h) in move found { if a.hints.len() < 8 { a.hints.push(h.clone()) } }
-    let need: Vec<Pic> = []
-    for h in a.hints { if h.pic is .Some(p) { need.push(p.clone()) } }
-    for p in need { a.want(p) }
 }
 
 pub fn emoji_wire(e: Emoji) -> str { if e.id == 0 { e.name.clone() } else { "<${if e.animated { "a" } else { "" }}:${e.name}:${e.id}>" } }
 
+/// Whether someone or something is being named in a text for a command that is there already.
+priv fn App.names_someone(a: App, w: Option<Written>) -> bool {
+    let .Some(w) = w else { return false }
+    let .Some(s) = w.here() else { return false }
+    if a.edit.hint() is .Some((sign, start, _)) { (sign == '@' || sign == '#') && start > 0 && w.c.options[s.opt].is_free() } else { false }
+}
+
+/// Asks the server for people by the start of their name, once for each word. They come as if they had
+/// always been known.
+pub fn App.seek_people(mut a: App, word: str) {
+    let guild = a.guild()
+    let want = std.text.lower(std.text.trim(word))
+    if guild == 0 || want.len() < 2 || a.asked == "$guild $want" { return }
+    a.asked = "$guild $want"
+    a.wish(.Say(members_json(guild, want, 20)))
+}
+
 /// Puts suggestion `n` into the box in place of what was typed for it.
 pub fn App.take_hint(mut a: App, n: u64) {
     if n >= a.hints.len() { return }
+    if a.hints[n].opt is .Some(_) { a.take_choice(n); return }
     if a.hints[n].run != 0 { let (id, path) = (a.hints[n].run, a.hints[n].path.clone()); a.start_command(id, path); return }
     let .Some((_, start, _)) = a.edit.hint() else { return }
     let h = a.hints[n].clone()
     a.edit.replace(start, a.edit.at, "${h.put} ")
     if h.put != h.wire { a.stand(h.put, h.wire) }
     a.hints.clear()
+    // Back to the command it was named for.
+    if !a.side && a.edit.text.starts_with("/") { a.suggest() }
 }
 
 pub fn App.stand(mut a: App, put: str, wire: str) {

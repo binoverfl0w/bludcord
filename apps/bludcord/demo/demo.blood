@@ -179,7 +179,7 @@ priv fn demo_parts(now: i64) -> Vec<Message> {
     let u = demo_people()
     let at = whole_minute(now)
     let list = bot_says(u[8], at, 46, 0, "{\"flags\":32768,\"components\":[{\"type\":17,\"accent_color\":10283992,\"components\":[{\"type\":10,\"content\":\"### Parts in the drawers\\nEveryone who said what they have, newest first.\"},{\"type\":14,\"divider\":true,\"spacing\":1},{\"type\":9,\"components\":[{\"type\":10,\"content\":\"**LM13700** · 6 left\\n-# from Maren, in the blue box\"}],\"accessory\":{\"type\":2,\"style\":3,\"label\":\"Ask for one\",\"custom_id\":\"a\"}},{\"type\":9,\"components\":[{\"type\":10,\"content\":\"**Spring tank, long** · 2 left\\n-# from Sable, four floors up\"}],\"accessory\":{\"type\":11,\"media\":{\"url\":\"demo:tower\",\"width\":200,\"height\":200}}},{\"type\":1,\"components\":[{\"type\":3,\"custom_id\":\"s\",\"placeholder\":\"Only from one drawer\",\"options\":[{\"label\":\"Resistors\",\"value\":\"r\",\"description\":\"E24, mostly\"},{\"label\":\"Capacitors\",\"value\":\"c\"},{\"label\":\"Things that light up\",\"value\":\"l\",\"emoji\":{\"name\":\"💡\"}}]}]},{\"type\":1,\"components\":[{\"type\":2,\"style\":1,\"label\":\"Add yours\",\"custom_id\":\"b\",\"emoji\":{\"name\":\"🔧\"}},{\"type\":2,\"style\":2,\"label\":\"Next page\",\"custom_id\":\"c\"},{\"type\":2,\"style\":4,\"label\":\"Clear\",\"custom_id\":\"d\",\"disabled\":true},{\"type\":2,\"style\":5,\"label\":\"The list\",\"url\":\"https://example.com/parts\"}]}]}]}", FLAG_PARTS)
-    list.command = "parts find"
+    list.command = "/parts find"
     list.asker = u[3].shown()
     let ask = wrote(u[3], at, 40, "wait, who has *six* of those")
     let voice = wrote(u[1], at, 38, "")
@@ -188,7 +188,7 @@ priv fn demo_parts(now: i64) -> Vec<Message> {
     let film = wrote(u[4], at, 21, "it walks!")
     film.files = [File { id: 6, name: "spring.mp4", mime: "video/mp4", url: "demo:walnut", size: 8_100_000, w: 1280, h: 720 }]
     let mine = bot_says(u[8], at, 2, 1, "{\"content\":\"I will remind you **tomorrow at 9** about the transformer.\",\"components\":[{\"type\":1,\"components\":[{\"type\":2,\"style\":2,\"label\":\"Rather not\",\"custom_id\":\"x\"}]}]}", FLAG_ONLY_ME)
-    mine.command = "remind"
+    mine.command = "/remind"
     [list, ask, voice, film, mine]
 }
 

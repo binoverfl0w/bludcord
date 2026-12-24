@@ -9,6 +9,12 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         // Under the bar the ground is laid with it.
         if a.barred == 0.0 { plate(mut v, 0.0, 0.0, a.w, a.h, 0.0, s.back) }
         if !a.signed { draw_door(a, s, mut v); draw_toasts(a, s, mut v); return }
+        if a.bare {
+            put(mut v, "main", 0, 0.0, 8.0, a.w, a.h - 16.0, ui.Style { clip_children: true }) { mut v => draw_log(a, s, mut v) }
+            draw_over(a, s, mut v)
+            draw_toasts(a, s, mut v)
+            return
+        }
         draw_rail(a, s, mut v)
         if !a.prefs.folded { draw_side(a, s, mut v); draw_call_card(a, s, mut v); if !s.office { draw_me(a, s, mut v) } }
         draw_main(a, s, mut v)
@@ -46,7 +52,7 @@ pub fn draw_keys(a: App, mut v: ui.View<Msg>) {
             v.key(.Right, ui.Mods {}, .Turn { by: 1 })
         }
         .Ask { then, .. } => v.key(.Enter, ui.Mods {}, .All([d.clone() for d in then]))
-        .Form => { v.key(.Enter, ui.Mods {}, .FormEnter); v.key(.Enter, ui.Mods { cmd: true }, .Submit) }
+        .Form => { if a.form.open is .Some(_) { v.key(.Down, ui.Mods {}, .FormStep { by: 1 }); v.key(.Up, ui.Mods {}, .FormStep { by: -1 }) }; v.key(.Enter, ui.Mods {}, .FormEnter); v.key(.Enter, ui.Mods { cmd: true }, .Submit) }
         .Shelf => {
             v.key(.Down, ui.Mods {}, .ShelfKey { by: 1 })
             v.key(.Up, ui.Mods {}, .ShelfKey { by: -1 })

@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [names phone stickers day, left page gone files pictures, acts wrong chain, shaky bot plays bots keeper, rail fresh]
+        part: [names phone stickers day, left page gone files pictures, acts wrong chain, shaky bot plays bots keeper, rail fresh, apps preview]
         # What came later. The names of these jobs are what the rules of `main` wait for, so they stay as they are.
         include:
           - { part: rail fresh, more: shift }
@@ -105,7 +105,7 @@ jobs:
           tar -xzf bludcord-*-linux-x86_64.tar.gz && mkdir shots
       - name: Start the browser once
         # Its first start on a new machine takes many seconds, longer than the runs that sign in with it wait.
-        if: startsWith(matrix.part, 'left')
+        if: startsWith(matrix.part, 'left') || startsWith(matrix.part, 'apps')
         run: |
           for _ in 1 2; do
             time timeout 120 google-chrome-stable --headless=new --user-data-dir="$(mktemp -d)" --no-first-run --dump-dom about:blank

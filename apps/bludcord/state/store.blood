@@ -726,7 +726,7 @@ pub fn Store.apply(mut s: Store, e: Event, now: i64) -> Vec<Effect> {
         .Folders(all) => s.sort_rail(all)
         .InThread { channel, on } => { s.channels.modify(channel) { mut c => c.joined = on } }
         // For the window, not for what is kept.
-        .Answered { .. } | .Modal(_) | .Offers { .. } | .CallAt { .. } | .Seated { .. } | .Stream { .. } | .StreamAt { .. } | .StreamGone { .. } | .Played { .. } => {}
+        .Answered { .. } | .Game { .. } | .Sessions(_) | .Commands { .. } | .Modal(_) | .Offers { .. } | .CallAt { .. } | .Seated { .. } | .Stream { .. } | .StreamAt { .. } | .StreamGone { .. } | .Played { .. } => {}
         .RoleSet { guild, role } => {
             s.guilds.modify(guild) { mut g => drop_role(mut g.roles, role.id); g.roles.push(role.clone()); g.roles.sort_by({ a, b => if a.position != b.position { b.position.cmp(a.position) } else { a.id.cmp(b.id) } }) }
             s.epoch += 1
@@ -738,18 +738,7 @@ pub fn Store.apply(mut s: Store, e: Event, now: i64) -> Vec<Effect> {
         .ChannelSet { channel, people } => { for u in people { s.meet(u) }; s.put_channel(channel); s.epoch += 1 }
         .ChannelGone { id } => { s.drop_channel(id); return [.ChannelLost { id }] }
         .Said { message, member } => return s.said(message, member, now)
-        .Edited { message, has_text, has_files, has_mentions, has_embeds, has_pinned, has_parts, has_flags } => {
-            s.touch(message.channel, message.id) { mut m =>
-                if has_text { m.text = message.text.clone(); m.edited = message.edited }
-                if has_mentions { m.mentions = message.mentions.clone() }
-                if has_files { m.files = message.files.clone() }
-                if has_embeds { m.embeds = message.embeds.clone() }
-                if has_pinned { m.pinned = message.pinned }
-                if has_parts { m.parts = message.parts.clone() }
-                if has_flags { m.flags = message.flags }
-                if message.poll is .Some(p) { m.poll = .Some(p.clone()) }
-            }
-        }
+        .Edited { message, by } => { s.touch(message.channel, message.id) { mut m => m.amend(message, by) } }
         .Unsaid { channel, ids } => {
             for id in ids { s.gone.push(id) }
             if s.gone.len() > MOST_GONE { s.gone.drop_front(s.gone.len() - MOST_GONE) }

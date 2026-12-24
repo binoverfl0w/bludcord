@@ -339,7 +339,7 @@ pub fn App.chain_news(mut a: App, e: Event) {
     if !a.chain_on() { return }
     match e {
         .Said { message, .. } => a.chain_hear(message)
-        .Edited { message, has_text, .. } => if has_text && message.channel == a.open { a.chain_touch(message.id) { mut m => m.text = message.text.clone(); m.edited = true } }
+        .Edited { message, by } => if by.text && message.channel == a.open { a.chain_touch(message.id) { mut m => m.text = message.text.clone(); m.edited = true } }
         .Unsaid { .. } => a.chain.turn += 1
         _ => {}
     }

@@ -15,11 +15,34 @@ from urllib.parse import unquote
 EPOCH = 1420070400000
 TOKEN = "test-token"
 BOT_USER = {"id": "1000009", "username": "drip", "global_name": "Drip", "discriminator": "0", "avatar": None, "bot": True}
-COMMANDS = {"applications": [{"id": "900", "name": "Drip", "icon": None}], "application_commands": [
+COMMANDS = {"applications": [{"id": "900", "name": "Drip", "icon": None, "bot_id": "1000009"}, {"id": "910", "name": "Five Letters", "icon": "five"}], "application_commands": [
     {"id": "901", "application_id": "900", "version": "1", "type": 1, "name": "ask", "description": "Asks around", "options": [
         {"type": 3, "name": "what", "description": "What to ask", "required": True, "autocomplete": True}, {"type": 4, "name": "times", "description": "How often"}]},
     {"id": "902", "application_id": "900", "version": "1", "type": 1, "name": "ping", "description": "Says pong"},
+    {"id": "904", "application_id": "900", "version": "1", "type": 1, "name": "leihen", "name_default": "lend", "description": "Lends a tool", "options": [
+        {"type": 6, "name": "who", "description": "Who gets it", "required": True}, {"type": 3, "name": "tool", "description": "Which one", "required": True, "choices": [{"name": "Hammer", "value": "h"}, {"name": "Saw", "value": "s"}]},
+        {"type": 4, "name": "days", "description": "For how long", "min_value": 1, "max_value": 14}, {"type": 5, "name": "quietly", "description": "Tell nobody"}]},
+    {"id": "905", "application_id": "900", "version": "1", "type": 1, "name": "close-shop", "description": "Not for everyone", "default_member_permissions": "0"},
+    {"id": "911", "application_id": "910", "version": "1", "type": 4, "handler": 2, "name": "letters", "description": "Guess the word"},
     {"id": "903", "application_id": "900", "version": "1", "type": 3, "name": "Keep it"}]}
+# What came with the user's own account.
+OWN_COMMANDS = {"applications": [{"id": "920", "name": "Pocket", "icon": None}], "application_commands": [
+    {"id": "921", "application_id": "920", "version": "1", "type": 1, "name": "note", "description": "Keeps a note", "contexts": [0, 1, 2], "integration_types": [1]}]}
+# Everything newer that a bot can build a message of.
+BUILT = [{"type": 17, "accent_color": 0x3E8FB0, "components": [
+    {"type": 10, "content": "## Tools to lend"},
+    {"type": 24, "items": [
+        {"label": "House rules", "description": "Read them before you take anything home", "components": [{"type": 10, "content": "Bring it back **clean**."}, {"type": 9, "components": [{"type": 10, "content": "You have read them?"}], "accessory": {"type": 2, "style": 1, "label": "Yes", "custom_id": "read"}}]},
+        {"label": "Opening hours", "expanded": True, "components": [{"type": 10, "content": "Every day but Monday"}]}]},
+    {"type": 1, "components": [{"type": 2, "style": 1, "label": "Lend", "custom_id": "more"}, {"type": 2, "style": 2, "label": "Later", "custom_id": "later"}, {"type": 2, "style": 3, "label": "Give back", "custom_id": "back"}, {"type": 2, "style": 4, "label": "Lost it", "custom_id": "lost"},
+                               {"type": 25, "groups": [{"label": "This list", "components": [{"type": 26, "custom_id": "pin", "label": "Keep it at the top", "description": "For everyone here"}, {"type": 26, "custom_id": "bin", "label": "Throw it away", "style": 2}]},
+                                                       {"components": [{"type": 26, "style": 3, "url": "https://example.com/tools", "label": "On the web"}, {"type": 26, "custom_id": "no", "label": "Not today", "disabled": True}]}]}]}]},
+    {"type": 1, "components": [{"type": 5, "custom_id": "keeper", "placeholder": "Who keeps the key", "default_values": [{"id": "1000002", "type": "user"}]}]},
+    {"type": 99, "components": []}]
+BROUGHT = [{"type": 18, "label": "A picture of it", "description": "So that we know it again", "component": {"type": 19, "custom_id": "photo", "max_values": 2, "file_types": ["image"]}},
+           {"type": 18, "label": "Its colour", "component": {"type": 28, "custom_id": "colour", "required": False, "default": 0x57F287}},
+           {"type": 18, "label": "In a few words", "component": {"type": 4, "custom_id": "words", "style": 1, "min_length": 3, "max_length": 40}},
+           {"type": 18, "label": "How was it", "component": {"type": 3, "custom_id": "how", "options": [{"label": "Sharp", "value": "good"}, {"label": "Blunt", "value": "bad"}]}}]
 lock = threading.RLock()
 log_file = None
 sockets = []          # open gateway connections
@@ -98,7 +121,7 @@ def ready():
     overwrite = []
     ch = lambda i, t, name, pos, **k: {"id": i, "type": t, "name": name, "position": pos, "permission_overwrites": overwrite,
                                        "last_message_id": channels[i][-1]["id"] if channels.get(i) else None, **k}
-    return {"v": 9, "session_id": "s1", "resume_gateway_url": f"{WS}/gateway", "user": ME,
+    return {"v": 9, "session_id": "s1", "sessions": [{"session_id": "s1", "client_info": {"client": "web"}}], "resume_gateway_url": f"{WS}/gateway", "user": ME,
             "guilds": [{"id": GUILD, "name": "Test Hall", "icon": "i1", "owner_id": ME["id"] if KEEPER else ANA["id"], "member_count": 3,
                         "roles": [{"id": GUILD, "name": "@everyone", "permissions": str((1 << 46 | 1 << 21 | 1 << 20 | 1 << 9 if CALLS else 0) | 1 << 49 | 1 << 38 | 1 << 31 | 1 << 10 | 1 << 11 | 1 << 6 | 1 << 15 | 1 << 16), "position": 0, "color": 0, "hoist": False, "mentionable": False},
                                   {"id": "2100", "name": "Hosts", "permissions": "0", "position": 2, "color": 0x3E8FB0, "hoist": True, "mentionable": True}],
@@ -266,6 +289,15 @@ class Socket:
                 return whole.decode()
 
 
+players = []          # the user's connections that play along
+
+
+def tell_game():
+    tell_all("EMBEDDED_ACTIVITY_UPDATE_V2", {"application_id": "910", "launch_id": "7700", "composite_instance_id": f"i-7700-gc-{GUILD}-{GENERAL}", "guild_id": GUILD,
+                                             "location": {"id": f"gc-{GUILD}-{GENERAL}", "kind": "gc", "channel_id": GENERAL, "guild_id": GUILD},
+                                             "participants": [{"user_id": ME["id"], "session_id": x, "nonce": None} for x in players]})
+
+
 def tell_all(kind, d):
     with lock:
         for s in list(sockets):
@@ -411,6 +443,42 @@ class Handler(BaseHTTPRequestHandler):
             # Discord's page as far as it matters: once someone is in, it asks for things with their token.
             log(page=self.headers.get("User-Agent"))
             return self.answer(200, b'<title>Sign in</title><script src="/page.js"></script>', "text/html")
+        if path == "/robots.txt":
+            return self.answer(200, b"User-agent: *", "text/plain")
+        if path.startswith("/channels/"):
+            # Discord's page as far as an activity goes: with a token where it keeps one it has a connection of its own, and
+            # shows the game once that one plays along, as the first of the user's. Before that it has something to ask.
+            # It says what can be seen of it at each step: the page itself never, the question, then the game alone.
+            return self.answer(200, b"""<title>Channel</title><nav style="position:fixed;inset:0;background:#c33;z-index:5">All of Discord</nav>
+                <div data-list-id="chat-messages"></div>
+                <div id="small" style="position:absolute;left:300px;top:200px;width:200px;height:100px;overflow:hidden;transform:scale(.5)"></div><script>
+                const nav = document.querySelector("nav");
+                const seen = o => fetch("/looked", {method: "POST", body: JSON.stringify(Object.assign({page: getComputedStyle(nav).visibility, title: document.title}, o))});
+                const at = (x, y) => document.elementFromPoint(x, y);
+                const told = JSON.parse(localStorage.getItem("token"));
+                fetch("/seated" + location.pathname, {method: "POST", body: JSON.stringify(told)});
+                const look = setInterval(async () => {
+                    if (!(await (await fetch("/playing")).json())) return;
+                    clearInterval(look);
+                    const f = document.createElement("iframe");
+                    f.src = "about:blank#910.discordsays.com";
+                    f.style = "width:100%;height:100%;pointer-events:none";
+                    await seen({step: "before"});
+                    const ask = document.createElement("div");
+                    ask.innerHTML = '<div role="dialog" aria-modal="true" style="position:fixed;inset:100px;z-index:9;background:#fff"><button style="width:100%;height:100%">Allow</button></div>';
+                    document.body.append(ask);
+                    document.getElementById("small").append(f);
+                    setTimeout(async () => {
+                        await seen({step: "asked", front: at(innerWidth / 2, innerHeight / 2)?.tagName});
+                        ask.remove();
+                        setTimeout(() => {
+                            const r = f.getBoundingClientRect();
+                            seen({step: "game", front: at(5, 5)?.tagName, whole: r.x === 0 && r.y === 0 && r.width === innerWidth && r.height === innerHeight});
+                        }, 600);
+                    }, 600);
+                }, 200)</script>""", "text/html")
+        if path == "/playing":
+            return self.answer(200, players[:1] == ["w1"])
         if path == "/page.js":
             log(script=True)
             if lose_script.is_set():
@@ -434,6 +502,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/slow":
             return self.answer(200, {})
         raw = self.body()
+        if path == "/looked":
+            log(looked=json.loads(raw))
+            return self.answer(200, {})
+        if path.startswith("/seated/"):
+            log(seated=[path.removeprefix("/seated"), json.loads(raw or b"null")])
+            tell_all("SESSIONS_REPLACE", [{"session_id": x, "client_info": {"client": "web", "os": "linux", "version": 0}, "status": "online", "activities": []} for x in ("s1", "w1")])
+            return self.answer(200, {})
         if path == "/api/v9/auth/login":
             logins.append(1)
             if len(logins) < 3:
@@ -499,6 +574,19 @@ class Handler(BaseHTTPRequestHandler):
         done = lambda: tell_all("INTERACTION_SUCCESS", {"id": new_id(), "nonce": n})
         if o["type"] == 4:
             return tell_all("APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE", {"nonce": n, "choices": [{"name": "who has a drill", "value": "drill"}]})
+        if o["type"] == 2 and d["type"] == 4:
+            # An app begins its activity: the answer says only that it went well.
+            done()
+            players.append(o["session_id"])
+            return tell_game()
+        if o["type"] == 2 and d["name"] == "lend":
+            done()
+            m = message(o["channel_id"], BOT_USER, "", application_id="900", flags=32768, interaction_metadata={"id": "1", "type": 2, "name": "lend", "user": ME}, components=BUILT)
+            channels[o["channel_id"]].append(m)
+            return tell_all("MESSAGE_CREATE", m)
+        if o["type"] == 3 and d["custom_id"] == "back":
+            done()
+            return tell_all("INTERACTION_MODAL_CREATE", {"id": "951", "channel_id": o["channel_id"], "nonce": n, "application": {"id": "900", "name": "Drip"}, "custom_id": "brought", "title": "What you bring back", "components": BROUGHT})
         if o["type"] == 2:
             m = message(o["channel_id"], BOT_USER, "Asking.", application_id="900", interaction={"id": "1", "type": 2, "name": d["name"], "user": ME}, components=[
                 {"type": 1, "components": [{"type": 2, "style": 1, "label": "Say more", "custom_id": "more"}, {"type": 2, "style": 4, "label": "Fail", "custom_id": "fail"}]},
@@ -512,7 +600,7 @@ class Handler(BaseHTTPRequestHandler):
             return tell_all("INTERACTION_MODAL_CREATE", {"id": "950", "channel_id": o["channel_id"], "nonce": n, "application": {"id": "900", "name": "Drip"}, "custom_id": "form", "title": "Tell more", "components": [
                 {"type": 1, "components": [{"type": 4, "custom_id": "t", "label": "In short", "style": 1, "required": True, "max_length": 40}]}]})
         if o["type"] == 3 and d["custom_id"] == "fail":
-            return tell_all("INTERACTION_FAILURE", {"id": new_id(), "nonce": n})
+            return tell_all("INTERACTION_FAILURE", {"id": new_id(), "nonce": n, "reason_code": 2})
         done()
         tell_all("MESSAGE_CREATE", message(o["channel_id"], BOT_USER, "Noted for you.", application_id="900", flags=64))
 
@@ -549,8 +637,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self, verb, p, q, o, raw, kind):
         if p[-1] == "application-command-index":
-            return self.answer(200, COMMANDS)
+            return self.answer(200, OWN_COMMANDS if p[0] == "users" else COMMANDS)
+        if p == ["activities", GENERAL, "910"]:
+            players.append(o["session_id"])
+            tell_game()
+            return self.answer(204)
+        if p[-1] == "leave" and p[0] == "applications":
+            players.remove(o["session_id"])
+            tell_game()
+            return self.answer(204)
         if p == ["interactions"]:
+            if o is None:
+                o = json.loads(raw.split(b'name="payload_json"')[1].split(b"\r\n\r\n", 1)[1].split(b"\r\n--")[0])
+                log(handed=raw.count(b'name="files['), interaction=o)
             self.answer(204)
             return self.interaction(o)
         if p[0] == "gifs":

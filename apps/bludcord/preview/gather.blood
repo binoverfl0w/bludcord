@@ -1,0 +1,159 @@
+/// The pictures and files of a preview. Discord measures what is sent to it and tells everyone how large
+/// it is; here they are fetched and measured first, so that they are laid out as Discord's would be.
+namespace bludcord
+
+/// What was found under an address.
+struct Found { path: str = "", w: u64 = 0, h: u64 = 0, size: u64 = 0 }
+
+/// Where things are looked for, and what was found by now.
+struct Basket { dir: str, scratch: str, web: Map<str, Vec<u8>> = Map.new(), known: Map<str, Found> = Map.new() }
+
+const SENT_ALONG: str = "attachment://"
+
+/// Files named by `attachment://` are looked for in `dir`; what comes from the web is laid into `scratch`.
+pub fn bring_along(mut p: Preview, dir: str, scratch: str) needs { http.Client, std.sys.Fs, std.tasks.Tasks } {
+    p.scratch = scratch.clone()
+    let b = Basket { dir: dir.clone(), scratch: scratch.clone(), web: off_the_web(p.addresses()) }
+    let all = std.mem.replace(mut p.messages, [])
+    for one in all {
+        let m = one.clone()
+        let used: Vec<str> = []
+        for e in mut m.embeds {
+            if e.image is .Some(x) { used.push(x.url.clone()); e.image = .Some(p.hang(x, mut b)) }
+            if e.thumb is .Some(x) { used.push(x.url.clone()); e.thumb = .Some(p.hang(x, mut b)) }
+        }
+        // What an embed shows does not stand below it once more.
+        let files: Vec<File> = []
+        for f in one.files { if !used.contains("$SENT_ALONG${f.name}") { files.push(p.fill_in(f, mut b)) } }
+        m.files = move files
+        m.parts = p.fill_parts(one.parts, mut b)
+        p.messages.push(move m)
+    }
+}
+
+/// The pictures that lie in the web, each once.
+priv fn Preview.addresses(p: Preview) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in p.messages {
+        for e in m.embeds { for x in [e.image.clone(), e.thumb.clone()] { if x is .Some(k) { out.push(k.url.clone()) } } }
+        for f in m.files { if f.is_shown() { out.push(f.url.clone()) } }
+        each_part(m.parts) { x => match x {
+            .Aside { thumb, .. } => if thumb is .Some(k) { out.push(k.url.clone()) }
+            .Shots(all) => for f in all { if f.is_shown() { out.push(f.url.clone()) } }
+            _ => {}
+        } }
+    }
+    out.sort()
+    out.dedup()
+    out.retain { u => u.starts_with("https://") || u.starts_with("http://") }
+    out
+}
+
+priv fn File.is_shown(f: File) -> bool { f.w > 0 || picture_name(f.name) }
+
+priv fn Preview.fill_parts(mut p: Preview, parts: Vec<Part>, mut b: Basket) -> Vec<Part> needs { http.Client, std.sys.Fs } {
+    let out: Vec<Part> = []
+    for x in parts {
+        out.push(match x {
+            .Aside { text, knob, thumb } => .Aside { text: text.clone(), knob: knob.clone(), thumb: if thumb is .Some(t) { Option<Picture>.Some(p.hang(t, mut b)) } else { .None } }
+            .Shots(all) => { let own: Vec<File> = []; for f in all { own.push(p.fill_in(f, mut b)) }; Part.Shots(own) }
+            // A file in a message of parts is a file, also when it is a picture.
+            .Doc(f) => { let one = p.fill_in(f, mut b); one.w = 0; one.h = 0; Part.Doc(one) }
+            .Frame { color, veiled, parts } => .Frame { color, veiled, parts: p.fill_parts(parts, mut b) }
+            .Fold { label, note, open, parts } => .Fold { label: label.clone(), note: note.clone(), open, parts: p.fill_parts(parts, mut b) }
+            _ => x.clone()
+        })
+    }
+    out
+}
+
+priv fn Preview.hang(mut p: Preview, x: Picture, mut b: Basket) -> Picture needs { http.Client, std.sys.Fs } {
+    let f = p.find(x.url, true, mut b)
+    Picture { url: f.path.clone(), w: f.w, h: f.h }
+}
+
+priv fn Preview.fill_in(mut p: Preview, f: File, mut b: Basket) -> File needs { http.Client, std.sys.Fs } {
+    let shown = f.is_shown()
+    let got = p.find(if f.url != "" { f.url.clone() } else { "$SENT_ALONG${f.name}" }, shown, mut b)
+    let bare = f.name.split("/")
+    File {
+        name: bare[bare.len() - 1].clone(), url: got.path.clone(), proxy: "", size: if got.size > 0 { got.size } else { f.size }
+        mime: if f.mime != "" { f.mime.clone() } else { mime_of(f.name) }
+        // One that is not there still takes its room.
+        w: if got.w > 0 { got.w } else if shown { 400 } else { f.w }, h: if got.h > 0 { got.h } else if shown { 300 } else { f.h }
+        ..f.clone()
+    }
+}
+
+/// `shown` when it is a picture, so that its size matters.
+priv fn Preview.find(mut p: Preview, url: str, shown: bool, mut b: Basket) -> Found needs { http.Client, std.sys.Fs } {
+    if url == "" { return Found {} }
+    if b.known.get_cloned(url) is .Some(f) { return f }
+    let out = Found {}
+    let data: Vec<u8> = []
+    if url.starts_with(SENT_ALONG) {
+        let name = part(url, SENT_ALONG.len(), url.len())
+        // A name, not a way to somewhere else on this machine.
+        if name == desk.safe_name(name) {
+            out.path = "${b.dir}/$name"
+            data = std.sys.Fs.read(out.path) catch { _ => [] }
+        }
+        if data.len() == 0 && shown { p.doubt("$name is not in ${b.dir}, so its place stays empty") }
+    } else if url.starts_with("https://") || url.starts_with("http://") {
+        // One that a test has no use for can be left out.
+        if shown {
+            data = b.web.get_cloned(url) ?? []
+            if data.len() == 0 { p.doubt("$url could not be fetched, so its place stays empty") }
+            else {
+                out.path = "${b.scratch}/${b.known.len()}"
+                std.sys.Fs.write_atomic(out.path, data) catch { _ => out.path = "" }
+            }
+        }
+    } else { p.doubt("Discord refuses this: “$url” is no address of a picture or file") }
+    out.size = data.len()
+    if shown && data.len() > 0 {
+        let (w, h) = measured(data)
+        out.w = w
+        out.h = h
+        if w == 0 { p.doubt("$url is no picture that bludcord can read, so its place stays empty") }
+    }
+    b.known.insert(url.clone(), out.clone())
+    out
+}
+
+/// Several at a time, so that one that does not answer holds up no other.
+priv fn off_the_web(all: Vec<str>) -> Map<str, Vec<u8>> needs { http.Client, std.tasks.Tasks } {
+    let out: Map<str, Vec<u8>> = Map.new()
+    let todo = std.sync.Channel.unbounded<str>()
+    let done = std.sync.Channel.unbounded<(str, Vec<u8>)>()
+    for u in all { let _ = todo.try_send(u.clone()) }
+    todo.close()
+    scope {
+        let f1 = fork { fetch_some(todo, done) }
+        let f2 = fork { fetch_some(todo, done) }
+        let f3 = fork { fetch_some(todo, done) }
+        let f4 = fork { fetch_some(todo, done) }
+        std.tasks.Task.join_ok(move f1); std.tasks.Task.join_ok(move f2); std.tasks.Task.join_ok(move f3); std.tasks.Task.join_ok(move f4)
+    }
+    while done.try_recv() is .Ok((url, data)) { out.insert(url.clone(), data.clone()) }
+    std.sync.Channel.release(move todo)
+    std.sync.Channel.release(move done)
+    out
+}
+
+priv fn fetch_some(todo: std.sync.Channel<str>, done: std.sync.Channel<(str, Vec<u8>)>) needs { http.Client } {
+    loop {
+        let .Ok(url) = todo.try_recv() else { return }
+        let req = http.ClientRequest.get(url).with_max_response_bytes(FETCH_LIMIT).with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 6_000, total_ms: 10_000, idle_ms: 6_000 })
+        let resp = http.Client.execute(req) catch { _ => continue }
+        if resp.status == 200 { let _ = done.try_send((url.clone(), resp.body.clone())) }
+    }
+}
+
+/// How wide and tall a picture is, 0 and 0 when it is none. It is read whole, as only then it is known
+/// that it can be shown.
+pub fn measured(data: [u8]) -> (u64, u64) {
+    if data.len() > 10 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' { return (data[6].to_u64() | (data[7].to_u64() << 8), data[8].to_u64() | (data[9].to_u64() << 8)) }
+    let img = image.decode(data, image.Caps { max_pixels: OWN_PIXELS }) catch { _ => return (0, 0) }
+    (img.w.to_u64(), img.h.to_u64())
+}

@@ -152,7 +152,7 @@ test "what was answered long ago is fetched, and stays out of the channel's own 
         assert !a.chain.busy && a.hits.len() == 2 && a.hits[0].text == "how do I link a C library?"
         if a.store.logs.get_view(a.open) is .Some(l) { assert l.msgs.len() == n }
         // It is followed there too.
-        a.hear(.Event(.Edited { message: Message { id: far, channel: a.open, text: "how do I link C?" }, has_text: true, has_files: false, has_mentions: false, has_embeds: false, has_pinned: false, has_parts: false, has_flags: false }))
+        a.hear(.Event(.Edited { message: Message { id: far, channel: a.open, text: "how do I link C?" }, by: Named { text: true } }))
         a.arrange()
         assert a.hits[0].text == "how do I link C?"
         a.hear(.Event(.Unsaid { channel: a.open, ids: [far] }))

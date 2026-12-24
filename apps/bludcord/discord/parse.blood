@@ -176,25 +176,29 @@ pub fn embed_of(n: std.json.DocNode) -> Embed {
     e
 }
 
+/// Runs `body` over all parts of a message in the order they are laid, those inside others too.
+pub fn each_part(parts: Vec<Part>, body: |view Part| -> ()) {
+    for p in parts {
+        body(p)
+        match p { .Frame { parts: inner, .. } | .Fold { parts: inner, .. } => each_part(inner, body), _ => {} }
+    }
+}
+
 /// Everything a message built of parts says, in one text: for copying, quoting and notices.
 priv fn words_of(parts: Vec<Part>, mut out: str) {
-    for p in parts {
-        let more = match p { .Say(t) => t.clone(), .Aside { text, .. } => text.clone(), _ => "" }
-        if more != "" { if out != "" { out.push("\n") }; out.push(more) }
-        if p is .Frame { parts, .. } { words_of(parts, mut out) }
+    each_part(parts) { p =>
+        let said: Vec<str> = match p { .Say(t) => [t.clone()], .Aside { text, .. } => [text.clone()], .Fold { label, note, .. } => [label.clone(), note.clone()], _ => [] }
+        for t in said { if t != "" { if out != "" { out.push("\n") }; out.push(t) } }
     }
 }
 
 /// The pictures and files in them, in the order they are laid.
 priv fn files_of(parts: Vec<Part>, mut out: Vec<File>) {
-    for p in parts {
-        match p {
-            .Shots(all) => for f in all { out.push(f.clone()) }
-            .Doc(f) => out.push(f.clone())
-            .Frame { parts, .. } => files_of(parts, mut out)
-            _ => {}
-        }
-    }
+    each_part(parts) { p => match p {
+        .Shots(all) => for f in all { out.push(f.clone()) }
+        .Doc(f) => out.push(f.clone())
+        _ => {}
+    } }
 }
 
 priv fn media_of(n: std.json.DocNode, key: str, about: str) -> File {
@@ -209,7 +213,7 @@ priv fn media_of(n: std.json.DocNode, key: str, about: str) -> File {
     File { id: jid(m, "id"), name: bare[bare.len() - 1].clone(), url, proxy: jstr(m, "proxy_url"), mime, w: if w == 0 && guess { 400 } else { w }, h: if h == 0 && guess { 300 } else { h }, about: about.clone() }
 }
 
-priv fn knob_of(n: std.json.DocNode) -> Knob {
+pub fn knob_of(n: std.json.DocNode) -> Knob {
     let k = Knob { kind: jnum(n, "type"), style: jnum(n, "style"), label: jstr(n, "label"), id: jstr(n, "custom_id"), url: jstr(n, "url"), off: jbool(n, "disabled") }
     if jget(n, "emoji") is .Some(e) { k.emoji = emoji_of(e) }
     if k.kind != 2 {
@@ -218,8 +222,51 @@ priv fn knob_of(n: std.json.DocNode) -> Knob {
         if jget(n, "max_values") is .Some(v) { k.most = std.num.max(v.as_u64() ?? 1, 1) }
         jeach(n, "options") { o => k.choices.push(choice_of(o)) }
         jeach(n, "channel_types") { t => k.kinds.push(t.as_u64() ?? 0) }
+        jeach(n, "default_values") { d => k.picked.push("${jid(d, "id")}") }
+        jeach(n, "groups") { g => {
+            if jstr(g, "label") != "" { k.steps.push(Extra { label: jstr(g, "label"), head: true }) }
+            jeach(g, "components") { i => k.steps.push(Extra { label: jstr(i, "label"), note: jstr(i, "description"), id: jstr(i, "custom_id"), url: jstr(i, "url"), emoji: if jget(i, "emoji") is .Some(e) { emoji_of(e) } else { Emoji {} }, off: jbool(i, "disabled"), hot: jnum(i, "style") == 2 }) }
+        } }
     }
     k
+}
+
+/// The parts of a message with fold number `n` opened or shut, counted as they are laid, those inside others too.
+pub fn turn_fold(parts: Vec<Part>, n: u64) -> Vec<Part> { let k: u64 = 0; with_turned(parts, n, mut k) }
+
+priv fn with_turned(all: Vec<Part>, n: u64, mut at: u64) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for p in all {
+        match p {
+            .Fold { label, note, open, parts } => {
+                let hit = at == n
+                at += 1
+                out.push(.Fold { label: label.clone(), note: note.clone(), open: if hit { !open } else { open }, parts: with_turned(parts, n, mut at) })
+            }
+            .Frame { color, veiled, parts } => out.push(.Frame { color, veiled, parts: with_turned(parts, n, mut at) })
+            _ => out.push(p.clone())
+        }
+    }
+    out
+}
+
+/// The folds of a message, as they are laid: what each is called, and whether it is open.
+priv fn folds_of(parts: Vec<Part>) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    each_part(parts) { p => if p is .Fold { label, open, .. } { out.push((label.clone(), open)) } }
+    out
+}
+
+/// The new parts of a message that a bot changed, with what the user had opened in it still open.
+pub fn keep_folds(old: Vec<Part>, new: Vec<Part>) -> Vec<Part> {
+    let out = new.clone()
+    let was = folds_of(old)
+    let now = folds_of(new)
+    for i in 0..std.num.min(was.len(), now.len()) {
+        if was[i].0 != now[i].0 || was[i].1 == now[i].1 { continue }
+        out = turn_fold(out, i)
+    }
+    out
 }
 
 pub fn choice_of(o: std.json.DocNode) -> Choice {
@@ -259,11 +306,39 @@ pub fn parts_of(n: std.json.DocNode, key: str, deep: u64) -> Vec<Part> {
             13 => { let f = media_of(c, "file", ""); out.push(.Doc(File { name: if jstr(c, "name") != "" { jstr(c, "name") } else { f.name.clone() }, size: jnum(c, "size"), w: 0, h: 0, ..f.clone() })) }
             14 => out.push(.Rule { line: jget(c, "divider") is .None || jbool(c, "divider"), big: jnum(c, "spacing") == 2 })
             17 => out.push(.Frame { color: jnum(c, "accent_color").to_u32(), veiled: jbool(c, "spoiler"), parts: parts_of(c, "components", deep + 1) })
-            2 | 3 | 5 | 6 | 7 | 8 => out.push(.Row([knob_of(c)]))
-            _ => {}
+            24 => if jget(c, "items") is .Some(all) && all.is_array() {
+                let folds = all.elems()
+                while folds.next(all) is .Some(i) { out.push(.Fold { label: jstr(i, "label"), note: jstr(i, "description"), open: jbool(i, "expanded"), parts: parts_of(i, "components", deep + 1) }) }
+            }
+            2 | 3 | 5 | 6 | 7 | 8 | 25 => out.push(.Row([knob_of(c)]))
+            // Told, not left out: what is missing may be what matters.
+            n => out.push(.Odd(n))
         }
     }
     out
+}
+
+/// Which things of a message an edit names; all others stay as they were.
+@derive(Copy, Eq, Show)
+pub struct Named { pub text: bool = false, pub files: bool = false, pub mentions: bool = false, pub embeds: bool = false, pub pinned: bool = false, pub parts: bool = false, pub flags: bool = false }
+
+pub fn named_in(n: std.json.DocNode) -> Named {
+    Named {
+        text: jget(n, "content") is .Some(_), files: jget(n, "attachments") is .Some(_), mentions: jget(n, "mentions") is .Some(_), embeds: jget(n, "embeds") is .Some(_)
+        pinned: jget(n, "pinned") is .Some(_), parts: jget(n, "components") is .Some(_), flags: jget(n, "flags") is .Some(_)
+    }
+}
+
+/// Changes a message as an edit says.
+pub fn Message.amend(mut m: Message, new: Message, by: Named) {
+    if by.text { m.text = new.text.clone(); m.edited = new.edited }
+    if by.mentions { m.mentions = new.mentions.clone() }
+    if by.files { m.files = new.files.clone() }
+    if by.embeds { m.embeds = new.embeds.clone() }
+    if by.pinned { m.pinned = new.pinned }
+    if by.parts { m.parts = keep_folds(m.parts, new.parts) }
+    if by.flags { m.flags = new.flags }
+    if new.poll is .Some(p) { m.poll = .Some(p.clone()) }
 }
 
 pub fn message_of(n: std.json.DocNode) -> Message {
@@ -299,8 +374,14 @@ pub fn message_of(n: std.json.DocNode) -> Message {
         }
     }
     if jget(n, "thread") is .Some(t) { let none: Vec<User> = []; m.thread = .Some(channel_of(t, m.guild, mut none)) }
-    if jget(n, "interaction_metadata") is .Some(_) || jget(n, "interaction") is .Some(_) {
-        if jget(n, "interaction") is .Some(i) { m.command = jstr(i, "name"); if jget(i, "user") is .Some(u) { m.asker = user_of(u).shown() } }
+    // Both say it; the older one is on its way out, and not every message has it.
+    for key in ["interaction_metadata", "interaction"] {
+        let .Some(i) = jget(n, key) else { continue }
+        if jnum(i, "type") != 2 || jstr(i, "name") == "" { continue }
+        // From the menu of a person or a message, a command has no slash.
+        let menu = m.kind == 23 || jnum(i, "command_type") == 2 || jnum(i, "command_type") == 3
+        if m.command == "" { m.command = "${if menu { "" } else { "/" }}${jstr(i, "name")}" }
+        if m.asker == "" { if jget(i, "user") is .Some(u) { m.asker = user_of(u).shown() } }
     }
     if jget(n, "poll") is .Some(p) { m.poll = .Some(poll_of(p)) }
     m

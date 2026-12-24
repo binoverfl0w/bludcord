@@ -16,6 +16,7 @@ pub struct Arrival {
 
 /// The state of the whole account, sent once per session.
 pub struct Start {
+    pub sessions: Vec<(str, str)> = []
     pub me: User = User {}
     pub nitro: u64 = 0
     pub guilds: Vec<Arrival> = []
@@ -57,7 +58,13 @@ pub enum Event {
     Folders(Vec<Folder>)
     /// A bot's answer to a button, list or command: that it came, that it failed, a form to fill in,
     /// or what it suggests for what is being typed.
-    Answered { nonce: str, good: bool }
+    Answered { nonce: str, good: bool, why: u64 = 0 }
+    /// An activity runs in a channel; `mine` are the user's own connections that play along.
+    Game { app: u64, guild: u64, channel: u64, place: str, round: str, mine: Vec<str> }
+    /// The account's connections, each with the kind of program it is.
+    Sessions(Vec<(str, str)>)
+    /// The commands that can be used in a server are others now.
+    Commands { guild: u64 }
     Modal(Modal)
     Offers { nonce: str, choices: Vec<Choice> }
     /// The way to a call, and the user's own place in it.
@@ -76,7 +83,7 @@ pub enum Event {
     ChannelGone { id: u64 }
     Said { message: Message, member: Option<Member> }
     /// An edit names only what changed, so it keeps the JSON's answer to what was there.
-    Edited { message: Message, has_text: bool, has_files: bool, has_mentions: bool, has_embeds: bool, has_pinned: bool, has_parts: bool, has_flags: bool }
+    Edited { message: Message, by: Named }
     Unsaid { channel: u64, ids: Vec<u64> }
     Reacted { channel: u64, message: u64, user: u64, emoji: Emoji, add: bool }
     ReactsGone { channel: u64, message: u64, emoji: Option<Emoji> }
@@ -141,10 +148,17 @@ priv fn quiet_of(n: std.json.DocNode, mut out: Vec<(u64, Quiet)>) {
     jeach(n, "channel_overrides") { c => out.push((jid(c, "channel_id"), Quiet { muted: jbool(c, "muted"), level: level_of(c), until: mute_end(c) })) }
 }
 
+priv fn sessions_of(n: std.json.DocNode) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    each(n) { s => out.push((jstr(s, "session_id"), if jget(s, "client_info") is .Some(c) { jstr(c, "client") } else { "" })) }
+    out
+}
+
 pub fn start_of(n: std.json.DocNode) -> Start {
     let s = Start { session: jstr(n, "session_id"), resume: jstr(n, "resume_gateway_url") }
     if jget(n, "user") is .Some(u) { s.me = user_of(u); s.nitro = jnum(u, "premium_type") }
     let me = s.me.id
+    if jget(n, "sessions") is .Some(all) { s.sessions = sessions_of(all) }
     jeach(n, "users") { u => s.people.push(user_of(u)) }
     // With DEDUPE_USER_OBJECTS each server's members come apart from it, in the same order.
     let merged = jget(n, "merged_members")
@@ -277,7 +291,15 @@ pub fn event_of(kind: str, n: std.json.DocNode, me: u64) -> Option<Event> {
             // A partial one may be about something else.
             if folders.len() == 0 { .None } else { .Some(.Folders(folders)) }
         }
-        "INTERACTION_SUCCESS" | "INTERACTION_FAILURE" => .Some(.Answered { nonce: jnonce(n), good: kind == "INTERACTION_SUCCESS" })
+        "INTERACTION_SUCCESS" | "INTERACTION_FAILURE" => .Some(.Answered { nonce: jnonce(n), good: kind == "INTERACTION_SUCCESS", why: jnum(n, "reason_code") })
+        "EMBEDDED_ACTIVITY_UPDATE_V2" => {
+            let .Some(l) = jget(n, "location") else { return .None }
+            let mine: Vec<str> = []
+            jeach(n, "participants") { p => if jid(p, "user_id") == me { mine.push(jstr(p, "session_id")) } }
+            .Some(.Game { app: jid(n, "application_id"), guild: jid(l, "guild_id"), channel: jid(l, "channel_id"), place: jstr(l, "id"), round: jstr(n, "launch_id"), mine })
+        }
+        "SESSIONS_REPLACE" => .Some(.Sessions(sessions_of(n)))
+        "GUILD_APPLICATION_COMMAND_INDEX_UPDATE" => .Some(.Commands { guild: jid(n, "guild_id") })
         "INTERACTION_MODAL_CREATE" => .Some(.Modal(modal_of(n)))
         "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE" => {
             let choices: Vec<Choice> = []
@@ -319,11 +341,7 @@ pub fn event_of(kind: str, n: std.json.DocNode, me: u64) -> Option<Event> {
             let member: Option<Member> = if jget(n, "member") is .Some(b) { .Some(Member { user: m.author.id, ..member_of(b) }) } else { .None }
             .Some(.Said { message: m, member })
         }
-        "MESSAGE_UPDATE" => .Some(.Edited {
-            message: message_of(n), has_text: jget(n, "content") is .Some(_), has_files: jget(n, "attachments") is .Some(_), has_mentions: jget(n, "mentions") is .Some(_),
-            has_embeds: jget(n, "embeds") is .Some(_), has_pinned: jget(n, "pinned") is .Some(_),
-            has_parts: jget(n, "components") is .Some(_), has_flags: jget(n, "flags") is .Some(_),
-        })
+        "MESSAGE_UPDATE" => .Some(.Edited { message: message_of(n), by: named_in(n) })
         "MESSAGE_DELETE" => .Some(.Unsaid { channel: jid(n, "channel_id"), ids: [jid(n, "id")] })
         "MESSAGE_DELETE_BULK" => .Some(.Unsaid { channel: jid(n, "channel_id"), ids: jids(n, "ids") })
         "MESSAGE_REACTION_ADD" => react_of(n, true)

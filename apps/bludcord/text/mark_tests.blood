@@ -10,7 +10,7 @@ priv fn shown(blocks: Vec<Block>) -> str {
             let marks = "${if l.bold { "b" } else { "" }}${if l.italic { "i" } else { "" }}${if l.under { "u" } else { "" }}${if l.strike { "s" } else { "" }}${if l.code && !(b.shape is .Code { .. }) { "c" } else { "" }}${if l.veil > 0 { "v${l.veil}" } else { "" }}"
             let body = match s.bit {
                 .Text(t) => t.replace("\n", "/"), .Link { text, url } => "$text->$url", .User { id } => "@$id", .Role { id } => "&$id", .Room { id } => "#$id"
-                .Emoji(e) => if e.id == 0 { ":${e.name}:" } else { ":${e.name}/${e.id}:" }, .Time { at, style } => "t$at$style", .Everyone(n) => "!$n", .Command(n) => "/$n"
+                .Emoji(e) => if e.id == 0 { ":${e.name}:" } else { ":${e.name}/${e.id}:" }, .Time { at, style } => "t$at$style", .Everyone(n) => "!$n", .Command { name, .. } => "/$name"
             }
             out = "$out($marks${if marks != "" { " " } else { "" }}$body)"
         }

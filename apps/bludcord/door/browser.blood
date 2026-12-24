@@ -1,0 +1,119 @@
+/// A browser window that this program opens and speaks with, for what only Discord's own page can do:
+/// signing in (`web.blood`) and activities (`stage.blood`).
+///
+/// It is spoken to through a pipe that only it and this program hold, not a port that others on this
+/// computer could reach. It runs as a private window with a profile of its own, which is thrown away
+/// afterwards.
+namespace bludcord
+
+/// Soon after its first start with a new profile the browser takes up new certificate lists, and drops
+/// what it is loading at that moment. Without one of its scripts Discord's page stays white, so it is
+/// loaded again: once nothing more has failed for a while, and only this early, so that nothing
+/// typed is lost.
+const SETTLED: u64 = 700_000_000
+pub const EARLY: u64 = 20_000_000_000
+const RELOADS: u64 = 4
+
+pub struct Browser {
+    c: desk.Child
+    pub born: u64
+    /// The browser's name for the page in the window, once it has told it.
+    pub page: str = ""
+    count: u64 = 0
+    /// When a script last did not arrive, and how often the page was loaded again for that.
+    lost: Option<u64> = .None
+    reloads: u64 = 0
+    /// The beginning of a message whose end is not here yet, and room for what comes.
+    rest: Vec<u8> = []
+    room: Vec<u8>
+}
+
+/// An empty folder that only the user can read, for the browser to keep its things in.
+pub fn bare_dir(cache: str, dir: str) -> bool needs { std.sys.Fs } {
+    // Also what a run that ended badly has left.
+    std.sys.Fs.remove_tree(dir) catch { _ => {} }
+    try { std.sys.Fs.make_dir_all(cache.clone())?; std.sys.Fs.create_dir_mode(dir, 0o700)?; true } catch { _ => false }
+}
+
+pub fn drop_dir(dir: str) needs { std.sys.Fs, std.sys.Clock } {
+    // Its last helpers may still be writing.
+    for _ in 0..20 {
+        let gone = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => !(std.sys.Fs.exists(dir) catch { _ => false }) }
+        if gone { break }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+
+/// Opens a private window without tabs, which will tell of the pages in it.
+pub fn open_browser(home: Home, dir: str, size: str, page: str) -> Option<Browser> needs { std.sys.Clock, desk.Native } {
+    for browser in home.browsers {
+        let c = desk.Child.start([
+            browser.clone(), "--remote-debugging-pipe", "--user-data-dir=$dir", "--incognito", "--no-first-run", "--no-default-browser-check",
+            // The profile lasts as long as the window; it has no business in the keyring.
+            "--password-store=basic", "--window-size=$size", "--app=$page",
+        ], .Pipes)
+        if c is .Some(x) {
+            let b = Browser { c: x, born: std.sys.Clock.now(), room: Vec.filled(65_536, 0) }
+            let _ = b.ask("Target.setAutoAttach", "\"autoAttach\":true,\"waitForDebuggerOnStart\":false,\"flatten\":true")
+            return .Some(move b)
+        }
+    }
+    .None
+}
+
+/// Asked to close, it leaves in order; otherwise it is made to.
+pub fn Browser.end(mut b: Browser) needs { desk.Native } {
+    b.page = ""
+    let _ = b.ask("Browser.close", "")
+    let _ = b.c.end(3000)
+}
+
+/// Asks the page for something, or the browser itself while there is no page. False when it is gone.
+/// Nobody waits for the answer unless the question has a number of its own.
+pub fn Browser.ask(mut b: Browser, what: str, with: str, number: u64 = 0) -> bool needs { desk.Native } {
+    b.count += 1
+    let to = if b.page != "" { "\"sessionId\":${quoted(b.page)}," } else { "" }
+    b.c.say(std.bytes.of_str("{\"id\":${if number != 0 { number } else { b.count }},$to\"method\":\"$what\",\"params\":{$with}}\0"))
+}
+
+/// Has the page tell what it loads. What it submits may hold a password, so the browser is told to
+/// keep that to itself; 0 would mean no limit.
+pub fn Browser.watch(mut b: Browser) -> bool needs { desk.Native } { b.ask("Network.enable", "\"maxPostDataSize\":1") }
+
+/// What it has said by now, each message whole; nothing for a while is fine. None when it is gone.
+pub fn Browser.hear(mut b: Browser) -> Option<Vec<str>> needs { desk.Native } {
+    let out: Vec<str> = []
+    let heard = b.c.hear(mut b.room, .Some(200))
+    if heard is .Quiet { return .Some(out) }
+    let .Some(n) = heard else { return .None }
+    for i in 0..n {
+        if b.room[i] != 0 { b.rest.push(b.room[i]); continue }
+        let whole = std.mem.replace(mut b.rest, [])
+        out.push(std.text.from_utf8_lossy(whole))
+    }
+    .Some(out)
+}
+
+/// One of the page's scripts did not arrive.
+pub fn Browser.missed(mut b: Browser) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if b.reloads < RELOADS && now < b.born + EARLY { b.lost = .Some(now) }
+}
+
+/// Loads the page again if that is due. False when the browser is gone.
+pub fn Browser.mend(mut b: Browser) -> bool needs { std.sys.Clock, desk.Native } {
+    let .Some(at) = b.lost else { return true }
+    if std.sys.Clock.now() <= at + SETTLED { return true }
+    b.lost = .None
+    b.reloads += 1
+    b.ask("Page.reload", "")
+}
+
+/// What is written down of how it went, for when it does not: steps and times, never a token or what
+/// was typed.
+pub struct Steps { pub file: str, pub born: u64, text: str = "" }
+
+pub fn Steps.say(mut s: Steps, what: str) needs { std.sys.Fs, std.sys.Clock } {
+    s.text = "${s.text}${(std.sys.Clock.now() - s.born) / 1_000_000} ms  $what\n"
+    std.sys.Fs.write_atomic(s.file, std.bytes.of_str(s.text)) catch { _ => {} }
+}

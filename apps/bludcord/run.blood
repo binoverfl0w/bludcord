@@ -21,6 +21,7 @@ struct Lines {
     secrets: view std.sync.Channel<Secret>
     knocks: view std.sync.Channel<Knock>
     av: view std.sync.Channel<desk.Child>
+    shows: view std.sync.Channel<Bill>
     news: view std.sync.Channel<News>
     key: view std.sync.Shared<std.sync.Mutex<Pass>>
 }
@@ -41,7 +42,16 @@ pub fn box_id() -> ui.Id {
     ui.key("all").child("main").index(0).child("in").child("compose").index(0).child("in").child("boxhold").index(0).child("box")
 }
 
-pub fn open(site: Site, demo: bool, script: str) -> u8 needs { std.sys.Stdio,
+/// What the window is a window to.
+pub enum World {
+    Discord
+    /// A made-up account; nothing leaves this computer.
+    Demo
+    /// What a bot sends, and nothing else.
+    Preview(Preview)
+}
+
+pub fn open(site: Site, world: World, script: str) -> u8 needs { std.sys.Stdio,
     ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
     http.HostLookup, http.Client, desk.Desk, desk.Native,
 } {
@@ -55,12 +65,14 @@ pub fn open(site: Site, demo: bool, script: str) -> u8 needs { std.sys.Stdio,
     let done = std.sync.Channel.unbounded<bool>()
     let knocks = std.sync.Channel.unbounded<Knock>()
     let av = std.sync.Channel.unbounded<desk.Child>()
+    let shows = std.sync.Channel.unbounded<Bill>()
+    let dark = std.sync.Channel.unbounded<bool>()
     let news = std.sync.Channel.unbounded<News>()
     let key = std.sync.Shared.new_mutex<Pass>(Pass {})
     let gauge = std.sync.Shared.new_mutex<Gauge>(Gauge {})
     let jar = std.sync.Shared.new_mutex<http.CookieJar>(http.CookieJar.new() catch { _ => http.CookieJar.with_key(std.crypto.SipKey.from_bytes([7u8; 16])) })
     let home = Home.find()
-    let cache = if demo { "" } else { home.cache.clone() }
+    let cache = if world is .Discord { home.cache.clone() } else { "" }
     if cache != "" { std.sys.Fs.make_dir_all(cache) catch { _ => {} }; let _ = chores.try_send(.Sweep) }
     let code = scope {
         let line = fork { keeper(site, key, orders, news) }
@@ -79,18 +91,22 @@ pub fn open(site: Site, demo: bool, script: str) -> u8 needs { std.sys.Stdio,
         let vault = fork { secret_worker(home, secrets, done, news) }
         let door = fork { door_worker(site, home, knocks, news) }
         let ear = fork { av_worker(av, news) }
-        let code = show(site, home, demo, script, Lines { orders, jobs, mail, asks, chores, loads, secrets, knocks, av, news, key })
+        let hall = fork { stage_worker(site, home, key, shows, dark, news) }
+        let code = show(site, home, world, script, Lines { orders, jobs, mail, asks, chores, loads, secrets, knocks, av, shows, news, key })
         let _ = orders.try_send(.Stop)
-        orders.close(); jobs.close(); mail.close(); asks.close(); chores.close(); loads.close(); secrets.close(); knocks.close(); av.close()
+        orders.close(); jobs.close(); mail.close(); asks.close(); chores.close(); loads.close(); secrets.close(); knocks.close(); av.close(); shows.close()
         // Whether the token stays is seen through, unless the keyring keeps everyone waiting.
         let by = std.sys.Clock.now() + 5_000_000_000
         while !(done.try_recv() is .Ok(_)) && std.sys.Clock.now() < by { std.sys.Clock.sleep(std.time.millis(10)) }
+        // The window of an activity closes, and what the browser kept for it goes.
+        while !(dark.try_recv() is .Ok(_)) && std.sys.Clock.now() < by { std.sys.Clock.sleep(std.time.millis(10)) }
+        if world is .Preview(p) { drop_dir(p.scratch) }
         // A request may still wait for Discord; there is nobody left to tell the answer.
         std.sys.Process.exit(code)
         std.tasks.Task.join_ok(move line); std.tasks.Task.join_ok(move post)
         std.tasks.Task.join_ok(move r1); std.tasks.Task.join_ok(move r2); std.tasks.Task.join_ok(move r3)
         std.tasks.Task.join_ok(move m1); std.tasks.Task.join_ok(move m2); std.tasks.Task.join_ok(move m3); std.tasks.Task.join_ok(move m4)
-        std.tasks.Task.join_ok(move h1); std.tasks.Task.join_ok(move h2); std.tasks.Task.join_ok(move l1); std.tasks.Task.join_ok(move l2); std.tasks.Task.join_ok(move vault); std.tasks.Task.join_ok(move door); std.tasks.Task.join_ok(move ear)
+        std.tasks.Task.join_ok(move h1); std.tasks.Task.join_ok(move h2); std.tasks.Task.join_ok(move l1); std.tasks.Task.join_ok(move l2); std.tasks.Task.join_ok(move vault); std.tasks.Task.join_ok(move door); std.tasks.Task.join_ok(move ear); std.tasks.Task.join_ok(move hall)
         code
     }
     std.sync.Channel.release(move orders)
@@ -103,6 +119,8 @@ pub fn open(site: Site, demo: bool, script: str) -> u8 needs { std.sys.Stdio,
     std.sync.Channel.release(move done)
     std.sync.Channel.release(move knocks)
     std.sync.Channel.release(move av)
+    std.sync.Channel.release(move shows)
+    std.sync.Channel.release(move dark)
     std.sync.Channel.release(move news)
     std.sync.Shared.release_mutex(move key)
     std.sync.Shared.release_mutex(move gauge)
@@ -140,20 +158,21 @@ priv fn App.beat(a: App) -> i64 {
     if a.moving && a.focused && !a.prefs.calm { return FRAME * 2 }
     if a.ooze.moving && a.focused { return FRAME * a.ooze.pace() }
     if a.react_due != 0 { return 60_000_000 }
-    if (a.box_on || a.chain.desk.on) && a.focused { return 265_000_000 }
     // Something is asked for as soon as the typing pauses.
-    if a.form_due != 0 || (a.over is .Shelf && a.shelf.due != 0) { return 90_000_000 }
+    if a.slash.ask.due != 0 || (a.over is .Shelf && a.shelf.due != 0) { return 90_000_000 }
+    if (a.box_on || a.chain.desk.on) && a.focused { return 265_000_000 }
     if a.form.hold is .Some(_) && a.over is .Form { return 265_000_000 }
-    if a.toasts.len() > 0 { return 500_000_000 }
+    if a.toasts.len() > 0 || a.game.step is .Opening | .Joining { return 500_000_000 }
     // The next drop.
     if a.focused && a.ooze.due > a.tick { return std.num.min(a.ooze.due - a.tick, 10_000_000_000).to_i64() + 1_000_000 }
     10_000_000_000
 }
 
-priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 needs { std.sys.Stdio,
+priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 needs { std.sys.Stdio,
     ui.WindowHost, ui.FileDrops, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random, desk.Desk, desk.Native,
 } {
-    let a = App { site: site.clone(), demo, prefs: if demo { Prefs {} } else { load_prefs(home) } }
+    let real = world is .Discord
+    let a = App { site: site.clone(), demo: !real, prefs: if real { load_prefs(home) } else { Prefs {} } }
     let hid = script != ""
     desk.stamp("starting")
     let r = if hid { ui.app.Runner.open_headless<ui.app.Main, Msg>(.Scale1x) } else { ui.app.Runner.open<ui.app.Main, Msg>() }
@@ -169,24 +188,34 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
     a.scratch = desk.scratch_dir()
     let helper = std.sys.Env.var_non_empty("BLUDCORD_AV") ?? desk.beside("bludcord-av")
     // Said at once then, and films are opened in the browser.
-    if !demo && !(std.os.target() is .Linux) { a.helper = .Missing }
+    if real && !(std.os.target() is .Linux) { a.helper = .Missing }
     a.tell_time()
-    if demo {
-        a.play_along()
-    } else {
-        desk.stamp("fonts found")
-        let t = load_token(home)
-        desk.stamp("the token is read")
-        if t != "" {
-            a.sign_in(t, false)
-            // Discord is called at once, while the window is still opening.
-            a.wishes.retain { w => !(w is .Enter { .. }) }
-            k.enter(home, a.token, a.store.status)
-            if a.prefs.past && a.recall(load_past(home)) { desk.stamp("the last time is shown") }
+    let first = ui.app.Size { w: 1240.0, h: 800.0 }
+    let least = ui.app.Size { w: 760.0, h: 480.0 }
+    match world {
+        .Preview(p) => {
+            a.look_at(p)
+            first = ui.app.Size { w: p.wide, h: if hid { MOST_TALL } else { 700.0 } }
+            least = ui.app.Size { w: 240.0, h: 60.0 }
+        }
+        .Demo => a.play_along()
+        .Discord => {
+            desk.stamp("fonts found")
+            let t = load_token(home)
+            desk.stamp("the token is read")
+            if t != "" {
+                a.sign_in(t, false)
+                // Discord is called at once, while the window is still opening.
+                a.wishes.retain { w => !(w is .Enter { .. }) }
+                k.enter(home, a.token, a.store.status)
+                if a.prefs.past && a.recall(load_past(home)) { desk.stamp("the last time is shown") }
+            }
         }
     }
     let play = Play.new(script)
-    let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1240.0, h: 800.0 }, min: .Some(ui.app.Size { w: 760.0, h: 480.0 }) } }
+    let spec = ui.app.WindowSpec { kind: .Standard { initial_size: first, min: .Some(least) } }
+    // Pictures that were asked for and are not here yet.
+    let owed: u64 = 0
     let known: u64 = 0
     // Whose colours the sleeping drop has and how fine it is; how fine the other is, and whether it moved.
     let napped: (u64, f32) = (99, 0.0)
@@ -205,7 +234,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
     let past_at = a.tick + PAST_EVERY
     while r.next(mut a,
         { a, mut sh =>
-            sh.window_with(FAR, "bludcord", spec)
+            sh.window_with(FAR, if a.bare { "Preview" } else { "bludcord" }, spec)
             sh.on_change({ info => Msg.Info(info) })
             sh.on_close(.Stop)
             sh.every("beat", std.time.Duration { ns: if hid { FRAME } else { a.beat() } }, .Tick)
@@ -235,7 +264,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
             let (px, py) = { let at = r.pointer_at(FAR); (at.0, at.1 - a.barred) }
             if a.log_over(px - a.main_x(), py - 8.0 - a.log_top()) { fresh = true }
         } else if a.log_left() { fresh = true }
-        if known != 0 {
+        if known != 0 && !a.bare {
             let (px, py) = { let at = r.pointer_at(FAR); (at.0, at.1 - a.barred) }
             let was = a.pet.here
             if a.pet_turn(px, py) { fresh = true; stirs = a.pet.here }
@@ -287,6 +316,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
             match move n {
                 .Image { key, film } => {
                     left -= 1
+                    if owed > 0 { owed -= 1 }
                     let ids: Vec<ui.ImageId> = []
                     let waits: Vec<u32> = []
                     let w: u32 = 0
@@ -353,6 +383,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
                     if a.heard_av(x) { fresh = true }
                 }
                 .Note { text, bad } => a.hear(.Note { text, bad })
+                .StageDark => a.hear(.StageDark)
                 .Release(version) => a.hear(.Release(version))
                 .Renewed { old, new } => a.hear(.Renewed { old, new })
             }
@@ -360,14 +391,16 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
         if left == 0 { let _ = desk.Native.wake() }
         for w in std.mem.replace(mut a.wishes, []) {
             fresh = true
+            if match world { .Discord => false, .Demo => a.demo_takes(k.news, w), .Preview(_) => a.preview_takes(k.news, w) } { continue }
             match w {
-                .Say(text) => if demo { for e in move demo_said(text, a.store.me.id) { let _ = k.news.try_send(.Event(move e)) }; let _ = desk.Native.wake() } else { let _ = k.orders.try_send(.Say(text.clone())) }
-                .Ask(j) => if demo { answer_self(k.news, j, a.store.me, a.now) } else { let _ = k.jobs.try_send(j.clone()) }
-                .Mail(j) => if demo { answer_self(k.news, j, a.store.me, a.now) } else { let _ = k.mail.try_send(j.clone()) }
-                .Want(p) => { let _ = k.asks.try_send(p.clone()) }
+                .Say(text) => { let _ = k.orders.try_send(.Say(text.clone())) }
+                .Ask(j) => { let _ = k.jobs.try_send(j.clone()) }
+                .Mail(j) => { let _ = k.mail.try_send(j.clone()) }
+                .Want(p) => { owed += 1; let _ = k.asks.try_send(p.clone()) }
                 .Release(ids) => { drops += ids.len(); for id in ids { let _ = r.with_window(FAR) { mut win => win.release_image(id) } } }
                 .Drop { key } => if a.pics.remove(key) is .Some(s) { drops += s.images.len(); for id in s.images { let _ = r.with_window(FAR) { mut win => win.release_image(id) } } }
                 .Browse(url) => { let _ = k.chores.try_send(.Browse(url.clone())) }
+                .Stage { app, guild, channel, name } => { let _ = k.shows.try_send(.Open { app, guild, channel, name: name.clone() }) }
                 .Fetch { url, name } => { let _ = k.loads.try_send(Load { url: url.clone(), name: name.clone() }) }
                 .Clip(text) => { let _ = r.with_window(FAR) { mut win => let _ = win.clipboard_write(text) } }
                 .CopyPicture(from) => { let _ = k.chores.try_send(.CopyPicture(from.clone())) }
@@ -380,23 +413,24 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
                 .PickFiles => { let _ = k.chores.try_send(.PickFiles) }
                 .Notify { title, body } => { let _ = k.chores.try_send(.Notify { title: title.clone(), body: body.clone() }) }
                 .SeekRelease => { let _ = k.chores.try_send(.SeekRelease) }
-                .Enter { token, keep } => if demo { a.play_along() } else {
+                .Enter { token, keep } => {
                     k.enter(home, token, a.store.status)
                     if keep { let _ = k.secrets.try_send(.Keep(token.clone())) }
                 }
-                .NoPast => if !demo { past_of = (0, 0); let _ = k.secrets.try_send(.NoPast) }
-                .Renew(token) => if !demo { let _ = k.secrets.try_send(.Keep(token.clone())) }
-                .Leave { forget } => if !demo {
+                .NoPast => { past_of = (0, 0); let _ = k.secrets.try_send(.NoPast) }
+                .Renew(token) => { let _ = k.secrets.try_send(.Keep(token.clone())) }
+                .Leave { forget } => {
                     k.key.with_mutex { mut p => p = Pass { turn: p.turn + 1 } }
                     let _ = k.orders.try_send(.Stop)
+                    let _ = k.shows.try_send(.Shut)
                     if forget { let _ = k.secrets.try_send(.Forget) }
                 }
-                .Knock(on) => if demo { if on is .Phone { a.hear(.Door(.Code("https://discord.com/ra/made-up-and-of-no-use-to-anyone-at-all-000"))) } } else { let _ = k.knocks.try_send(on) }
-                .Save => if !demo { let now = prefs_json(a.prefs); if now != saved { save_prefs(home, a.prefs); saved = now } }
+                .Knock(on) => { let _ = k.knocks.try_send(on) }
+                .Save => { let now = prefs_json(a.prefs); if now != saved { save_prefs(home, a.prefs); saved = now } }
                 .FocusBox => a.wants_box = true
                 .FocusField => a.wants_field = 4
                 .Title(text) => { let _ = r.with_window(FAR) { mut win => let _ = win.set_title(text) } }
-                .Av(line) => if demo { for n in demo_av(line, a.store.me.id) { let _ = k.news.try_send(.Av(n.clone())) }; let _ = desk.Native.wake() } else {
+                .Av(line) => {
                     if av is .None {
                         av = desk.Child.start([helper.clone()], .Input)
                         if av is .Some(c) { let _ = k.av.try_send(c) } else { let _ = k.news.try_send(.Av(.Gone)); let _ = desk.Native.wake() }
@@ -433,10 +467,17 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
             if a.wants_box || a.wants_field > 0 || a.wishes.len() > 0 { let _ = desk.Native.wake() }
             r.invalidate(FAR)
         }
+        if fresh { play.still = a.tick + REST }
         if hid {
-            match play.next(a) {
+            match play.next(a, known == 0 || owed > 0) {
                 .None => {}
-                .Shot(path) => { let _ = r.with_window(FAR) { mut win => let _ = win.screenshot(path) } }
+                .Shot(path) => if world is .Preview(_) {
+                    let good = false
+                    let _ = r.with_window(FAR) { mut win => good = shoot(win, path, a.h.to_u64()) }
+                    if !good { std.sys.Stdio.eprintln("bludcord: $path could not be written"); return 2 }
+                    if a.bare_over() { std.sys.Stdio.eprintln("note: it is taller than ${MOST_TALL.to_u64()}, and the picture ends there") }
+                    std.sys.Stdio.write_out("$path: ${a.w.to_u64()} x ${a.h.to_u64()}\n") catch { _ => {} }
+                } else { let _ = r.with_window(FAR) { mut win => let _ = win.screenshot(path) } }
                 .Post(list) => for (kind, mods, x, y) in list { let _ = r.with_window(FAR) { mut win => let _ = win.post_event(kind, mods, x, y) } }
                 .Shape(line) => {
                     let got = match shape { .Pointer => "hand", .Text => "text", _ => "arrow" }
@@ -449,8 +490,56 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
             }
         }
     }
-    if !demo { save_prefs(home, a.prefs); if a.keeps_past() { save_past(home, a.recap_json()) } }
+    if real { save_prefs(home, a.prefs); if a.keeps_past() { save_past(home, a.recap_json()) } }
     if amiss { 3 } else { 0 }
+}
+
+/// Takes a picture of the upper `tall` rows of the window. That of a preview is as tall as any may be from
+/// the start, as one that is not shown cannot grow.
+priv fn shoot(win: ui.Window, path: str, tall: u64) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let size = win.pixel_size()
+    let row = size.w.to_u64() * 4
+    let px: Vec<u8> = Vec.filled(row * size.h.to_u64(), 0)
+    if px.len() == 0 || win.read_pixels(mut px) != px.len() { return false }
+    let h = std.num.min(tall, size.h.to_u64())
+    px.truncate(row * h)
+    // The window has blue first, a file has red first.
+    for i in 0..px.len() / 4 { let b = px[i * 4]; px[i * 4] = px[i * 4 + 2]; px[i * 4 + 2] = b }
+    try { std.sys.Fs.write_atomic(path, image.png_encode(image.Image { w: size.w, h: h.to_u32(), pixels: move px })?)?; true } catch { _ => false }
+}
+
+/// In a preview nothing is sent: what a click would tell Discord is written to the output instead, for the
+/// one who tries a bot. For the rest it is as in the demo. True when that was all there is to do.
+priv fn App.preview_takes(mut a: App, news: std.sync.Channel<News>, w: Wish) -> bool needs { std.sys.Stdio, desk.Native } {
+    match w {
+        .Ask(_) | .Say(_) | .Notify { .. } | .Stage { .. } => return true
+        .Mail(j) => {
+            if j.path != "/interactions" { return true }
+            std.sys.Stdio.write_out("${j.body}\n") catch { _ => {} }
+            let doc = std.json.Doc.parse(j.body) catch { _ => return true }
+            let _ = news.try_send(.Event(.Answered { nonce: jstr(doc.root(), "nonce"), good: true }))
+        }
+        .Browse(url) => { std.sys.Stdio.write_out("{\"open\":${quoted(url)}}\n") catch { _ => {} }; return true }
+        _ => {}
+    }
+    a.demo_takes(news, w)
+}
+
+/// In the demo the program is its own Discord. True when that was all there is to do.
+priv fn App.demo_takes(mut a: App, news: std.sync.Channel<News>, w: Wish) -> bool needs { desk.Native } {
+    match w {
+        .Ask(j) | .Mail(j) => for n in move demo_answer(j, a.store.me, a.now) { let _ = news.try_send(move n) }
+        .Say(text) => for e in move demo_said(text, a.store.me.id) { let _ = news.try_send(.Event(move e)) }
+        .Av(line) => for n in demo_av(line, a.store.me.id) { let _ = news.try_send(.Av(n.clone())) }
+        .Stage { .. } => a.hear(.Note { text: "There is no real activity in the demo", bad: false })
+        .Enter { .. } => a.play_along()
+        .Knock(on) => if on is .Phone { a.hear(.Door(.Code("https://discord.com/ra/made-up-and-of-no-use-to-anyone-at-all-000"))) }
+        .NoPast | .Renew(_) | .Leave { .. } | .Save => {}
+        // Anything else is between the window and this computer.
+        _ => return false
+    }
+    let _ = desk.Native.wake()
+    true
 }
 
 /// The made-up account, signed in.
@@ -461,13 +550,6 @@ priv fn App.play_along(mut a: App) {
     a.hear(.Event(demo_seats()))
     a.go(GARAGE)
     a.enter(SHIP)
-}
-
-/// In the demo the program is its own Discord.
-priv fn answer_self(news: std.sync.Channel<News>, j: Job, me: User, now: i64) needs { desk.Native } {
-    let all = demo_answer(j, me, now)
-    for n in move all { let _ = news.try_send(move n) }
-    let _ = desk.Native.wake()
 }
 
 pub fn App.tell_time(mut a: App) needs { std.sys.Clock } {
@@ -515,17 +597,26 @@ enum Move { None, Shot(str), Shape(str), Post(Vec<(u32, u32, i32, i32)>), Say(st
 /// A script of what a user would do, one line each: `wait 300`, `move 10 20`, `click 10 20`,
 /// `right 10 20`, `down 10 20` and `up 10 20` (to hold on to something), `shift 10 20` (a click with Shift held), `drag 10 20 90 20`, `shape hand` (or `text`, `arrow`: what the mouse should look like now), `wheel 10 20 -120`, `type hello`, `key ctrl+k`, `size 900 600`,
 /// `shot /tmp/a.png`; and `pick Reply`, which clicks what is called that in an open menu, list or
-/// form, or else in the messages; `more hello` opens the menu of the message that says so; `say 1` writes that to the output, for who waits for it. Used with a window that is never shown.
-const RIGHT_BUTTON: u32 = 1 << 16
+/// form, or else in the messages; `more hello` opens the menu of the message that says so; `say 1` writes that to the output, for who waits for it; `rest` waits until all pictures are there and
+/// nothing moves; `fit` makes a preview's window as tall as what it shows, `fit 700` at least that tall. Used with a window that is never shown.
+struct Play {
+    lines: Vec<str>, at: u64 = 0, until: u64 = 0, begun: bool = false
+    /// When nothing will have moved for a while, if nothing does; and while it rests, how long at most.
+    still: u64 = 0, rests: u64 = 0
+}
 
-struct Play { lines: Vec<str>, at: u64 = 0, until: u64 = 0, begun: bool = false }
+const RIGHT_BUTTON: u32 = 1 << 16
+const REST: u64 = 150_000_000
+const REST_MOST: u64 = 20_000_000_000
 
 priv fn Play.new(script: str) -> Play { Play { lines: [std.text.trim(l) for l in script.split("\n") if std.text.trim(l) != "" && !l.starts_with("#")] } }
 
 priv fn spot(kind: u32, mods: u32, x: str, y: str) -> (u32, u32, i32, i32) { (kind, mods, ((std.num.parse_i64(x) ?? 0) * 16).to_i32(), ((std.num.parse_i64(y) ?? 0) * 16).to_i32()) }
 
-priv fn Play.next(mut p: Play, a: App) -> Move {
-    if a.tick < p.until { return .None }
+/// `owed` while there is no window yet, or pictures are still to come.
+priv fn Play.next(mut p: Play, a: App, owed: bool) -> Move {
+    if a.tick < p.until || a.tick < p.rests && (owed || a.tick < p.still) { return .None }
+    p.rests = 0
     if !p.begun { p.begun = true; return .Post([(13, 0, 0, 0)]) }
     if p.at >= p.lines.len() { return .End }
     let line = p.lines[p.at].clone()
@@ -536,7 +627,9 @@ priv fn Play.next(mut p: Play, a: App) -> Move {
     match w[0] {
         "wait" => { p.until = a.tick + (std.num.parse_u64(w[1]) ?? 0) * 1_000_000; .None }
         "say" => { p.until = a.tick; .Say(part(line, 4, line.len())) }
-        "shot" => .Shot(w[1].clone())
+        "shot" => .Shot(part(line, 5, line.len()))
+        "rest" => { p.still = a.tick + REST; p.rests = a.tick + REST_MOST; .None }
+        "fit" => .Post([spot(2, 0, "${a.w.to_u64()}", "${std.num.max(a.bare_h().to_u64(), if w.len() > 1 { std.num.parse_u64(w[1]) ?? 0 } else { 0 })}")])
         "shape" => .Shape(line.clone())
         "move" => .Post([spot(3, 0, w[1], w[2])])
         "down" => .Post([spot(3, 0, w[1], w[2]), spot(4, 0, w[1], w[2])])
@@ -546,11 +639,11 @@ priv fn Play.next(mut p: Play, a: App) -> Move {
         "right" => .Post([spot(3, 0, w[1], w[2]), spot(4, RIGHT_BUTTON, w[1], w[2]), spot(5, RIGHT_BUTTON, w[1], w[2])])
         "drag" => .Post([spot(3, 0, w[1], w[2]), spot(4, 0, w[1], w[2]), spot(3, 0, w[3], w[4]), spot(5, 0, w[3], w[4])])
         "more" => match a.spot_of(part(line, 5, line.len())) {
-            .Some(at) => { let x = "${at.0.to_i64()}"; let y = "${at.1.to_i64()}"; .Post([spot(3, 0, x, y), spot(4, RIGHT_BUTTON, x, y), spot(5, RIGHT_BUTTON, x, y)]) }
+            .Some(at) => { let x = "${at.0.to_i64()}"; let y = "${(at.1 + a.barred).to_i64()}"; .Post([spot(3, 0, x, y), spot(4, RIGHT_BUTTON, x, y), spot(5, RIGHT_BUTTON, x, y)]) }
             .None => .Lost(line)
         }
         "pick" => match a.spot_of(part(line, 5, line.len())) {
-            .Some(at) => { let x = "${at.0.to_i64()}"; let y = "${at.1.to_i64()}"; .Post([spot(3, 0, x, y), spot(4, 0, x, y), spot(5, 0, x, y)]) }
+            .Some(at) => { let x = "${at.0.to_i64()}"; let y = "${(at.1 + a.barred).to_i64()}"; .Post([spot(3, 0, x, y), spot(4, 0, x, y), spot(5, 0, x, y)]) }
             .None => .Lost(line)
         }
         "size" => .Post([spot(2, 0, w[1], w[2])])
@@ -585,7 +678,7 @@ priv fn Play.next(mut p: Play, a: App) -> Move {
 /// Where the thing with this name stands in what lies over the window.
 priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
     match a.over {
-        .Menu { x, y, items } => for i in 0..items.len() { if items[i].label.starts_with(name) { return .Some((x + 90.0, y + 23.0 + i.to_f32() * 34.0)) } }
+        .Menu { x, y, items } => { let top = y + 6.0; for k in items { if k.label.starts_with(name) { return .Some((x + 90.0, top + item_h(k) * 0.5)) }; top += item_h(k) } }
         .Form => {
             let f = a.form
             let left = (a.w - FORM_W) * 0.5
@@ -596,7 +689,7 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
                 let e = f.entries[i]
                 let at = a.form_top() + y - a.slides[Pane.Form.ix()]
                 if e.label.starts_with(name) { return .Some((if e.kind is .Tri { left + 410.0 } else { left + 60.0 }, at + if e.kind is .Tri | .Flag { 18.0 } else { 42.0 })) }
-                if f.open == .Some(i) || a.offers_shown(i) {
+                if f.open == .Some(i) {
                     let all = a.picks(e, f.query)
                     let more: f32 = if a.picks(e, "").len() > MANY { 44.0 } else { 0.0 }
                     for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 80.0, at + 67.0 + more + k.to_f32() * PICK + 15.0)) } }
@@ -613,10 +706,15 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
             for (i, sx, y, _, h) in k.view { if k.rows[i].label.starts_with(name) { return .Some((left + sx + 30.0, a.shelf_top() + y - a.slides[Pane.Shelf.ix()] + h * 0.5)) } }
         }
         .Emoji { .. } => return a.emoji_spot(name)
-        .None => for r in a.rows {
-            let .Some(m) = a.row_message(r) else { continue }
-            let .Some(k) = a.laid.get_view(m.id) else { continue }
-            for w in k.sheet.words { if w.text.starts_with(name) { return .Some((a.main_x() + w.x + 5.0, 8.0 + a.log_top() + r.y + w.y + w.h * 0.5)) } }
+        .None => {
+            // The suggestions lie over the messages.
+            let (from, to) = a.hints_seen()
+            if !a.hint_side { for i in from..to { if a.hints[i].label.starts_with(name) { return .Some((a.main_x() + a.box_x() + 60.0, a.log_top() + a.log_h - a.hints_h() + a.hint_y(i - from) + 19.0)) } } }
+            for r in a.rows {
+                let .Some(m) = a.row_message(r) else { continue }
+                let .Some(k) = a.laid.get_view(m.id) else { continue }
+                for w in k.sheet.words { if w.text.starts_with(name) { return .Some((a.main_x() + w.x + 5.0, 8.0 + a.log_top() + r.y + w.y + w.h * 0.5)) } }
+            }
         }
         _ => {}
     }

@@ -291,7 +291,7 @@ pub struct Message {
     pub poll: Option<Poll> = .None
     pub webhook: bool = false
     pub forwarded: bool = false
-    /// The command that made a bot write this.
+    /// The command that made a bot write this, as it is used: with a slash, or by its name from a menu.
     pub command: str = ""
     /// Who gave it.
     pub asker: str = ""
@@ -317,7 +317,12 @@ pub const FLAG_PARTS: u64 = 32768
 @derive(Eq, Show, std.Json)
 pub struct Choice { pub label: str = "", pub value: str = "", pub note: str = "", pub emoji: Emoji = Emoji {}, pub color: u32 = 0, pub on: bool = false }
 
-/// A button (2) or a list to choose from (3: its own choices, 5: people, 6: roles, 7: both, 8: channels).
+/// One thing in the menu behind a bot's three dots. A heading does nothing.
+@derive(Eq, Show, std.Json)
+pub struct Extra { pub label: str = "", pub note: str = "", pub id: str = "", pub url: str = "", pub emoji: Emoji = Emoji {}, pub off: bool = false, pub hot: bool = false, pub head: bool = false }
+
+/// A button (2), a list to choose from (3: its own choices, 5: people, 6: roles, 7: both, 8: channels), or a
+/// menu behind three dots (25).
 @derive(Eq, Show, std.Json)
 pub struct Knob {
     pub kind: u64 = 2
@@ -332,6 +337,9 @@ pub struct Knob {
     pub most: u64 = 1
     /// The kinds of channel a list of channels offers.
     pub kinds: Vec<u64> = []
+    /// Who or what is chosen already, in a list of people, roles or channels.
+    pub picked: Vec<str> = []
+    pub steps: Vec<Extra> = []
 }
 
 /// What bots build messages of.
@@ -345,6 +353,10 @@ pub enum Part {
     Doc(File)
     Rule { line: bool, big: bool }
     Frame { color: u32, veiled: bool, parts: Vec<Part> }
+    /// What a click on its heading shows and hides.
+    Fold { label: str, note: str, open: bool, parts: Vec<Part> }
+    /// Something newer than this program, by Discord's number for it.
+    Odd(u64)
 }
 
 /// Whether it reads as something a person wrote, not a notice such as "joined the server".

@@ -19,7 +19,7 @@ pub fn App.office(a: App) -> bool { a.prefs.skin == OFFICE }
 
 pub fn office_skin() -> Skin {
     Skin { dark: false, office: true, back: hue(0xf1f5f9), ground: hue(0xffffff), card: hue(0xffffff), raise: hue(0xebebeb), line: hue(0xe5e9ed), faint: hue(0x707070), dim: hue(0x424242), text: hue(0x242424),
-        love: hue(0xd13438), gold: hue(0xbc4b09), rose: hue(0x5b5fc7), pine: hue(0x038387), foam: hue(0x13a10e), iris: hue(0x5b5fc7), link: hue(0x5b5fc7) }
+        love: hue(0xd13438), gold: hue(0xbc4b09), rose: hue(0x5b5fc7), pine: hue(0x038387), foam: hue(0x13a10e), iris: hue(0x5b5fc7), link: hue(0x5b5fc7), lead: hue(0x5b5fc7) }
 }
 
 pub fn office_fill(s: Skin, f: Fill) -> ui.Color {

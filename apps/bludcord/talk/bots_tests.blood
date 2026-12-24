@@ -1,0 +1,478 @@
+/// Commands of bots and apps: which there are, what is written after them, who may use them. And what bots build
+/// messages and forms of.
+namespace bludcord
+
+const DRIP: str = "{\"applications\":[{\"id\":\"9\",\"name\":\"Drip\",\"icon\":\"abc\",\"bot_id\":\"8\"},{\"id\":\"7\",\"name\":\"Wordle\",\"bot_id\":\"6\"}],\"application_commands\":[{\"id\":\"1\",\"application_id\":\"9\",\"version\":\"3\",\"type\":1,\"name\":\"frag\",\"name_default\":\"ask\",\"description\":\"Asks around\",\"options\":[{\"type\":3,\"name\":\"was\",\"name_default\":\"what\",\"required\":true,\"max_length\":20},{\"type\":4,\"name\":\"times\",\"min_value\":1,\"max_value\":5},{\"type\":6,\"name\":\"who\"},{\"type\":3,\"name\":\"how\",\"choices\":[{\"name\":\"Loud\",\"value\":\"l\"},{\"name\":\"Quiet\",\"value\":\"q\"}]},{\"type\":5,\"name\":\"now\"}]},{\"id\":\"2\",\"application_id\":\"9\",\"type\":3,\"name\":\"Keep\"},{\"id\":\"3\",\"application_id\":\"7\",\"type\":4,\"handler\":2,\"name\":\"play\"},{\"id\":\"4\",\"application_id\":\"9\",\"type\":1,\"name\":\"ban\",\"default_member_permissions\":\"4\"},{\"id\":\"5\",\"application_id\":\"9\",\"type\":1,\"name\":\"ping\"}]}"
+
+priv fn drip() -> Vec<Command> { let d = doc_of(DRIP); commands_of(d.root()) }
+
+/// Someone in a server whose bots may be used, with the commands there.
+priv fn asker() -> App {
+    let a = App { now: NOW, w: 1240.0, h: 800.0 }
+    a.store = ready()
+    a.signed = true
+    a.place = 100
+    a.open = 201
+    let _ = a.store.guilds.modify(100) { mut g => for r in mut g.roles { r.perms |= USE_COMMANDS } }
+    a.store.logs.insert(201, Log { msgs: [], top: true, tail: true })
+    a.took_commands(100, drip())
+    a.took_commands(OWN_COMMANDS, [])
+    a.wishes.clear()
+    a
+}
+
+/// What was sent to bots since the last time, as text.
+priv fn sent(mut a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in a.wishes { match w { .Mail(j) | .Ask(j) => if j.path == "/interactions" { out.push(j.body.clone()) }, _ => {} } }
+    a.wishes.clear()
+    out
+}
+
+priv fn type_in(mut a: App, text: str) { a.edit = Edit.of(text); a.suggest() }
+
+test "a command goes by its own name and is shown in the user's language" {
+    let all = drip()
+    assert all[0].name() == "ask" && all[0].shown() == "frag" && all[0].sign() == "/frag"
+    assert all[0].options[0].name == "what" && all[0].options[0].shown == "was"
+    assert all[0].options[1].low == .Some(1.0) && all[0].options[1].high == .Some(5.0) && all[0].options[0].long == 20
+    assert all[1].sign() == "Keep" && all[2].kind == 4 && all[2].app_name == "Wordle"
+    let data = doc_of(command_data(all[0], "", [], 0))
+    assert jstr(data.root(), "name") == "ask"
+}
+
+priv fn parted(c: Command, text: str) -> str { std.text.join(["${c.options[s.opt].name}=${std.text.trim(part(text, s.from, s.to))}" for s in spans_of(c, text, 0)], "|") }
+
+test "what is written after a command is parted among its options" {
+    let c = drip()[0].clone()
+    assert parted(c, "was:where is it times:3") == "what=where is it|times=3"
+    assert parted(c, "times: 3 what: a b c ") == "times=3|what=a b c"
+    // Without a name it is for what has to be told; an unknown name is only text.
+    assert parted(c, "hello there times:2") == "what=hello there|times=2"
+    assert parted(c, "see http://x.y at:noon") == "what=see http://x.y at:noon"
+    assert parted(c, "WHAT:Loud") == "what=Loud"
+    assert parted(c, "") == ""
+}
+
+test "a command that was told everything in the box runs at once" {
+    let a = asker()
+    type_in(mut a, "/frag was:where is it times:3 who:@Annie how:quiet now:yes")
+    assert a.hints.len() == 1 && a.hints[0].run == 1
+    a.take_hint(0)
+    assert a.over is .None && a.edit.text == ""
+    let all = sent(mut a)
+    assert all.len() == 1
+    let d = doc_of(all[0])
+    let .Some(data) = jget(d.root(), "data") else { assert false; return }
+    let .Some(o) = jget(data, "options") else { assert false; return }
+    assert std.json.DocNode.encode(o) == "[{\"type\":3,\"name\":\"what\",\"value\":\"where is it\"},{\"type\":4,\"name\":\"times\",\"value\":3},{\"type\":6,\"name\":\"who\",\"value\":\"2\"},{\"type\":3,\"name\":\"how\",\"value\":\"q\"},{\"type\":5,\"name\":\"now\",\"value\":true}]"
+}
+
+test "what is missing or wrong is said, and stays in the box" {
+    let a = asker()
+    // The whole name with its slash, sent as Discord's own program takes it.
+    type_in(mut a, "/ask times:3 now:no ")
+    a.take_hint(a.hint_at)
+    assert a.over is .None && sent(mut a).len() == 0 && a.edit.text == "/ask times:3 now:no was:" && a.toasts.len() == 0
+    a.edit.write("x")
+    a.suggest()
+    a.take_hint(a.hint_at)
+    assert sent(mut a).len() == 1 && a.edit.text == ""
+    for (text, wrong, at) in [("/ask what:x times:9", "“times” has to be 5 or less", 19u64), ("/ask what:x times:0 now:yes ", "“times” has to be 1 or more", 19u64), ("/ask what:x times:many", "“times” has to be a whole number", 22u64), ("/ask what:123456789012345678901", "“was” is too long by 1", 31u64), ("/ask what:x who:@nobody", "“who”: nothing here is called “@nobody”", 23u64)] {
+        a.toasts.clear()
+        type_in(mut a, text)
+        a.send()
+        // The caret is at the end of what is wrong.
+        assert a.over is .None && sent(mut a).len() == 0 && a.edit.text == text && a.edit.at == at
+        assert a.toasts.len() == 1 && a.toasts[0].text == wrong
+    }
+}
+
+test "a word after a command that takes none is only a message" {
+    let a = asker()
+    assert a.written() is .None
+    a.edit = Edit.of("/ping pong")
+    let .Some(t) = a.written() else { assert false; return }
+    assert t.c.name() == "ping" && t.rest == "pong" && t.c.options.len() == 0
+    a.edit = Edit.of("/pinging")
+    assert a.written() is .None
+}
+
+test "tab goes through a command's options, and runs nothing" {
+    let a = asker()
+    type_in(mut a, "/fr")
+    assert a.fill_out() && a.edit.text == "/frag was:"
+    assert a.hints[0].note.contains("Tab: (times)") && a.hint_head == "was  ·  up to 20 characters"
+    a.edit.write("a b")
+    a.suggest()
+    assert a.fill_out() && a.edit.text == "/frag was:a b times:" && a.hint_head == "times  ·  1 to 5"
+    // The start of a name is completed, but never what may be text.
+    a.edit.write("3 no")
+    a.suggest()
+    assert a.fill_out() && a.edit.text == "/frag was:a b times:3 now:"
+    type_in(mut a, "/frag was:a no")
+    assert a.fill_out() && a.edit.text == "/frag was:a no times:"
+    type_in(mut a, "/pi")
+    assert a.fill_out() && a.edit.text == "/ping "
+    assert a.fill_out() && a.edit.text == "/ping " && sent(mut a).len() == 0
+}
+
+test "an option's choices are there while it is written" {
+    provide { Meter.Fixed } {
+        let a = asker()
+        type_in(mut a, "/ask what:x how:")
+        assert [h.label.clone() for h in a.hints] == ["Loud", "Quiet"] && a.hint_head == "how"
+        let _ = a.box_key(.Down, ui.Mods {})
+        let _ = a.box_key(.Enter, ui.Mods {})
+        assert a.edit.text == "/ask what:x how:Quiet " && a.hints.len() == 1 && a.hints[0].run == 1
+        for c in ["n", "o", "w", ":"] { a.edit.write(c); a.suggest() }
+        assert [h.label.clone() for h in a.hints] == ["Yes", "No"]
+        a.edit.write("n")
+        a.suggest()
+        assert a.hints[0].label == "No"
+        let _ = a.box_key(.Tab, ui.Mods {})
+        for c in ["w", "h", "o", ":", "a", "n", "n"] { a.edit.write(c); a.suggest() }
+        assert a.hints[0].label == "@Annie" && a.hints[0].user == 2
+        let _ = a.box_key(.Enter, ui.Mods {})
+        assert sent(mut a).len() == 0
+        let _ = a.box_key(.Enter, ui.Mods {})
+        let all = sent(mut a)
+        assert all.len() == 1 && all[0].contains("{\"type\":6,\"name\":\"who\",\"value\":\"2\"},{\"type\":3,\"name\":\"how\",\"value\":\"q\"},{\"type\":5,\"name\":\"now\",\"value\":false}")
+        // What was written whole needs no choosing, and Escape leaves the command.
+        type_in(mut a, "/ask what:x how:loud")
+        assert a.hints[0].run == 1
+        type_in(mut a, "/ask what:x how:")
+        let _ = a.update(.Close)
+        assert a.hints.len() == 1 && a.hints[0].run == 1
+    }
+}
+
+const FINDER: str = "{\"applications\":[{\"id\":\"9\",\"name\":\"Drip\"}],\"application_commands\":[{\"id\":\"60\",\"application_id\":\"9\",\"type\":1,\"name\":\"song\",\"options\":[{\"type\":3,\"name\":\"title\",\"required\":true,\"autocomplete\":true},{\"type\":11,\"name\":\"cover\",\"required\":true},{\"type\":4,\"name\":\"year\"}]}]}"
+
+test "a bot's suggestions and a file are chosen in the box" {
+    let a = asker()
+    let d = doc_of(FINDER)
+    a.took_commands(100, commands_of(d.root()))
+    type_in(mut a, "/so")
+    a.take_hint(0)
+    assert a.edit.text == "/song title:" && a.slash.ask.due != 0
+    a.edit.write("bl")
+    a.suggest()
+    a.ask_offers()
+    let all = sent(mut a)
+    assert all.len() == 1 && all[0].contains("{\"type\":3,\"name\":\"title\",\"value\":\"bl\",\"focused\":true}")
+    // Asked once for the same text; an answer to something older is let go.
+    assert a.slash.ask.due == 0
+    a.offered("0", [Choice { label: "Old", value: "o" }])
+    assert a.slash.ask.found.len() == 0
+    let nonce = a.slash.ask.nonce.clone()
+    a.offered(nonce, [Choice { label: "Blue: a song", value: "id-1" }, Choice { label: "Black", value: "id-2" }])
+    assert [h.label.clone() for h in a.hints] == ["Blue: a song", "Black"] && a.slash.ask.due == 0
+    a.take_hint(0)
+    assert a.edit.text == "/song title:Blue: a song cover:" && a.hints[0].label == "Choose a file"
+    a.wishes.clear()
+    a.take_hint(0)
+    assert a.wishes.len() == 1 && a.wishes[0] is .PickFiles
+    a.hear(.Picked { paths: ["/tmp/a cover.png"] })
+    assert a.edit.text == "/song title:Blue: a song cover:a cover.png " && a.files.len() == 0
+    a.wishes.clear()
+    a.send()
+    let sent_files: Vec<str> = []
+    for w in a.wishes { if w is .Mail(j) { sent_files = j.files.clone() } }
+    let done = sent(mut a)
+    assert sent_files == ["/tmp/a cover.png"] && done.len() == 1
+    assert done[0].contains("\"value\":\"id-1\"") && done[0].contains("{\"type\":11,\"name\":\"cover\",\"value\":\"0\"}")
+    // Nothing of it is left for the next message.
+    assert a.slash.told.len() == 0 && a.edit.text == ""
+}
+
+/// A second bot with a command of the same name, that wants to be told something else.
+priv fn rivals() -> App {
+    let a = asker()
+    let all = drip()
+    let d = doc_of("{\"applications\":[{\"id\":\"40\",\"name\":\"Zed\"}],\"application_commands\":[{\"id\":\"41\",\"application_id\":\"40\",\"type\":1,\"name\":\"ping\",\"options\":[{\"type\":3,\"name\":\"whom\",\"required\":true}]}]}")
+    for c in commands_of(d.root()) { all.push(c.clone()) }
+    a.took_commands(100, all)
+    a
+}
+
+test "two bots with the same command are both there, and the chosen one stays chosen" {
+    provide { Meter.Fixed } {
+        let a = rivals()
+        type_in(mut a, "/ping")
+        assert [h.run for h in a.hints] == [5, 41]
+        assert a.hints[0].note.contains("Drip") && a.hints[1].note.contains("Zed")
+        let _ = a.box_key(.Down, ui.Mods {})
+        assert a.hint_at == 1
+        // Neither Tab nor writing on goes back to the other one.
+        let _ = a.box_key(.Tab, ui.Mods {})
+        assert a.edit.text == "/ping whom:" && a.hints[a.hint_at].run == 41
+        a.edit.write("Ana")
+        a.suggest()
+        assert a.hints[a.hint_at].run == 41 && a.hint_head == "whom"
+        a.send()
+        let all = sent(mut a)
+        assert all.len() == 1 && all[0].contains("\"application_id\":\"40\"") && all[0].contains("\"value\":\"Ana\"")
+        // The next time it starts from the top again.
+        type_in(mut a, "/ping")
+        assert a.hint_at == 0
+        // A message that names one of them means that one.
+        a.act(0, .Slash { id: 41, name: "ping" })
+        assert a.hints[a.hint_at].run == 41
+    }
+}
+
+const PLAYING: str = "{\"application_id\":\"7\",\"launch_id\":\"70\",\"composite_instance_id\":\"i-70-gc-100-201\",\"location\":{\"id\":\"gc-100-201\",\"kind\":\"gc\",\"channel_id\":\"201\",\"guild_id\":\"100\"},\"participants\":[{\"user_id\":\"1\",\"session_id\":\"WHO\"},{\"user_id\":\"2\",\"session_id\":\"other\"}]}"
+
+priv fn sessions(all: str) -> Event { ev("SESSIONS_REPLACE", all, 1) }
+priv fn stages(mut a: App) -> u64 { let n: u64 = 0; for w in a.wishes { if w is .Stage { app, channel, .. } { assert app == 7 && channel == 201; n += 1 } }; a.wishes.clear(); n }
+priv fn mailed(mut a: App) -> Vec<(str, str)> { let out: Vec<(str, str)> = []; for w in a.wishes { if w is .Mail(j) { out.push((j.path.clone(), j.body.clone())) } }; a.wishes.clear(); out }
+
+test "an activity that an app begins is handed to a window of its own" {
+    let a = asker()
+    a.session = "here"
+    a.sessions = ["here", "phone"]
+    // The command only asks; whether something begins is for Discord to say.
+    type_in(mut a, "/play")
+    a.take_hint(0)
+    assert sent(mut a)[0].contains("\"type\":4,\"options\":[]") && a.edit.text == ""
+    // That the user plays somewhere else is nothing to open a window for.
+    a.hear(.Event(ev("EMBEDDED_ACTIVITY_UPDATE_V2", PLAYING.replace("WHO", "phone"), 1)))
+    assert stages(mut a) == 0
+    a.hear(.Event(ev("EMBEDDED_ACTIVITY_UPDATE_V2", PLAYING.replace("WHO", "here"), 1)))
+    assert stages(mut a) == 1 && a.game.step == .Opening
+    // Someone else joins.
+    a.hear(.Event(ev("EMBEDDED_ACTIVITY_UPDATE_V2", PLAYING.replace("WHO", "here"), 1)))
+    assert stages(mut a) == 0
+    // A phone that comes along is not the window.
+    a.hear(.Event(sessions("[{\"session_id\":\"here\",\"client_info\":{\"client\":\"web\"}},{\"session_id\":\"tablet\",\"client_info\":{\"client\":\"mobile\"}}]")))
+    assert a.game.step == .Opening
+    a.hear(.Event(sessions("[{\"session_id\":\"here\",\"client_info\":{\"client\":\"web\"}},{\"session_id\":\"win\",\"client_info\":{\"client\":\"web\"}}]")))
+    assert a.game.step == .Joining && a.game.window == "win"
+    a.game_tick()
+    assert mailed(mut a).len() == 0
+    a.now += 3_000
+    a.game_tick()
+    let all = mailed(mut a)
+    assert all.len() == 2 && all[0].0 == "/activities/201/7" && all[0].1 == "{\"session_id\":\"win\",\"guild_id\":\"100\"}"
+    assert all[1].0 == "/applications/7/activities/gc-100-201/instances/70/leave" && all[1].1 == "{\"session_id\":\"here\"}"
+    // What was said before that is not another beginning, but a press on the button later is.
+    a.hear(.Event(ev("EMBEDDED_ACTIVITY_UPDATE_V2", PLAYING.replace("WHO", "here"), 1)))
+    assert stages(mut a) == 0
+    a.now += 60_000
+    a.hear(.Event(ev("EMBEDDED_ACTIVITY_UPDATE_V2", PLAYING.replace("WHO", "here"), 1)))
+    assert stages(mut a) == 1
+    // The window is closed before it was ready.
+    a.hear(.StageDark)
+    assert a.game.step == .Off && mailed(mut a).len() == 1
+    assert a.activity_of(7) is .Some(_) && a.activity_of(9) is .None
+    assert bot_trouble(13) != bot_trouble(2)
+}
+
+priv fn offered_here(a: App, name: str) -> bool { let hit = false; a.each_command { c => if c.name() == name { hit = true } }; hit }
+priv fn gated(gate: Gate, app_gate: Gate) -> Command { let c = drip()[0].clone(); c.gate = gate.clone(); c.app_gate = app_gate.clone(); c }
+
+test "only what may be used is offered" {
+    let a = asker()
+    // It takes the right to ban, which someone without roles has not.
+    assert offered_here(a, "ask") && !offered_here(a, "ban")
+    let ask = drip()[0].clone()
+    assert !a.stand_here().allows(gated(Gate { user: .Some(false) }, Gate {}))
+    assert !a.stand_here().allows(gated(Gate { roles: [(100, false)] }, Gate {}))
+    assert !a.stand_here().allows(gated(Gate {}, Gate { roles: [(100, false)] }))
+    // What is said of the command itself counts more than what is said of the app, and one channel more than all.
+    assert a.stand_here().allows(gated(Gate { user: .Some(true) }, Gate { roles: [(100, false)] }))
+    assert a.stand_here().allows(gated(Gate { rooms: [(99, false), (201, true)] }, Gate {}))
+    assert !a.stand_here().allows(gated(Gate { rooms: [(99, false)] }, Gate {}))
+    assert !a.stand_here().allows(gated(Gate {}, Gate { rooms: [(201, false)] }))
+    assert !a.stand_here().allows(Command { adult: true, ..ask.clone() }) && !a.stand_here().allows(Command { places: [1, 2], ..ask.clone() })
+    // Being let use it by the command's own rule stands above the rights it would take.
+    assert a.stand_here().allows(Command { takes: .Some(4), gate: Gate { user: .Some(true) }, ..ask.clone() })
+    assert !a.stand_here().allows(Command { takes: .Some(0), ..ask.clone() })
+    let _ = a.store.guilds.modify(100) { mut g => for r in mut g.roles { r.perms = 68608 } }
+    assert !offered_here(a, "ask")
+    let _ = a.store.guilds.modify(100) { mut g => for r in mut g.roles { r.perms = ADMIN } }
+    assert offered_here(a, "ask") && offered_here(a, "ban")
+}
+
+test "commands of the user's own apps are there too, none of them twice" {
+    let a = asker()
+    let d = doc_of("{\"applications\":[{\"id\":\"5\",\"name\":\"Mine\"}],\"application_commands\":[{\"id\":\"5\",\"application_id\":\"9\",\"type\":1,\"name\":\"ping\"},{\"id\":\"50\",\"application_id\":\"5\",\"type\":1,\"name\":\"note\",\"contexts\":[0,2]}]}")
+    a.took_commands(OWN_COMMANDS, commands_of(d.root()))
+    let names: Vec<str> = []
+    a.each_command { c => names.push(c.name()) }
+    names.sort()
+    assert names == ["Keep", "ask", "note", "ping", "play"]
+    // In a conversation with a person it is another place than with the bot.
+    a.open = 300
+    a.took_commands(300, [])
+    names.clear()
+    a.each_command { c => names.push(c.name()) }
+    names.sort()
+    assert names == ["note", "ping"]
+}
+
+priv fn paths(mut a: App) -> Vec<str> { let out: Vec<str> = []; for w in a.wishes { if w is .Ask(j) { out.push(j.path.clone()) } }; a.wishes.clear(); out }
+
+test "both lists of commands are asked for once, and the server's again when it changed" {
+    let a = asker()
+    a.commands.clear()
+    a.learn_commands()
+    a.learn_commands()
+    assert paths(mut a) == ["/guilds/100/application-command-index", "/users/@me/application-command-index"]
+    a.hear(.Event(ev("GUILD_APPLICATION_COMMAND_INDEX_UPDATE", "{\"guild_id\":\"100\"}", 1)))
+    a.learn_commands()
+    assert paths(mut a) == ["/guilds/100/application-command-index"]
+}
+
+test "a name in a message puts its command into the box" {
+    let a = asker()
+    a.act(0, .Slash { id: 1, name: "ask" })
+    assert a.edit.text == "/frag was:" && a.hints.len() == 1 && a.hints[0].run == 1
+    let b = read_mark("try </ask:1>")
+    assert b[0].spans[1].bit == .Command { name: "ask", id: 1 }
+}
+
+test "a bot is asked what fits with what else is told, and not with what is wrong" {
+    let all: Vec<Entry> = [Entry { key: "what", tag: 3, text: "dri" }, Entry { key: "times", tag: 4, text: "many" }, Entry { key: "how", tag: 3, chosen: ["q"], kind: .Pick }]
+    let (options, _) = told_options(all, "what")
+    assert options == "{\"type\":3,\"name\":\"what\",\"value\":\"dri\",\"focused\":true},{\"type\":3,\"name\":\"how\",\"value\":\"q\"}"
+}
+
+// ---- what bots build messages of ----
+
+const BUILT: str = "{\"id\":\"6000\",\"channel_id\":\"201\",\"type\":0,\"content\":\"\",\"flags\":32768,\"application_id\":\"9\",\"timestamp\":\"2026-01-02T03:04:05.678000+00:00\",\"author\":{\"id\":\"8\",\"username\":\"drip\",\"bot\":true},\"interaction_metadata\":{\"id\":\"1\",\"type\":2,\"name\":\"ask\",\"user\":{\"id\":\"2\",\"username\":\"ana\",\"global_name\":\"Ana\"}},\"components\":[{\"type\":17,\"components\":[{\"type\":24,\"items\":[{\"label\":\"Rules\",\"description\":\"Read these\",\"components\":[{\"type\":10,\"content\":\"Be kind\"},{\"type\":9,\"components\":[{\"type\":10,\"content\":\"x\"}],\"accessory\":{\"type\":2,\"style\":1,\"label\":\"Agree\",\"custom_id\":\"yes\"}}]},{\"label\":\"More\",\"expanded\":true,\"components\":[{\"type\":10,\"content\":\"There is more\"}]}]}]},{\"type\":1,\"components\":[{\"type\":2,\"style\":4,\"label\":\"Stop\",\"custom_id\":\"stop\"},{\"type\":25,\"groups\":[{\"label\":\"Here\",\"components\":[{\"type\":26,\"custom_id\":\"pin\",\"label\":\"Pin it\",\"description\":\"For all\"},{\"type\":26,\"custom_id\":\"bin\",\"label\":\"Bin it\",\"style\":2,\"disabled\":true}]},{\"components\":[{\"type\":26,\"style\":3,\"url\":\"https://x.y\",\"label\":\"Help\"}]}]}]},{\"type\":77},{\"type\":1,\"components\":[{\"type\":5,\"custom_id\":\"who\",\"default_values\":[{\"id\":\"2\",\"type\":\"user\"}]}]}]}"
+
+priv fn words_on(k: Sheet) -> str { std.text.join([w.text.clone() for w in k.words], " ") }
+
+priv fn built(a: App, mut c: Widths) -> Sheet needs { Meter } { lay_message(a.store, Scene { guild: 100 }, mut c, a.find_message(6000), 700.0, Top {}) }
+
+test "what folds is shut until it is opened, and stays open when the bot changes the message" {
+    provide { Meter.Fixed } {
+        let a = asker()
+        a.hear(.Event(ev("MESSAGE_CREATE", BUILT, 1)))
+        let c = Widths {}
+        let shut = built(a, mut c)
+        let text = words_on(shut)
+        assert text.contains("Rules") && !text.contains("Be kind") && text.contains("There is more") && text.contains("Ana used /ask")
+        assert text.contains("does not know") && text.contains("Annie")
+        // Buttons are counted the same whether what they stand in is open or not.
+        assert [s.act.clone() for s in shut.spots if s.act is .Press { .. }] == [.Press { n: 1 }, .Press { n: 2 }, .Press { n: 3 }]
+        assert [s.act.clone() for s in shut.spots if s.act is .Fold { .. }] == [.Fold { n: 0 }, .Fold { n: 1 }]
+        a.act(6000, .Fold { n: 0 })
+        let open = built(a, mut c)
+        assert words_on(open).contains("Be kind") && words_on(open).contains("There is more") && open.h > shut.h
+        assert [s.act.clone() for s in open.spots if s.act is .Press { .. }].len() == 4
+        a.hear(.Event(ev("MESSAGE_UPDATE", BUILT, 1)))
+        assert words_on(built(a, mut c)).contains("Be kind")
+        a.act(6000, .Fold { n: 1 })
+        assert !words_on(built(a, mut c)).contains("There is more")
+    }
+}
+
+test "the menu behind three dots" {
+    let a = asker()
+    a.hear(.Event(ev("MESSAGE_CREATE", BUILT, 1)))
+    a.wishes.clear()
+    a.press(6000, 2)
+    let .Menu { items, .. } = a.over else { assert false; return }
+    assert [i.label.clone() for i in items] == ["Here", "Pin it", "Bin it", "Help"]
+    assert items[0].head && items[1].note == "For all" && items[2].hot && items[2].off && menu_h(items) == 12.0 + 28.0 + 46.0 + 34.0 + 34.0
+    a.take_step(6000, 2, 2)
+    assert sent(mut a).len() == 0
+    a.take_step(6000, 2, 1)
+    let all = sent(mut a)
+    assert all.len() == 1 && all[0].contains("{\"component_type\":26,\"custom_id\":\"pin\"}") && all[0].contains("\"message_id\":\"6000\"")
+    a.take_step(6000, 2, 3)
+    assert a.wishes.len() == 1 && a.wishes[0] is .Browse(_)
+}
+
+test "a list tells who is chosen already, and finds people the server knows" {
+    let a = asker()
+    a.hear(.Event(ev("MESSAGE_CREATE", BUILT, 1)))
+    a.wishes.clear()
+    a.press(6000, 3)
+    assert a.over is .Shelf && a.shelf.picked == ["2"]
+    a.seek_shelf("bea")
+    assert a.shelf.view.len() == 0
+    let asked = false
+    for w in a.wishes { if w is .Say(t) { asked = asked || t.contains("bea") } }
+    assert asked
+    a.hear(.Event(ev("GUILD_MEMBERS_CHUNK", "{\"guild_id\":\"100\",\"members\":[{\"user\":{\"id\":\"44\",\"username\":\"beatrix\"},\"roles\":[]}],\"chunk_index\":0,\"chunk_count\":1}", 1)))
+    assert a.shelf.rows.len() == 1 && a.shelf.rows[0].value == "44"
+}
+
+// ---- forms ----
+
+const ASKED: str = "{\"id\":\"950\",\"channel_id\":\"201\",\"application\":{\"id\":\"9\",\"name\":\"Drip\"},\"custom_id\":\"f\",\"title\":\"T\",\"components\":[{\"type\":18,\"label\":\"Proof\",\"component\":{\"type\":19,\"custom_id\":\"p\",\"max_values\":2,\"file_types\":[\"image\",\".pdf\"]}},{\"type\":18,\"label\":\"Colour\",\"component\":{\"type\":28,\"custom_id\":\"c\",\"required\":false,\"default\":65280}},{\"type\":18,\"label\":\"Short\",\"component\":{\"type\":4,\"custom_id\":\"s\",\"style\":1,\"min_length\":3}},{\"type\":18,\"label\":\"New\",\"component\":{\"type\":99,\"custom_id\":\"n\"}}]}"
+
+test "a bot's form takes files and a colour, and says what is wrong first" {
+    let a = asker()
+    let d = doc_of(ASKED)
+    a.open_modal(modal_of(d.root()))
+    assert a.form.note.contains("Drip") && a.form.entries.len() == 4 && a.form.entries[3].kind is .Note
+    assert a.form.entries[1].text == "#00ff00"
+    a.submit()
+    assert a.form.wrong == "“Proof” is still empty"
+    a.form.picking = 0
+    a.hand_in(["/tmp/a.exe"])
+    assert a.form.entries[0].chosen.len() == 0 && a.form.wrong.contains("a.exe")
+    a.hand_in(["/tmp/a.png", "/tmp/b.PDF", "/tmp/c.png"])
+    assert a.form.entries[0].chosen == ["/tmp/a.png", "/tmp/b.PDF"] && a.form.wrong.contains("2 files")
+    a.form.entries[2].text = "ab"
+    a.submit()
+    assert a.form.wrong == "“Short” takes 3 characters or more"
+    a.form.entries[2].text = "abc"
+    a.submit()
+    assert a.form.wrong == "" && a.form.busy
+    let body = ""
+    let files: Vec<str> = []
+    for w in a.wishes { if w is .Mail(j) { body = j.body.clone(); files = j.files.clone(); assert j.arts.len() == 0 } }
+    assert files == ["/tmp/a.png", "/tmp/b.PDF"]
+    assert body.contains("{\"type\":18,\"component\":{\"type\":19,\"custom_id\":\"p\",\"values\":[\"0\",\"1\"]}}")
+    assert body.contains("\"attachments\":[{\"id\":\"0\",\"filename\":\"a.png\"},{\"id\":\"1\",\"filename\":\"b.PDF\"}]")
+    assert body.contains("\"custom_id\":\"c\",\"value\":65280") && !body.contains("\"type\":99")
+}
+
+test "the arrow keys choose in an open list of a form" {
+    let a = asker()
+    let d = doc_of("{\"id\":\"950\",\"channel_id\":\"201\",\"custom_id\":\"f\",\"title\":\"T\",\"components\":[{\"type\":18,\"label\":\"Which\",\"component\":{\"type\":3,\"custom_id\":\"w\",\"options\":[{\"label\":\"A\",\"value\":\"a\"},{\"label\":\"B\",\"value\":\"b\"},{\"label\":\"C\",\"value\":\"c\"}]}}]}")
+    a.open_modal(modal_of(d.root()))
+    a.step_form(1)
+    assert a.form.at == 0
+    a.unfold(0)
+    a.step_form(-1)
+    assert a.form.at == 2
+    a.step_form(-1)
+    a.form_enter()
+    assert a.form.entries[0].chosen == ["b"] && a.form.open is .None && a.over is .Form
+}
+
+test "a colour that was left out is nothing" {
+    let a = asker()
+    let d = doc_of("{\"id\":\"950\",\"channel_id\":\"201\",\"custom_id\":\"f\",\"title\":\"T\",\"components\":[{\"type\":18,\"label\":\"Colour\",\"component\":{\"type\":28,\"custom_id\":\"c\",\"required\":false}}]}")
+    a.open_modal(modal_of(d.root()))
+    a.submit()
+    assert sent(mut a)[0].contains("\"custom_id\":\"c\",\"value\":null")
+}
+
+test "a bot's main button never looks like the one to beware of" {
+    for n in 0..SKINS.len() {
+        let s = skin_of(n.to_u8())
+        let (x, y) = (s.fill(.Push(1)), s.fill(.Push(4)))
+        assert std.f32.abs(x.r - y.r) + std.f32.abs(x.g - y.g) + std.f32.abs(x.b - y.b) > 0.15
+    }
+}
+
+test "a button kept by an older version is still read" {
+    let k: Knob = std.json.decode("{\"kind\":2,\"style\":1,\"label\":\"Go\",\"emoji\":{\"id\":0,\"name\":\"\",\"animated\":false,\"shut\":false,\"managed\":false},\"id\":\"go\",\"url\":\"\",\"off\":false,\"choices\":[],\"least\":1,\"most\":1,\"kinds\":[]}") catch { _ => Knob {} }
+    assert k.id == "go" && k.steps.len() == 0
+}
+
+test "a file dropped on a bot's form goes to the field that takes files" {
+    let a = asker()
+    let d = doc_of(ASKED)
+    a.open_modal(modal_of(d.root()))
+    a.hear(.Dropped { paths: ["/tmp/a.png", "/tmp/b.pdf"] })
+    assert a.form.entries[0].chosen == ["/tmp/a.png", "/tmp/b.pdf"] && a.form.wrong == ""
+}

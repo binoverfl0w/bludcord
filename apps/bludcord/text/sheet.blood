@@ -111,7 +111,7 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
     if m.reply is .Some(q) && !said { reply_line(s, g, mut c, m, q, mut out, y, left, right); y += 22.0 }
     else if m.command != "" {
         out.pics.push(Shown { x: left, y: y + 1.0, w: 15.0, h: 15.0, what: .Icon(.Slash), ink: .Faint })
-        out.words.push(Word { x: left + 20.0, y, w: right - left, h: 17.0, text: if m.asker != "" { "${m.asker} used /${m.command}" } else { "/${m.command}" }, size: 12.0, ink: .Dim })
+        out.words.push(Word { x: left + 20.0, y, w: right - left, h: 17.0, text: if m.asker != "" { "${m.asker} used ${m.command}" } else { m.command.clone() }, size: 12.0, ink: .Dim })
         y += 22.0
     }
     // What stands left of the words may reach further down than they do.
@@ -419,7 +419,7 @@ pub fn flat_text(s: Store, guild: u64, text: str) -> str {
                 .Emoji(e) => out.push(if e.id == 0 { e.name.clone() } else { ":${e.name}:" })
                 .Time { at, .. } => out.push(date_of(at, 0))
                 .Everyone(n) => out.push(n)
-                .Command(n) => out.push("/$n")
+                .Command { name, .. } => out.push("/$name")
             }
         }
     }

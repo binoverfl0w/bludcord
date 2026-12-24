@@ -120,7 +120,14 @@ priv fn gather(a: App, mut n: Needs) {
         }
         for h in a.hit_sheets { for w in h.words { if w.size > 0.0 { n.text(w.text) } } }
         n.text(shown_text(a.edit))
-        for h in a.hints { if h.user != 0 { n.user(a, h.user) }; n.text(h.label); n.text(h.note) }
+        n.text(a.hint_head)
+        let (from, to) = a.hints_seen()
+        for i in from..to {
+            let h = a.hints[i]
+            if h.user != 0 { n.user(a, h.user) }
+            if h.pic is .Some(p) { n.pics.push(p.clone()) }
+            n.text(h.label); n.text(h.note)
+        }
         if a.is_forum() { for p in a.posts { n.user(a, p.who); n.text(p.first); n.text(a.store.title(p.channel)) } }
     } else if a.place == 0 { for id in a.friends() { n.user(a, id) } }
     for t in a.toasts { n.text(t.text) }
@@ -159,11 +166,11 @@ priv fn gather(a: App, mut n: Needs) {
                 n.text(e.label); n.text(e.hint)
                 if e.kind is .Tall { n.text(shown_text(e.edit)) }
                 for c in e.chosen { n.text(a.pick_name(e, c)) }
-                if a.form.open == .Some(i) || e.offers { for c in a.picks(e, a.form.query) { n.text(c.label); n.text(c.note); if c.emoji.name != "" { n.pics.push(emoji_pic(c.emoji, 26.0, n.g)) } } }
+                if a.form.open == .Some(i) { for c in a.picks(e, a.form.query) { n.text(c.label); n.text(c.note); if c.emoji.name != "" { n.pics.push(emoji_pic(c.emoji, 26.0, n.g)) } } }
             }
         }
         .Ask { title, text, .. } => { n.text(title); n.text(text) }
-        .Menu { items, .. } => for i in items { n.text(i.label) }
+        .Menu { items, .. } => for i in items { n.text(i.label); n.text(i.note); if i.emoji.name != "" { n.pics.push(emoji_pic(i.emoji, 18.0, n.g)) } }
         _ => {}
     }
     if a.looking() is .Some(look) { n.pics.push(view_pic(a, look.0[look.1])) }

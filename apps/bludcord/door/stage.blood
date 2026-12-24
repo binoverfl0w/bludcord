@@ -1,0 +1,174 @@
+/// Activities, such as a game that comes with an app. Only Discord's own page can hold one, so it is
+/// opened in a browser window without tabs. The person is signed in here already, and so they are
+/// there: the window is told the token over the pipe that only it and this program hold. It is a
+/// private window, so nothing of that is written to the disk, and it ends with this program. The page
+/// is opened where the activity runs; `talk/games.blood` then puts its connection into it.
+///
+/// Nobody wants a second Discord beside this one, so a curtain hangs before the page from the start:
+/// only the game is seen, over the whole window, and what Discord has to ask before it may begin.
+namespace bludcord
+
+/// What is to be shown.
+pub enum Bill { Open { app: u64, guild: u64, channel: u64, name: str }, Shut }
+
+/// The number of the question whether the page is signed in.
+const IS_IN: u64 = 600_000
+const STAGE_PATIENCE: u64 = 30_000_000_000
+/// How long the game may take to show up in the page.
+const GAME_WAIT: u64 = 30_000_000_000
+/// How often in a row the game must be found missing until it counts as over.
+const GAME_GONE: u64 = 4
+
+/// Shows one activity at a time; another takes the place of the one before. When the program ends it
+/// says on `dark` that no window is left.
+pub fn stage_worker(site: Site, home: Home, key: std.sync.Shared<std.sync.Mutex<Pass>>, shows: std.sync.Channel<Bill>, dark: std.sync.Channel<bool>, news: std.sync.Channel<News>) needs {
+    std.sys.Fs, std.sys.Clock, desk.Desk, desk.Native,
+} {
+    let next: Option<Bill> = .None
+    loop {
+        let want: Bill = .Shut
+        if next is .Some(n) { want = n.clone() } else { want = shows.recv() catch { _ => { let _ = dark.try_send(true); return } } }
+        next = .None
+        let .Open { app, guild, channel, name } = want else { continue }
+        let token = key.with_mutex { mut p => p.token.clone() }
+        if token == "" || is_bot(token) { continue }
+        let dir = "${home.cache}/activity"
+        let end: Curtain = .Failed
+        let to = room_page(site, guild, channel)
+        let steps = Steps { file: "$dir.txt", born: std.sys.Clock.now() }
+        if bare_dir(home.cache, dir) {
+            if open_browser(home, dir, "1280,800", "${site.web}/robots.txt") is .Some(b) {
+                steps.say("the browser is started")
+                let there = move b
+                end = stage(mut there, site, token, app, name, to, key, shows, news, mut steps)
+                there.end()
+            }
+            drop_dir(dir)
+        }
+        steps.say(match end { .Closed => "closed", .Next(_) => "another took its place", .Failed => "it did not work" })
+        if !(end is .Next(_)) { tell(news, .StageDark) }
+        match end {
+            .Closed => {}
+            .Next(n) => next = .Some(n.clone())
+            .Failed => {
+                let what = if name != "" { name.clone() } else { "the activity" }
+                if desk.Desk.browse(to) { tell(news, .Note { text: "Open $what again in your browser: no window of its own could be opened for it", bad: true }) }
+                else { tell(news, .Note { text: "No browser could be opened", bad: true }) }
+            }
+        }
+    }
+}
+
+enum Curtain { Closed, Next(Bill), Failed }
+
+/// Discord's page for a channel.
+pub fn room_page(site: Site, guild: u64, channel: u64) -> str { "${site.web}/channels/${if guild == 0 { "@me" } else { "$guild" }}/$channel" }
+
+/// What is run in Discord's own page, and in no other: it puts the token where that page looks for
+/// it, and goes to the channel. The page it is run in is an empty one, so that nothing of an
+/// activity is there yet.
+pub fn way_in(site: Site, token: str, to: str) -> str {
+    let there = quoted(site.web)
+    "(() => { if (location.origin !== $there || document.readyState !== \"complete\") return \"wait\"; localStorage.setItem(\"token\", JSON.stringify(${quoted(token)})); location.replace(${quoted(to)}); return \"in\" })()"
+}
+
+/// Stays with the window until it is closed, or something else is to be shown.
+priv fn stage(mut b: Browser, site: Site, held: str, app: u64, name: str, to: str, key: std.sync.Shared<std.sync.Mutex<Pass>>, shows: std.sync.Channel<Bill>, news: std.sync.Channel<News>, mut steps: Steps) -> Curtain needs { std.sys.Fs, std.sys.Clock, desk.Native } {
+    let token = held.clone()
+    let inside = false
+    let asked: u64 = 0
+    let watched = true
+    let waiting = true
+    let playing = false
+    let missing: u64 = 0
+    let state = ""
+    loop {
+        match shows.try_recv() { .Ok(x) => return .Next(x), .Err(e) => if e is .Closed { return .Closed } }
+        let now = std.sys.Clock.now()
+        let there = b.mend()
+        if !inside {
+            if now > b.born + STAGE_PATIENCE { return .Failed }
+            if b.page != "" && now > asked + 150_000_000 { asked = now; there = b.run(way_in(site, token, to), IS_IN) }
+        } else {
+            if now > asked + 1_500_000_000 { asked = now; there = b.run(what_is_there(app), IS_IN) }
+            if waiting && now > b.born + GAME_WAIT {
+                // Whatever it hangs on may be seen on the page itself.
+                waiting = false
+                there = b.run("dispatchEvent(new Event('$LIFT'))")
+                steps.say("no game after half a minute")
+                tell(news, .Note { text: "The activity did not start by itself: open it once more in the new window", bad: true })
+            }
+            // From here on it runs by itself, and need not tell of all it loads.
+            if watched && now > b.born + EARLY { watched = false; there = b.ask("Network.disable", "") }
+        }
+        let heard: Option<Vec<str>> = if there { b.hear() } else { .None }
+        let .Some(all) = heard else { return if inside { .Closed } else { .Failed } }
+        for one in all {
+            let doc = std.json.Doc.parse(one) catch { _ => continue }
+            if stage_shut(doc.root(), b.page) { return .Closed }
+            let is = stage_says(doc.root())
+            if is != "" && is != "wait" && is != state { state = is.clone(); steps.say(is) }
+            if is == "in" { inside = true }
+            if is == "game" { waiting = false; playing = true; missing = 0 }
+            else if playing && is != "" {
+                missing += 1
+                if missing >= GAME_GONE { steps.say("the game is over"); return .Closed }
+            }
+            match page_news(doc.root(), site.api) {
+                .Page(session) => if b.page == "" {
+                    b.page = session.clone()
+                    let _ = b.ask("Page.enable", "")
+                    let _ = b.ask("Page.addScriptToEvaluateOnNewDocument", "\"source\":${quoted(curtain(site, app, name))},\"runImmediately\":true")
+                    if !b.watch() { return .Failed }
+                }
+                .Lost => if inside { b.missed() }
+                // Discord may hand the page a new token, which then counts here too.
+                .Token(t) => if inside && t != token {
+                    key.with_mutex { mut p => if p.token == token { p.token = t.clone() } }
+                    tell(news, .Renewed { old: token.clone(), new: t.clone() })
+                    token = t
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Runs something in the page.
+priv fn Browser.run(mut b: Browser, script: str, number: u64 = 0) -> bool needs { desk.Native } { b.ask("Runtime.evaluate", "\"expression\":${quoted(script)}", number) }
+
+/// The word on which the curtain goes up.
+const LIFT: str = "bludcord-lift"
+
+/// Where the game is in Discord's page.
+priv fn game_frame(app: u64) -> str { "iframe[src*=\"$app.discordsays.com\"]" }
+
+/// What is run in each page before anything of it is drawn. Nothing on the page is moved or taken
+/// away, as the game would begin anew then: all is made invisible but the game, which is lifted over
+/// everything, and what Discord asks, for which the game steps back until it is answered. Where
+/// someone has to sign in, the page is shown as it is.
+pub fn curtain(site: Site, app: u64, name: str) -> str {
+    let called = if name != "" { name } else { "The activity" }
+    let game = game_frame(app)
+    let asks = "[aria-modal=\"true\"]"
+    let rules = "html{background:#111214!important}body,body *{visibility:hidden!important}$game,$asks,$asks *{visibility:visible!important}$game:popover-open{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;pointer-events:auto!important}html::before{position:fixed;inset:0;z-index:-1;display:grid;place-items:center;font:16px sans-serif;color:#b5bac1;content:"
+    "(() => { if (window.top !== window || location.origin !== ${quoted(site.web)}) return; const name = ${quoted(called)}; const sheet = new CSSStyleSheet(); sheet.replaceSync(${quoted(rules)} + JSON.stringify(name + \" is starting\") + \"}\"); let up = false; const look = () => { if (up) return; const game = document.querySelector(${quoted(game)}); if (location.pathname.startsWith(\"/login\")) return lift(); if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets.push(sheet); if (document.title !== name) document.title = name; if (!game) return; if (document.querySelector(${quoted(asks)})) game.removeAttribute(\"popover\"); else if (!game.matches(\":popover-open\")) { game.popover = \"manual\"; game.showPopover(); } }; const lift = () => { up = true; sheet.disabled = true; document.querySelector(${quoted(game)})?.removeAttribute(\"popover\"); }; addEventListener(\"$LIFT\", lift); look(); setInterval(look, 200); })()"
+}
+
+/// Asks the page how far it is: whether the game is there, or it wants someone to sign in.
+pub fn what_is_there(app: u64) -> str {
+    "document.querySelector('${game_frame(app)}') ? \"game\" : location.pathname.startsWith(\"/login\") ? \"signed out\" : document.querySelector('[class*=\"chatContent\"], [data-list-id=\"chat-messages\"]') ? \"channel\" : \"page\""
+}
+
+/// What the page answered to one of the questions above.
+pub fn stage_says(n: std.json.DocNode) -> str {
+    if jnum(n, "id") != IS_IN { return "" }
+    let .Some(r) = jget(n, "result") else { return "" }
+    if jget(r, "result") is .Some(v) { jstr(v, "value") } else { "" }
+}
+
+/// The window was closed. On a Mac the browser itself goes on without one.
+pub fn stage_shut(n: std.json.DocNode, page: str) -> bool {
+    if page == "" || jstr(n, "method") != "Target.detachedFromTarget" { return false }
+    if jget(n, "params") is .Some(p) { jstr(p, "sessionId") == page } else { false }
+}

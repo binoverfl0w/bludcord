@@ -54,6 +54,28 @@ which looks nothing like Chrome's. After the first “401” it stops asking and
 The token goes to the system's keyring. Without one it goes to
 `~/.config/bludcord/token`, which only you can read. `BLUDCORD_TOKEN` in the environment is used instead when it is set.
 
+## Seeing what a bot sends
+
+```
+bludcord --preview reply.json --shot reply.png
+```
+
+draws a bot's message or form into a picture as tall as it is, without Discord, an account or a window. Without `--shot` it opens in a
+window. `-` in place of the file reads the standard input. The file holds what the bot hands to Discord:
+
+- a message, such as `{"content": "Hi", "embeds": [..], "components": [..]}`
+- an answer to an interaction, `{"type": 4, "data": {..}}`; a form is one with type 9
+- a list of these, drawn one under the other. `{"used": "/roll sides:6"}` in it says which command the next one answers, and
+  `{"route": "PATCH /webhooks/1/abc/messages/@original", "body": {..}}` is a request as the bot made it, so that messages which are
+  changed or deleted are drawn as they are in the end
+
+Files named `attachment://` are looked for beside the file, or in `--files FOLDER`; pictures from the web are fetched. What is
+missing, or would be refused by Discord, is said on the standard error. That is not a full check of Discord's limits. With
+`--play FILE`, lines such as `pick Yes` click on what is called that before the picture is taken, and what Discord would tell the
+bot of it is printed as JSON. `--wide 380` is about a phone, and `--bot NAME` says who writes.
+
+The look is bludcord's: what is there, its order and how it wraps can be judged by it, Discord's exact colours and sizes cannot.
+
 ## Newer versions
 
 Once a day bludcord asks GitHub (`api.github.com`) which release is the last, and says so when it is newer than the one you
@@ -91,7 +113,8 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
 - GIFs play by themselves while they are in sight; a picture is copied, saved or opened from the menu of its message
   or, once it is large, with a right click
 - videos, sounds and voice messages play in the window
-- bots: slash commands with suggestions, commands on people and messages, buttons, lists and forms
+- bots: slash commands with suggestions for each option, commands on people and messages, buttons, lists, menus and forms;
+  activities such as games open in a window of their own that shows nothing else, signed in already
 - making, joining and leaving servers, invitations; running one: channels, roles and rights, members, kicking, banning
   and timeouts, emoji, stickers, events, the server's settings, the audit log
 - your profile, status and name per server; notification levels and mutes
@@ -107,7 +130,7 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
   letters or the system's
 - it starts with the page you left, before Discord has answered
 
-What it does not do: Nitro, the shop, quests and boosts, activities (games inside calls), webhooks and AutoMod,
+What it does not do: Nitro, the shop, quests and boosts, activities inside its own window, webhooks and AutoMod,
 sharing a screen that the desktop hands out only as GPU memory, more than one camera or
 screen at a time from you, changing password, e-mail or
 two-factor sign-in, and anything Discord wants a captcha for.

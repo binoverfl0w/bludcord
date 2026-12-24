@@ -16,7 +16,7 @@ const STRIP: f32 = 56.0
 const MOST_TILES: u64 = 25
 
 /// Where the messages begin.
-pub fn App.log_top(a: App) -> f32 { HEAD + a.stage_h }
+pub fn App.log_top(a: App) -> f32 { if a.bare { 0.0 } else { HEAD + a.stage_h } }
 /// How much room the list of channels has.
 pub fn App.side_h(a: App) -> f32 { a.h - HEAD - (if a.office() { 0.0 } else { 68.0 }) - if a.call.state is .Off { 0.0 } else { CARD + 6.0 } }
 

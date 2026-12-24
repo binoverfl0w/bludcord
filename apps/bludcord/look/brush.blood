@@ -24,6 +24,8 @@ pub struct Skin {
     pub foam: ui.Color
     pub iris: ui.Color
     pub link: ui.Color
+    /// The main one of a bot's buttons. Never like `love`, which the one to beware of has.
+    pub lead: ui.Color
     /// Drawn as Microsoft Teams is: rounded, with bubbles and other letters and signs (`office.blood`).
     pub office: bool = false
 }
@@ -40,16 +42,16 @@ pub fn skin_of(n: u8) -> Skin {
         office_skin()
     } else if n == 2 {
         Skin { dark: true, back: hue(0x15131f), ground: hue(0x1d1b2a), card: hue(0x272438), raise: hue(0x373350), line: hue(0x2c2940), faint: hue(0x736e8c), dim: hue(0x9893b5), text: hue(0xe0def4),
-            love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xebbcba), pine: hue(0x31748f), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8) }
+            love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xebbcba), pine: hue(0x31748f), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8), lead: hue(0xc4a7e7) }
     } else if n == 3 {
         Skin { dark: true, back: hue(0x232136), ground: hue(0x2a273f), card: hue(0x35314f), raise: hue(0x44415a), line: hue(0x3b3757), faint: hue(0x7d789b), dim: hue(0xa19dbd), text: hue(0xe0def4),
-            love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xea9a97), pine: hue(0x3e8fb0), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8) }
+            love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xea9a97), pine: hue(0x3e8fb0), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8), lead: hue(0xc4a7e7) }
     } else if n == 4 {
         Skin { dark: false, back: hue(0xf2e9e1), ground: hue(0xfffaf3), card: hue(0xf6eee6), raise: hue(0xe6dcd6), line: hue(0xeae1d9), faint: hue(0x8f8a9e), dim: hue(0x6e6a86), text: hue(0x464261),
-            love: hue(0xb4637a), gold: hue(0xc97f16), rose: hue(0xc9655d), pine: hue(0x286983), foam: hue(0x3f7f8a), iris: hue(0x7f679c), link: hue(0x3f7f8a) }
+            love: hue(0xb4637a), gold: hue(0xc97f16), rose: hue(0xc9655d), pine: hue(0x286983), foam: hue(0x3f7f8a), iris: hue(0x7f679c), link: hue(0x3f7f8a), lead: hue(0x7f679c) }
     } else {
         Skin { dark: true, back: hue(0x0a0a0a), ground: hue(0x0a0a0a), card: hue(0x161413), raise: hue(0x272322), line: hue(0x2a2625), faint: hue(0x7b7370), dim: hue(0xaaa29e), text: hue(0xefebe8),
-            love: hue(0xe0213d), gold: hue(0xffe6a3), rose: hue(0xff4258), pine: hue(0x6f8a94), foam: hue(0xa9c08f), iris: hue(0xff4258), link: hue(0xffe6a3) }
+            love: hue(0xe0213d), gold: hue(0xffe6a3), rose: hue(0xff4258), pine: hue(0x6f8a94), foam: hue(0xa9c08f), iris: hue(0xff4258), link: hue(0xffe6a3), lead: hue(0x8fb0c4) }
     }
 }
 
@@ -100,7 +102,7 @@ pub fn Skin.fill(s: Skin, f: Fill) -> ui.Color {
         .Code => s.back, .Bit => s.raise, .Chip => s.card, .ChipMine => s.fade(s.iris, 0.3), .Card => s.card, .Quote => s.raise
         .Bar(c) => if c == 0 { s.raise } else { s.named(c) }
         .Mention => s.fade(s.gold, 0.09), .Veil => s.raise, .Tag => s.iris, .Stamp => s.love, .Rest => s.raise, .Share => s.dim, .ShareMine => s.iris, .Line => s.line, .New => s.love
-        .Push(k) => match k { 3 => s.foam, 4 => s.love, _ => s.iris }, .Wave => s.faint, .Said => s.card, .Mine => s.card
+        .Push(k) => match k { 3 => s.foam, 4 => s.love, _ => s.lead }, .Wave => s.faint, .Said => s.card, .Mine => s.card
     }
 }
 

@@ -261,7 +261,7 @@ pub fn Edit.hint(e: Edit) -> Option<(u8, u64, str)> {
         let c = b[i - 1]
         if c == '@' || c == '#' || c == ':' {
             let start = i - 1
-            if start > 0 && b[start - 1] != ' ' && b[start - 1] != '\n' && b[start - 1] != '(' { return .None }
+            if start > 0 && b[start - 1] != ' ' && b[start - 1] != '\n' && b[start - 1] != '(' && !(b[start - 1] == ':' && c != ':') { return .None }
             let word = part(e.text, i, e.at)
             // One letter after a colon is still a smiley like :D.
             if c == ':' && word.len() < 2 { return .None }

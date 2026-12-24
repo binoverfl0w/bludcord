@@ -24,7 +24,9 @@ pub fn App.arrange_form(mut a: App) needs { Meter } {
         if kind is .Tall { a.form.entries[i].lines = rows_of(mut a.widths, shown_text(a.form.entries[i].edit), 14.0, FIELD_W - 26.0) }
         if kind is .Note { a.form.entries[i].lines = rows_of(mut a.widths, a.form.entries[i].label, 13.0, FIELD_W) }
         let h = match kind {
-            .Line | .Swatch | .File => 22.0 + FIELD + 12.0 + if a.offers_shown(i) { std.num.min(a.form.entries[i].picks.len(), PICKS).to_f32() * PICK + 6.0 } else { 0.0 }
+            .Line | .Swatch => 22.0 + FIELD + 12.0
+            // The files of a bot's form stand below it.
+            .File => 22.0 + FIELD + 12.0 + a.form.entries[i].chosen.len().to_f32() * PICK
             .Tall => 22.0 + tall_h(a.form.entries[i]) + 12.0
             .Pick => 22.0 + FIELD + 12.0 + if a.form.open == .Some(i) { a.open_h(i) } else { 0.0 }
             .Flag => if a.form.entries[i].hint != "" { 52.0 } else { 40.0 }
@@ -44,7 +46,6 @@ pub fn App.arrange_form(mut a: App) needs { Meter } {
 }
 
 priv fn tall_h(e: Entry) -> f32 { std.num.max(std.num.min(e.lines.len(), 9), 3).to_f32() * LINE + 18.0 }
-pub fn App.offers_shown(a: App, i: u64) -> bool { a.form.entries[i].offers && a.offer_key == a.form.entries[i].key && a.form.entries[i].chosen.len() == 0 && a.form.entries[i].picks.len() > 0 }
 priv fn App.open_h(a: App, i: u64) -> f32 {
     let n = a.picks(a.form.entries[i], a.form.query).len()
     let find = a.picks(a.form.entries[i], "").len() > MANY
@@ -63,15 +64,6 @@ pub fn App.write_field(mut a: App, n: u64, text: str) {
     a.form.entries[n].text = text.clone()
     a.form.entries[n].chosen.clear()
     a.form.wrong = ""
-    if a.form.entries[n].offers { a.offer_key = a.form.entries[n].key.clone(); a.form_due = a.now + 300 }
-}
-
-/// Takes one of the bot's suggestions for entry `n`.
-pub fn App.take_offer(mut a: App, n: u64, k: u64) {
-    if n >= a.form.entries.len() || k >= a.form.entries[n].picks.len() { return }
-    let c = a.form.entries[n].picks[k].clone()
-    a.form.entries[n].text = c.label.clone()
-    a.form.entries[n].chosen = [c.value.clone()]
 }
 
 /// The keyboard and the mouse in a field of several lines. True when the program should end.
@@ -136,11 +128,11 @@ priv fn first_of(e: Entry) -> u64 {
     std.num.min(if at > 7 { at - 7 } else { 0 }, e.lines.len() - 9)
 }
 
-/// Enter: takes the first choice of an open list, or sends the form.
+/// Enter: takes the choice the keyboard is at in an open list, or sends the form.
 pub fn App.form_enter(mut a: App) {
     if a.form.open is .Some(n) {
         let all = a.picks(a.form.entries[n], a.form.query)
-        if all.len() > 0 { a.choose(n, all[0].value) }
+        if all.len() > 0 { a.choose(n, all[std.num.min(a.form.at, all.len() - 1)].value) }
         return
     }
     a.submit()
@@ -150,6 +142,17 @@ pub fn App.unfold(mut a: App, n: u64) {
     a.form.query = ""
     a.form.open = if a.form.open == .Some(n) { Option<u64>.None } else { .Some(n) }
     a.form.from = 0
+    a.form.at = 0
+}
+
+/// The arrow keys in an open list, which is kept in sight.
+pub fn App.step_form(mut a: App, by: i64) {
+    let .Some(i) = a.form.open else { return }
+    let n = a.picks(a.form.entries[i], a.form.query).len()
+    if n == 0 { return }
+    a.form.at = ((std.num.min(a.form.at, n - 1).to_i64() + by + n.to_i64()) % n.to_i64()).to_u64()
+    if a.form.at < a.form.from { a.form.from = a.form.at }
+    if a.form.at >= a.form.from + PICKS { a.form.from = a.form.at + 1 - PICKS }
 }
 
 /// Where the entries of the form start in the window.
@@ -179,7 +182,12 @@ pub fn draw_form(a: App, s: Skin, mut v: ui.View<Msg>) {
         }
         v.end(move hold)
         let by = h - 54.0
-        if f.wrong != "" { let t = cut(mut v, f.wrong, 12.5, ui.FACE_MEDIUM, FIELD_W - 226.0); tell_line(mut v, a, t, FORM_PAD, by, FIELD_W - 220.0, 38.0, Pen { size: 12.5, face: ui.FACE_MEDIUM, color: s.love }) }
+        if f.wrong != "" {
+            let room = FIELD_W - 226.0
+            let p = Pen { size: 12.5, face: ui.FACE_MEDIUM, color: s.love }
+            let lines = wrap_plain(mut v, f.wrong, 12.5, room, 2, ui.FACE_MEDIUM)
+            for i in 0..lines.len() { tell_line(mut v, a, lines[i], FORM_PAD, if lines.len() == 1 { by } else { by + 1.0 + i.to_f32() * 18.0 }, room + 6.0, if lines.len() == 1 { 38.0 } else { 18.0 }, p) }
+        }
         else { for i in 0..f.also.len() { word_button(mut v, s, "also", i, f.also[i].label, FORM_PAD + i.to_f32() * 104.0, by, 96.0, 38.0, s.fade(s.love, 0.16), s.love, .Do(f.also[i].deed.clone())) } }
         word_button(mut v, s, "no", 0, "Never mind", FORM_W - FORM_PAD - 112.0 - 8.0 - 102.0, by, 102.0, 38.0, s.raise, s.text, .Close)
         word_button(mut v, s, "yes", 0, if f.busy { "…" } else { f.yes }, FORM_W - FORM_PAD - 112.0, by, 112.0, 38.0, if f.hot { s.love } else { s.iris }, s.back, .Submit)
@@ -190,7 +198,7 @@ priv fn draw_entry(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, y: f32) {
     let e = a.form.entries[i].clone()
     let x = FORM_PAD
     if !(e.kind is .Flag | .Tri | .Note | .Head) {
-        let label = cut(mut v, "${e.label}${if e.needed { "" } else if a.form.duty is .Run { .. } | .Modal { .. } { "  ·  if you like" } else { "" }}", 12.0, ui.FACE_SEMIBOLD, FIELD_W - 60.0)
+        let label = cut(mut v, "${e.label}${if e.needed { "" } else if a.form.duty is .Modal { .. } { "  ·  if you like" } else { "" }}", 12.0, ui.FACE_SEMIBOLD, FIELD_W - 60.0)
         tell_line(mut v, a, label, x, y, FIELD_W, 20.0, Pen { size: 12.0, face: ui.FACE_SEMIBOLD, color: s.dim })
         if e.long > 0 && !(e.kind is .Swatch) {
             let n = char_count(if e.kind is .Tall { e.edit.text } else { e.text })
@@ -199,10 +207,7 @@ priv fn draw_entry(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, y: f32) {
     }
     let fy = y + 22.0
     match e.kind {
-        .Line => {
-            text_field(mut v, s, "field", i, .None, e.hint, e.text, x, fy, FIELD_W, FIELD, { move t => Msg.Field { n: i, text: move t } })
-            if a.offers_shown(i) { for k in 0..std.num.min(e.picks.len(), PICKS) { choice_row(a, s, mut v, "offer", k, e.picks[k], false, x, fy + FIELD + 3.0 + k.to_f32() * PICK, .Offer { n: i, k }) } }
-        }
+        .Line => text_field(mut v, s, "field", i, .None, e.hint, e.text, x, fy, FIELD_W, FIELD, { move t => Msg.Field { n: i, text: move t } })
         .Swatch => {
             text_field(mut v, s, "field", i, .None, e.hint, e.text, x, fy, 120.0, FIELD, { move t => Msg.Field { n: i, text: move t } })
             let now = color_of(e.text)
@@ -214,6 +219,14 @@ priv fn draw_entry(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, y: f32) {
         }
         .File => {
             let has = e.text != ""
+            for k in 0..e.chosen.len() {
+                tap(mut v, "handed$i", k, x, fy + FIELD + 4.0 + k.to_f32() * PICK, FIELD_W, PICK - 2.0, soft(s, 8.0), .Pick { n: i, value: e.chosen[k].clone() }) { mut v =>
+                    icon(mut v, "i", 0, .File, 11.0, 7.0, 17.0, s.foam)
+                    let t = cut(mut v, file_name(e.chosen[k]), 13.5, 0, FIELD_W - 80.0)
+                    tell_line(mut v, a, t, 38.0, 0.0, FIELD_W - 70.0, PICK - 2.0, Pen { size: 13.5, color: s.text })
+                    icon(mut v, "x", 0, .Cross, FIELD_W - 26.0, 8.0, 15.0, s.faint)
+                }
+            }
             tap(mut v, "file", i, x, fy, FIELD_W, FIELD, s.presses(false), .PickFile { n: i }) { mut v =>
                 icon(mut v, "i", 0, if has { .File } else { .Plus }, 11.0, 11.0, 18.0, if has { s.foam } else { s.faint })
                 let t = cut(mut v, if has { file_name(e.text) } else { e.hint }, 13.5, 0, FIELD_W - 60.0)
@@ -254,8 +267,8 @@ priv fn Skin.presses(s: Skin, lit: bool) -> ui.Style {
     ui.Style { radius: if s.office { 4.0 } else { 10.0 }, hover_bg: .Some(mix(if s.office { s.ground } else { s.back }, s.text, 0.05)), ..w }
 }
 
-priv fn choice_row(a: App, s: Skin, mut v: ui.View<Msg>, key: str, k: u64, c: Choice, lit: bool, x: f32, y: f32, move msg: Msg) {
-    tap(mut v, key, k, x, y, FIELD_W, PICK - 2.0, ui.Style { radius: 8.0, bg: .Some(if lit { s.fade(s.iris, 0.18) } else { s.fade(s.text, 0.03) }), hover_bg: .Some(s.fade(s.iris, 0.24)) }, move msg) { mut v =>
+priv fn choice_row(a: App, s: Skin, mut v: ui.View<Msg>, k: u64, c: Choice, lit: bool, at: bool, y: f32, move msg: Msg) {
+    tap(mut v, "choice", k, 0.0, y, FIELD_W, PICK - 2.0, ui.Style { radius: 8.0, bg: .Some(if lit { s.fade(s.iris, 0.18) } else { s.fade(s.text, if at { 0.12 } else { 0.03 }) }), border_w: if at { 1.0 } else { 0.0 }, border: .Some(s.fade(s.text, 0.3)), hover_bg: .Some(s.fade(s.iris, 0.24)) }, move msg) { mut v =>
         let left: f32 = 12.0
         if c.emoji.name != "" { let _ = picture(mut v, a, "e", 0, emoji_pic(c.emoji, 26.0, a.scene()), 9.0, 6.0, 20.0, 20.0, 0.0); left = 36.0 }
         else if c.color != 0 { plate(mut v, 12.0, 11.0, 10.0, 10.0, 5.0, hue(c.color)); left = 30.0 }
@@ -288,7 +301,7 @@ priv fn draw_pick(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, e: Entry, x: f32
     put_in(mut v, "picks", i, x, top, FIELD_W, std.num.min(shown.len(), PICKS).to_f32() * PICK, ui.Style { cursor: .Some(.Pointer) }, { move ev => pick_reply(from, shown.len(), move ev) }) { mut v =>
         for k in 0..std.num.min(shown.len() - from, PICKS) {
             let c = shown[from + k].clone()
-            choice_row(a, s, mut v, "choice", k, c, e.chosen.contains(c.value), 0.0, k.to_f32() * PICK, .Pick { n: i, value: c.value.clone() })
+            choice_row(a, s, mut v, k, c, e.chosen.contains(c.value), from + k == a.form.at, k.to_f32() * PICK, .Pick { n: i, value: c.value.clone() })
         }
         if shown.len() > PICKS {
             let all_h = PICKS.to_f32() * PICK
