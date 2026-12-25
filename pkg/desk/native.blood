@@ -25,11 +25,20 @@ pub shareable extern service Native {
     priv fn child_hear(id: u64, mut out: [u8], ms: u64) -> u64 = "desk_child_hear"
     priv fn child_end(id: u64, ms: u64) -> u64 = "desk_child_end"
 
-    /// Moving pictures that another program draws, in a file that both have mapped.
+    /// Moving pictures that another program draws, in memory that both have mapped: a file on Linux
+    /// and macOS, named memory on Windows.
     fn film_open(slot: u64, path: [u8]) -> u64 = "desk_film_open"
     fn film_close(slot: u64) -> u64 = "desk_film_close"
     /// The newest picture: its size as `w << 32 | h`, or 0. With room for it in `out`, also what is on it.
     fn film_frame(slot: u64, mut out: [u8]) -> u64 = "desk_film_frame"
+
+    /// The icon beside the clock: its tip and its menu (one line each), the click since the last
+    /// time, and the one copy of the program for this user.
+    fn tray_start(tip: [u8], menu: [u8]) -> u64 = "desk_tray_start"
+    fn tray_set(tip: [u8], menu: [u8]) -> u64 = "desk_tray_set"
+    fn tray_take() -> u64 = "desk_tray_take"
+    fn tray_stop() -> u64 = "desk_tray_stop"
+    fn one_start() -> u64 = "desk_one_start"
 
     @target(os = "windows")
     priv fn secret_keep(name: [u8], secret: [u8]) -> u64 = "desk_secret_keep"
@@ -39,6 +48,9 @@ pub shareable extern service Native {
     priv fn secret_forget(name: [u8]) -> u64 = "desk_secret_forget"
     @target(os = "windows")
     priv fn note(title: [u8], body: [u8]) -> u64 = "desk_notify"
+    /// The program that Windows opens web addresses with, from the user's own choice. Read only.
+    @target(os = "windows")
+    priv fn browser_default(mut out: [u8]) -> u64 = "desk_browser_default"
 }
 
 /// Says when something happened, where BLUDCORD_TIMES is set.

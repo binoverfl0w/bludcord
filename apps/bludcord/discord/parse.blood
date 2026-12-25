@@ -358,7 +358,7 @@ pub fn guild_of(n: std.json.DocNode, me: u64, mut channels: Vec<Channel>, mut me
         id: jid(n, "id"), name: jstr(p, "name"), icon: jstr(p, "icon"), banner: jstr(p, "banner"), owner: jid(p, "owner_id"),
         members: jnum(n, "member_count"), up: !jbool(n, "unavailable"),
         about: jstr(p, "description"), level: jnum(p, "default_message_notifications"), verify: jnum(p, "verification_level"), filter: jnum(p, "explicit_content_filter"),
-        system: jid(p, "system_channel_id"), afk: jid(p, "afk_channel_id"),
+        system: jid(p, "system_channel_id"), afk: jid(p, "afk_channel_id"), tier: jnum(p, "premium_tier"),
     }
     jeach(n, "roles") { r => g.roles.push(role_of(r)) }
     g.roles.sort_by({ a, b => if a.position != b.position { b.position.cmp(a.position) } else { a.id.cmp(b.id) } })

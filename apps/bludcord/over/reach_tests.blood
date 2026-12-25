@@ -1,0 +1,58 @@
+/// What each account and each server opens, and how a wish comes down to it.
+namespace bludcord
+
+test "every account and every server opens what Discord sells with it" {
+    // 720p, 1080p, 1440p and as it is.
+    let paid: [(u8, [u64; 4]); 5] = [(0, [30, 0, 0, 0]), (1, [60, 60, 0, 0]), (2, [60, 60, 60, 60]), (3, [60, 30, 0, 0]), (9, [30, 0, 0, 0])]
+    let lent: [(u8, [u64; 4]); 4] = [(0, [0, 0, 0, 0]), (1, [60, 0, 0, 0]), (2, [60, 60, 0, 0]), (3, [60, 60, 0, 0])]
+    for (nitro, own) in paid {
+        for (tier, more) in lent {
+            for i in 0u64..4 {
+                let fine = FINENESS[i].0
+                assert Reach { nitro, tier, hall: true }.most(fine) == std.num.max(own[i], more[i])
+                // In a private call there is no server, and a bot has bought nothing.
+                assert Reach { nitro, tier }.most(fine) == own[i]
+                assert Reach { nitro, tier, hall: true, bot: true }.most(fine) == std.num.max(paid[0].1[i], more[i])
+            }
+        }
+    }
+}
+
+test "a wish never comes out as more than is open or was wished" {
+    for nitro in 0u8..4 { for tier in 0u8..4 { for hall in [false, true] { for bot in [false, true] {
+        let r = Reach { nitro, tier, hall, bot }
+        for (fine, _) in FINENESS { for smooth in SMOOTHNESS { for swift in [false, true] {
+            let (f, n) = r.fit(fine, smooth, swift)
+            assert n >= 15 && n <= r.most(f) && n <= smooth && (fine == 0 || f != 0 && f <= fine)
+            if r.most(fine) >= smooth { assert f == fine && n == smooth }
+        } } }
+    } } } }
+}
+
+test "of two that exclude each other the one chosen last holds" {
+    let basic = Reach { nitro: 3 }
+    assert basic.fit(1080, 60, false) == (1080, 30) && basic.fit(1080, 60, true) == (720, 60)
+    assert basic.fit(0, 60, false) == (1080, 30) && basic.fit(0, 60, true) == (720, 60)
+    assert Reach {}.fit(1080, 60, true) == (720, 30) && Reach { nitro: 2 }.fit(0, 60, true) == (0, 60)
+}
+
+test "what is not open says what it takes" {
+    let free = Reach { hall: true }
+    assert free.fine_why(1440) == "1440p needs Nitro" && free.fine_why(1080) == "1080p needs Nitro Basic or a server boosted to level 2"
+    assert free.smooth_why(60) == "60 frames need Nitro Basic or a server boosted to level 1" && Reach {}.smooth_why(60) == "60 frames need Nitro Basic"
+    assert !free.runs(60) && free.runs(30) && Reach { nitro: 3 }.runs(60)
+}
+
+test "the level of a server is read in both forms, and as it changes" {
+    let s = Store {}
+    for (text, level) in [("{\"id\":\"7\",\"name\":\"a\",\"premium_tier\":2}", 2u64), ("{\"id\":\"7\",\"properties\":{\"name\":\"a\",\"premium_tier\":3}}", 3)] {
+        let doc = std.json.Doc.parse(text) catch { _ => return }
+        let channels: Vec<Channel> = []
+        let members: Vec<Member> = []
+        let people: Vec<User> = []
+        let g = guild_of(doc.root(), 1, mut channels, mut members, mut people)
+        assert g.tier == level
+        if level == 2 { s.guilds.insert(7, g.clone()) } else { let _ = s.apply(.GuildEdit { guild: g }, 0) }
+    }
+    assert (s.guilds.get_cloned(7) ?? Guild { id: 0 }).tier == 3
+}

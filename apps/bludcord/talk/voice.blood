@@ -2,9 +2,16 @@
 /// and the moving pictures; `av/PROTOCOL.md` says how the two talk.
 namespace bludcord
 
-/// Why something can not be had without the helper.
-priv fn no_av(what: str) -> str {
-    if std.os.target() is .Linux { "$what need bludcord-av, which is missing beside bludcord or does not start" } else { "$what work only on Linux so far" }
+/// Whether this system has a helper to start.
+pub fn has_helper(os: std.os.Os) -> bool { !(os is .MacOs) }
+
+/// Why something can not be had without the helper, on `os`.
+pub fn no_av(os: std.os.Os, what: str) -> str {
+    match os {
+        .Linux => "$what need bludcord-av, which is missing beside bludcord or does not start"
+        .Windows => "$what need bludcord-av.exe, which is missing beside bludcord or does not start"
+        _ => "$what work only on Linux and Windows so far"
+    }
 }
 
 @derive(Copy, Eq, Show)
@@ -52,6 +59,12 @@ pub struct Ears {
     pub gate: u64 = 0
     pub clean: bool = true
     pub echo: bool = true
+    /// How the user's screen is shown: so many lines at most (0 for all there are), so many pictures a second, and with the sound.
+    pub fine: u64 = 1080
+    pub smooth: u64 = 30
+    /// The second of these was chosen last, so it is kept where both do not go together.
+    pub swift: bool = false
+    pub along: bool = true
     pub muted: bool = false
     pub deaf: bool = false
     /// Those who are louder or quieter than they would be, in percent.
@@ -102,6 +115,8 @@ pub enum AvNews {
     Film { key: str, path: str }
     Frame { key: str, w: u32, h: u32 }
     Dark(str)
+    /// What there is to show.
+    Sights(Vec<Sight>)
     Time { id: str, at: f32, of: f32, held: bool }
     End { id: str, why: str }
     Level(f32)
@@ -141,6 +156,11 @@ pub fn av_news(line: str) -> Option<AvNews> {
         "film" => .Some(.Film { key: jstr(n, "key"), path: jstr(n, "path") })
         "frame" => .Some(.Frame { key: jstr(n, "key"), w: jnum(n, "w").to_u32(), h: jnum(n, "h").to_u32() })
         "dark" => .Some(.Dark(jstr(n, "key")))
+        "screens" => {
+            let all: Vec<Sight> = []
+            jeach(n, "items") { k => all.push(Sight { id: jstr(k, "id"), window: jstr(k, "kind") == "window", name: jstr(k, "name"), app: jstr(k, "app"), w: jnum(k, "w").to_u32(), h: jnum(k, "h").to_u32() }) }
+            .Some(.Sights(all))
+        }
         "time" => .Some(.Time { id, at: jreal(n, "at"), of: jreal(n, "of"), held: jbool(n, "held") })
         "end" => .Some(.End { id, why: jstr(n, "why") })
         "level" => .Some(.Level(jreal(n, "to")))
@@ -155,6 +175,7 @@ pub fn av_news(line: str) -> Option<AvNews> {
 
 /// An order: `what` and more fields, as JSON writes them.
 pub fn App.av(mut a: App, what: str, more: str) {
+    if a.helper is .Missing { return }
     if !a.helper.runs() {
         a.helper = .Starting
         a.av_gear()
@@ -205,7 +226,7 @@ pub fn App.join(mut a: App, channel: u64) {
     if a.store.bot { a.fail("bludcord joins calls only for people"); return }
     if a.in_call(channel) { return }
     if !a.can_join(channel) { a.fail("You may not join that call"); return }
-    if a.helper is .Missing { a.fail(no_av("Calls")); return }
+    if a.helper is .Missing { a.fail(no_av(std.os.target(), "Calls")); return }
     let guild = if a.store.channels.get_view(channel) is .Some(c) { c.guild } else { 0 }
     let there = a.callers(channel).len()
     a.end_shares()
@@ -233,6 +254,7 @@ pub fn App.hang_up(mut a: App, tell: bool) {
     if tell { a.tell_place(0, 0) }
     a.call = Call {}
     a.looks.clear()
+    if a.over is .Screens { a.over = .None }
     a.stage_big = false
 }
 
@@ -312,6 +334,7 @@ pub fn App.call_news(mut a: App, e: Event) {
         .StreamGone { key, why } => {
             for i in 0..a.shares.len() {
                 if a.shares[i].key != key { continue }
+                if a.shares[i].own && a.show.going != 0 { a.show_refused(if why == "stream_full" { "Discord has no room for another stream here" } else { "Discord did not let the stream begin" }); return }
                 if why == "stream_full" { a.fail("Too many are watching already") }
                 a.drop_share(a.shares[i].user, false)
                 return
@@ -397,6 +420,13 @@ priv fn App.connect_share(mut a: App, key: str) {
     }
 }
 
+/// Asks Discord for a stream of the user's own.
+pub fn App.start_share(mut a: App) {
+    let me = a.store.me.id
+    a.shares.push(Share { key: a.stream_key(me), user: me, own: true })
+    a.wish(.Say("{\"op\":18,\"d\":{\"type\":\"${if a.call.guild != 0 { "guild" } else { "call" }}\",\"guild_id\":${or_null(a.call.guild)},\"channel_id\":\"${a.call.channel}\",\"preferred_region\":null}}"))
+}
+
 /// Stops showing or watching a screen. `tell` is false when Discord already knows.
 pub fn App.drop_share(mut a: App, user: u64, tell: bool) {
     let .Some(i) = a.share_of(user) else { return }
@@ -430,9 +460,8 @@ pub fn App.call_do(mut a: App, what: CallDo) {
             if !(a.call.state is .Up) { return }
             if a.share_of(me) is .Some(_) { a.drop_share(me, true); return }
             if a.call.guild != 0 && !a.store.can(a.call.channel, STREAM) { a.fail("You may not show anything in this call"); return }
-            let key = a.stream_key(me)
-            a.shares.push(Share { key, user: me, own: true })
-            a.wish(.Say("{\"op\":18,\"d\":{\"type\":\"${if a.call.guild != 0 { "guild" } else { "call" }}\",\"guild_id\":${or_null(a.call.guild)},\"channel_id\":\"${a.call.channel}\",\"preferred_region\":null}}"))
+            // On Linux the desktop asks what to show, once the stream stands.
+            if std.os.target() is .Windows || a.demo { a.open_screens() } else { a.start_share() }
         }
         .Big => a.stage_big = !a.stage_big
         .Watch(user) => a.watch_screen(user)
@@ -477,10 +506,12 @@ pub fn App.heard_av(mut a: App, n: AvNews) -> bool {
         .Hello => { a.helper = .Up; false }
         .Gone => {
             // Never there at all, or gone in the middle of something.
-            if a.helper is .Starting { a.helper = .Missing; a.fail(no_av("Sound and films")) }
+            if a.helper is .Starting { a.helper = .Missing; a.fail(no_av(std.os.target(), "Sound and films")) }
             else if !(a.call.state is .Off) { a.fail("The sound program ended, and the call with it") }
             if !(a.helper is .Missing) { a.helper = .Off }
             a.shares.clear()
+            a.show = Showing {}
+            if a.over is .Screens { a.over = .None }
             a.looks.clear()
             // Whatever it fell over is not given to it again at once.
             for c in mut a.clips { c.wrong = true }
@@ -499,7 +530,12 @@ pub fn App.heard_av(mut a: App, n: AvNews) -> bool {
             if is { a.call.talking.push(user) } else { a.call.talking.retain { u => u != user } }
             true
         }
+        .Sights(all) => { a.sights_came(all); true }
         .Sharing { id, what, is, why } => {
+            if what == "screen" && a.show.going != 0 {
+                if is { a.show.going = 0; a.over = .None } else { a.show_refused(if why != "" { why.clone() } else { "It could not be shown" }) }
+                return true
+            }
             if why != "" { a.fail(why) }
             if what == "camera" {
                 if a.call.camera != is && !(a.call.state is .Off) { a.call.camera = is; a.tell_place(a.call.guild, a.call.channel) }
@@ -544,8 +580,13 @@ priv fn App.call_said(mut a: App, id: str, state: str, secure: bool, why: str, c
             if state == "up" {
                 let first = !a.shares[i].up
                 a.shares[i].up = true
-                if own && first { a.av("screen", "\"id\":${quoted(id)},\"on\":true,\"w\":1920,\"h\":1080,\"fps\":30,\"sound\":true") }
-            } else if state == "ended" { if why != "" { a.fail(why) }; a.drop_share(a.shares[i].user, true) }
+                if own && first && a.show.going != 0 { a.send_sight() }
+                else if own && first { a.av("screen", "\"id\":${quoted(id)},\"on\":true,\"w\":1920,\"h\":1080,\"fps\":30,\"sound\":true") }
+            } else if state == "ended" {
+                if own && a.show.going != 0 { a.show_refused(if why != "" { why.clone() } else { "The stream broke off" }); return }
+                if why != "" { a.fail(why) }
+                a.drop_share(a.shares[i].user, true)
+            }
             return
         }
         return
@@ -647,9 +688,9 @@ pub fn App.film_do(mut a: App, what: FilmDo) {
 
 pub fn App.start_record(mut a: App, channel: u64) {
     if a.rec.on || a.rec.path != "" { return }
-    if a.helper is .Missing { a.fail(no_av("Voice messages")); return }
+    if a.helper is .Missing { a.fail(no_av(std.os.target(), "Voice messages")); return }
     a.hush_tune()
-    let path = "${a.scratch}/voice-message-${a.nonce()}.ogg"
+    let path = std.path.join_in(std.path.host_flavor(), a.scratch, "voice-message-${a.nonce()}.ogg")
     a.rec = Recorder { on: true, channel, since: a.now, path: path.clone() }
     a.av("record", "\"path\":${quoted(path)}")
 }

@@ -405,6 +405,8 @@ pub fn demo_av(line: str, me: u64) -> Vec<AvNews> {
     match jstr(n, "do") {
         "call" => [.Call { id, state: "up", secure: true, why: "", code: 0 }, .Ping { ms: 24 }, .Talk { user: u[4].id, is: true }]
         "camera" => [.Sharing { id, what: "camera", is: jbool(n, "on"), why: "" }]
+        "screens" => if jbool(n, "on") { [.Sights(demo_sights())] } else { [] }
+        "screen" => [.Sharing { id, what: "screen", is: true, why: "" }]
         "play" => [.Time { id, at: 7.4, of: 23.4, held: false }]
         "record" => [for_level(0.2), for_level(0.5), for_level(0.9), for_level(0.6), for_level(0.8), for_level(0.3), for_level(0.7), for_level(1.0), for_level(0.4), for_level(0.6)]
         "recorded" => { let _ = me; [.Recorded { path: "/tmp/none.ogg", secs: 3.2, wave: "AAoYKDxVbo2tyuDw+uvPsJB0WkQyJBgQ" }] }
@@ -412,6 +414,21 @@ pub fn demo_av(line: str, me: u64) -> Vec<AvNews> {
         _ => []
     }
 }
+
+pub fn demo_sights() -> Vec<Sight> {
+    let out: Vec<Sight> = [Sight { id: "m:1", name: "Screen 1", w: 2560, h: 1440 }, Sight { id: "m:2", name: "Screen 2", w: 1920, h: 1080 }]
+    let some: [(str, str, u32, u32); 6] = [
+        ("Schematic Editor", "drone-box rev C, sheet 2 of 3 - Schematic Editor", 1800, 1100)
+        ("Firefox", "Springs, stairs and other rooms, eleven recordings of the same snare - Firefox", 1400, 1000)
+        ("Notes", "shopping for saturday - Notes", 640, 820)
+        ("Terminal", "make flash", 900, 600)
+        ("Calculator", "Calculator", 420, 620)
+        ("", "take 14 with the long spring", 1200, 700)
+    ]
+    for i in 0..6 { let (app, name, w, h) = some[i]; out.push(Sight { id: "w:${i + 1}", window: true, name: name.clone(), app: app.clone(), w, h }) }
+    out
+}
+
 priv fn for_level(k: f32) -> AvNews { .Level(k * 100.0) }
 
 /// What Discord says to going into a call, and to watching someone in it.

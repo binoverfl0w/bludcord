@@ -71,8 +71,49 @@ pub fn answer_of(words: Vec<str>, text: [u8], most: u64) -> Option<Vec<u8>> need
     if c.end(if good { 1000 } else { 0 }) && good { .Some(all) } else { .None }
 }
 
+/// The name of a browser as a person knows it, from the program's path.
+pub fn browser_title(path: str) -> str {
+    let low = std.text.ascii_lower_str(path)
+    if low.ends_with("msedge.exe") { return "Microsoft Edge" }
+    if low.ends_with("chrome.exe") { return "Google Chrome" }
+    if low.ends_with("brave.exe") { return "Brave" }
+    if low.ends_with("vivaldi.exe") { return "Vivaldi" }
+    if low.ends_with("chromium.exe") { return "Chromium" }
+    if low.ends_with("opera.exe") { return "Opera" }
+    if low.ends_with("firefox.exe") { return "Firefox" }
+    if low.ends_with("iexplore.exe") { return "Internet Explorer" }
+    path.clone()
+}
+
+/// Whether this program can steer that browser: the Chromium family, not Firefox. Opera is one of them, but what it is
+/// started by is not always what stays, so it is tried only after all others.
+pub fn browser_steerable(path: str) -> bool {
+    let low = std.text.ascii_lower_str(path)
+    low.ends_with("chrome.exe") || low.ends_with("msedge.exe") || low.ends_with("brave.exe")
+        || low.ends_with("vivaldi.exe") || low.ends_with("chromium.exe")
+}
+
+/// The sentence a person sees when their default browser cannot be steered and another was opened.
+pub fn browser_note(default_path: str, chosen: str) -> str {
+    if default_path == "" || chosen == "" || browser_steerable(default_path) { return "" }
+    if std.text.ascii_lower_str(default_path) == std.text.ascii_lower_str(chosen) { return "" }
+    "Your default browser is ${browser_title(default_path)}, which cannot be steered, so bludcord opened ${browser_title(chosen)} instead."
+}
+
+/// The browser Windows opens web addresses with, or "" where the system does not say.
+pub fn browser_default() -> str needs { Native } {
+    match std.os.target() {
+        .Windows => {
+            let out: Vec<u8> = Vec.filled(2048, 0)
+            let n = Native.browser_default(mut out)
+            std.text.from_utf8_lossy(out.view_of()[0..n])
+        }
+        _ => ""
+    }
+}
+
 /// The browsers that can be steered, by where they are: the first that is there is taken.
-pub fn browsers() -> Vec<str> needs { std.sys.Env } {
+pub fn browsers() -> Vec<str> needs { std.sys.Env, std.sys.Fs, Native } {
     match std.os.target() {
         .MacOs => {
             let out: Vec<str> = []
@@ -85,11 +126,17 @@ pub fn browsers() -> Vec<str> needs { std.sys.Env } {
         }
         .Windows => {
             let out: Vec<str> = []
+            let def = browser_default()
+            if def != "" && browser_steerable(def) && (std.sys.Fs.exists(def) catch { _ => false }) { out.push(def.clone()) }
             for at in ["Google\\Chrome\\Application\\chrome.exe", "Chromium\\Application\\chrome.exe", "BraveSoftware\\Brave-Browser\\Application\\brave.exe", "Vivaldi\\Application\\vivaldi.exe", "Microsoft\\Edge\\Application\\msedge.exe"] {
                 for top in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
-                    if std.sys.Env.var_non_empty(top) is .Some(d) { out.push("$d\\$at") }
+                    if std.sys.Env.var_non_empty(top) is .Some(d) {
+                        let path = "$d\\$at"
+                        if (std.sys.Fs.exists(path) catch { _ => false }) && !(out.any { x => x == path }) { out.push(path) }
+                    }
                 }
             }
+            if std.text.ascii_lower_str(def).ends_with("opera.exe") && (std.sys.Fs.exists(def) catch { _ => false }) { out.push(def.clone()) }
             out
         }
         _ => ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "brave", "brave-browser", "vivaldi-stable", "microsoft-edge-stable", "helium"]

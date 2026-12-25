@@ -164,6 +164,7 @@ priv fn gather(a: App, mut n: Needs) {
         }
         .Ask { title, text, .. } => { n.text(title); n.text(text) }
         .Menu { items, .. } => for i in items { n.text(i.label) }
+        .Screens => for k in a.show.all { n.text(k.name); n.text(k.app); if a.demo { n.pics.push(sight_pic(k, n.g)) } }
         _ => {}
     }
     if a.looking() is .Some(look) { n.pics.push(view_pic(a, look.0[look.1])) }

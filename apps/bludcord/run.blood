@@ -41,10 +41,17 @@ pub fn box_id() -> ui.Id {
     ui.key("all").child("main").index(0).child("in").child("compose").index(0).child("in").child("boxhold").index(0).child("box")
 }
 
+/// Whether this run has an icon beside the clock: on Windows, and never for the demo, a script, or
+/// a test server unless `BLUDCORD_TEST_TRAY` gives it a tray of its own.
+pub fn tray_wanted(demo: bool, script: str) -> bool needs { std.sys.Env } {
+    desk.tray_mode(std.os.target(), demo, script != "", std.sys.Env.var_non_empty("BLUDCORD_TEST_SERVER") is .Some(_), std.sys.Env.var_non_empty("BLUDCORD_TEST_TRAY") is .Some(_))
+}
+
 pub fn open(site: Site, demo: bool, script: str) -> u8 needs { std.sys.Stdio,
     ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
     http.HostLookup, http.Client, desk.Desk, desk.Native,
 } {
+    if tray_wanted(demo, script) && !desk.one_start() { return 0 }
     let orders = std.sync.Channel.unbounded<Order>()
     let jobs = std.sync.Channel.unbounded<Job>()
     let mail = std.sync.Channel.unbounded<Job>()
@@ -131,6 +138,8 @@ priv fn slant(mut r: ui.app.Runner<ui.app.Main, Msg>, own: bool) needs { ui.Wind
 
 /// How long until the window has something new to show by itself.
 priv fn App.beat(a: App) -> i64 {
+    // Beside the clock nothing is drawn and the liquid stands still.
+    if a.hidden { return 10_000_000_000 }
     if a.pet.lively() && (a.focused || a.signed) { return FRAME }
     if !a.signed && a.focused && a.gore.lively() { return FRAME }
     if a.carry is .Some(c) { if c.far { return FRAME } }
@@ -139,6 +148,7 @@ priv fn App.beat(a: App) -> i64 {
     if lively && a.focused { return FRAME * 2 }
     if a.moving && a.focused && !a.prefs.calm { return FRAME * 2 }
     if a.ooze.moving && a.focused { return FRAME * a.ooze.pace() }
+    if a.show_waits() { return 500_000_000 }
     if a.react_due != 0 { return 60_000_000 }
     if (a.box_on || a.chain.desk.on) && a.focused { return 265_000_000 }
     // Something is asked for as soon as the typing pauses.
@@ -153,11 +163,12 @@ priv fn App.beat(a: App) -> i64 {
 priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 needs { std.sys.Stdio,
     ui.WindowHost, ui.FileDrops, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random, desk.Desk, desk.Native,
 } {
-    let a = App { site: site.clone(), demo, prefs: if demo { Prefs {} } else { load_prefs(home) } }
+    let a = App { site: site.clone(), demo, prefs: if demo { Prefs {} } else { load_prefs(home) }, tray: tray_wanted(demo, script) }
     let hid = script != ""
     desk.stamp("starting")
     let r = if hid { ui.app.Runner.open_headless<ui.app.Main, Msg>(.Scale1x) } else { ui.app.Runner.open<ui.app.Main, Msg>() }
     defer r.close()
+    defer desk.Native.tray_stop()
     desk.stamp("the toolkit is up")
     // All of them are there from the start, so a look and its letters can be changed at once; a file is
     // only opened when something is written in it.
@@ -168,8 +179,8 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
     slant(mut r, lettered)
     a.scratch = desk.scratch_dir()
     let helper = std.sys.Env.var_non_empty("BLUDCORD_AV") ?? desk.beside("bludcord-av")
-    // Said at once then, and films are opened in the browser.
-    if !demo && !(std.os.target() is .Linux) { a.helper = .Missing }
+    // macOS has no helper yet: said at once then, and films are opened in the browser.
+    if !demo && !has_helper(std.os.target()) { a.helper = .Missing }
     a.tell_time()
     if demo {
         a.play_along()
@@ -186,8 +197,10 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
         }
     }
     let play = Play.new(script)
-    let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1240.0, h: 800.0 }, min: .Some(ui.app.Size { w: 760.0, h: 480.0 }) } }
     let known: u64 = 0
+    let tray_started = false
+    let last_tip = ""
+    let last_menu = ""
     // Whose colours the sleeping drop has and how fine it is; how fine the other is, and whether it moved.
     let napped: (u64, f32) = (99, 0.0)
     let dropped: f32 = 0.0
@@ -205,12 +218,13 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
     let past_at = a.tick + PAST_EVERY
     while r.next(mut a,
         { a, mut sh =>
+            let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1240.0, h: 800.0 }, min: .Some(ui.app.Size { w: 760.0, h: 480.0 }), visible: !a.hidden } }
             sh.window_with(FAR, "bludcord", spec)
             sh.on_change({ info => Msg.Info(info) })
             sh.on_close(.Stop)
             sh.every("beat", std.time.Duration { ns: if hid { FRAME } else { a.beat() } }, .Tick)
         },
-        { _, a, mut v => draw(a, mut v) },
+        { _, a, mut v => if !a.hidden { draw(a, mut v) } },
         { mut a, move m, mut cmds =>
             a.tell_time()
             let handle = known
@@ -226,6 +240,24 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
         a.tell_time()
         let fresh = handle != known
         known = handle
+        if tray_started {
+            let cmd = desk.tray_take()
+            if cmd == desk.TRAY_SHOW {
+                a.hidden = false
+                fresh = true
+                let _ = r.with_window(FAR) { mut win => let _ = win.set_visible(true) }
+                let _ = desk.Native.wake()
+            } else if cmd == desk.TRAY_MUTE {
+                a.call_do(.Mic)
+                fresh = true
+            } else if cmd == desk.TRAY_LEAVE {
+                a.call_do(.Hang)
+                fresh = true
+            } else if cmd == desk.TRAY_QUIT {
+                r.request_quit()
+                break
+            }
+        }
         let shape = r.pointer_shape(FAR)
         let _ = r.with_window(FAR) { mut win => let _ = win.set_cursor(shape) }
         // Its shape is only known when what was done has been drawn: one more turn for that.
@@ -235,7 +267,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
             let (px, py) = { let at = r.pointer_at(FAR); (at.0, at.1 - a.barred) }
             if a.log_over(px - a.main_x(), py - 8.0 - a.log_top()) { fresh = true }
         } else if a.log_left() { fresh = true }
-        if known != 0 {
+        if known != 0 && !a.hidden {
             let (px, py) = { let at = r.pointer_at(FAR); (at.0, at.1 - a.barred) }
             let was = a.pet.here
             if a.pet_turn(px, py) { fresh = true; stirs = a.pet.here }
@@ -409,8 +441,20 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
             }
         }
         if (a.own_letters && a.prefs.letters) != lettered { lettered = !lettered; slant(mut r, lettered); fresh = true }
+        if a.tray && known != 0 {
+            let tip = desk.tray_tip(a.store.all_pings())
+            let menu = desk.tray_menu_text(!(a.call.state is .Off), a.prefs.ears.muted || a.prefs.ears.deaf)
+            if !tray_started {
+                tray_started = desk.tray_start(tip, menu)
+                if tray_started { last_tip = tip.clone(); last_menu = menu.clone() } else { a.tray = false }
+            } else if tip != last_tip || menu != last_menu {
+                desk.tray_set(tip, menu)
+                last_tip = tip.clone()
+                last_menu = menu.clone()
+            }
+        }
         if drops >= TRIM_DROPS && trim_at == 0 { trim_at = a.tick + TRIM_AFTER; drops = 0 }
-        if fresh {
+        if fresh && !a.hidden {
             provide { Meter.Host(handle, a.look_no()) } { a.arrange() }
             if stirs || a.pet.here && a.scale != dropped {
                 stirs = false

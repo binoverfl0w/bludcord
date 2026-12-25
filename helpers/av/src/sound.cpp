@@ -12,8 +12,6 @@
 #include <modules/audio_processing/include/audio_processing.h>
 #include <opus/opus.h>
 #include <rnnoise.h>
-#include <time.h>
-#include <unistd.h>
 
 #include "json.hpp"
 #include "ogg.hpp"
@@ -57,7 +55,7 @@ class FakeIn {
         bool beep = name.starts_with("beep:"), loop = name.starts_with("loop:");
         std::vector<float> wave;
         if (name.starts_with("wave:"))
-            if (FILE* f = fopen(name.c_str() + 5, "rbe")) {
+            if (FILE* f = open_file(name.substr(5), "rbe")) {
                 wave.resize(kRate * 60);
                 wave.resize(fread(wave.data(), sizeof(float), wave.size(), f));
                 fclose(f);
@@ -81,7 +79,7 @@ class FakeIn {
                 captured(b, kTick);
                 next += 10000;
                 int64_t wait = next - now_us();
-                if (wait > 0) usleep(useconds_t(wait));
+                if (wait > 0) sleep_us(wait);
             }
         });
     }
@@ -100,7 +98,7 @@ class FakeOut {
   public:
     explicit FakeOut(const std::string& name)
     {
-        if (name.starts_with("raw:")) f_ = fopen(name.c_str() + 4, "abe");
+        if (name.starts_with("raw:")) f_ = open_file(name.substr(4), "abe");
         thread_ = std::thread([this] {
             name_thread("av-fake-out");
             set_latency(0);
@@ -116,7 +114,7 @@ class FakeOut {
                 }
                 next += 10000;
                 int64_t wait = next - now_us();
-                if (wait > 0) usleep(useconds_t(wait));
+                if (wait > 0) sleep_us(wait);
             }
         });
     }
@@ -458,6 +456,12 @@ void set_output(const std::string& device, double gain)
     tick();
 }
 
+std::string output_device()
+{
+    std::lock_guard lock(m);
+    return out_device;
+}
+
 void set_mute(bool on)
 {
     {
@@ -537,7 +541,7 @@ void recorded(bool keep)
     }
     bool ok = r->file.finish(r->samples);
     if (!keep) {
-        unlink(r->path.c_str());
+        remove_file(r->path);
         return;
     }
     if (!ok) return trouble("Could not write the recording.");
@@ -546,7 +550,7 @@ void recorded(bool keep)
     size_t want = std::min<size_t>(256, r->loud.size());
     for (size_t i = 0; i < want; ++i) {
         size_t from = i * r->loud.size() / want, to = std::max(from + 1, (i + 1) * r->loud.size() / want);
-        wave.push_back(*std::max_element(r->loud.begin() + long(from), r->loud.begin() + long(to)));
+        wave.push_back(*std::max_element(r->loud.begin() + ptrdiff_t(from), r->loud.begin() + ptrdiff_t(to)));
     }
     emit(Obj().s("on", "recorded").s("path", r->path).f("secs", double(r->samples) / kRate)
              .s("wave", base64(wave.data(), wave.size())).done());
@@ -587,7 +591,7 @@ void captured(const float* mono, int frames)
     mic->rest_.insert(mic->rest_.end(), mono, mono + frames);
     size_t at = 0;
     for (; mic->rest_.size() - at >= kTick; at += kTick) tick_mic(*mic, mic->rest_.data() + at);
-    mic->rest_.erase(mic->rest_.begin(), mic->rest_.begin() + long(at));
+    mic->rest_.erase(mic->rest_.begin(), mic->rest_.begin() + ptrdiff_t(at));
 }
 
 void render(float* out, int frames)
@@ -621,7 +625,7 @@ void render(float* out, int frames)
     far_rest.insert(far_rest.end(), out, out + 2 * frames);
     size_t at = 0;
     for (; far_rest.size() - at >= 2 * kTick; at += 2 * kTick) mic->far(far_rest.data() + at);
-    far_rest.erase(far_rest.begin(), far_rest.begin() + long(at));
+    far_rest.erase(far_rest.begin(), far_rest.begin() + ptrdiff_t(at));
 }
 
 bool tick()

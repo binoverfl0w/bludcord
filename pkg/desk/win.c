@@ -1,4 +1,22 @@
 // Windows: programs that are spoken to, its emoji, its vault for secrets, and its notifications.
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#ifndef COBJMACROS
+#define COBJMACROS
+#endif
 #include "desk.h"
 #include <windows.h>
 #include <d2d1.h>
@@ -10,6 +28,9 @@
 #include <wchar.h>
 #include <wincodec.h>
 #include <wincred.h>
+#include <winreg.h>
+
+uint64_t desk_wake(void);
 
 /// UTF-16 with a 0 at its end, to be freed.
 static wchar_t *wide(const uint8_t *text, uint64_t len) {
@@ -35,10 +56,101 @@ uint64_t desk_program(uint8_t *out, uint64_t cap) {
     return got > 0 ? (uint64_t)got : 0;
 }
 
-// Calls, films and voice messages are Linux's for now: no program shares pictures here.
-uint64_t desk_film_open(uint64_t slot, const uint8_t *name, uint64_t len) { (void)slot; (void)name; (void)len; return 0; }
-uint64_t desk_film_close(uint64_t slot) { (void)slot; return 0; }
-uint64_t desk_film_frame(uint64_t slot, uint8_t *out, uint64_t cap) { (void)slot; (void)out; (void)cap; return 0; }
+// The user's chosen browser for https addresses: the ProgId under UserChoice and the program that
+// its open command names. Only read, never written.
+uint64_t desk_browser_default(uint8_t *out, uint64_t cap) {
+    HKEY  key = NULL;
+    wchar_t prog[256];
+    DWORD   kind = 0, size = (DWORD)sizeof prog;
+    LONG    r = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice", 0, KEY_READ, &key);
+    if (r != ERROR_SUCCESS) return 0;
+    r = RegQueryValueExW(key, L"ProgId", NULL, &kind, (BYTE *)prog, &size);
+    RegCloseKey(key);
+    if (r != ERROR_SUCCESS || kind != REG_SZ || size < 2 || size > (DWORD)sizeof prog) return 0;
+    prog[size / sizeof(wchar_t) - 1] = 0;
+
+    wchar_t command[512] = L"";
+    swprintf(command, 512, L"%ls\\shell\\open\\command", prog);
+    command[511] = 0;
+    key = NULL;
+    r = RegOpenKeyExW(HKEY_CLASSES_ROOT, command, 0, KEY_READ, &key);
+    if (r != ERROR_SUCCESS) return 0;
+    wchar_t cmd[2048];
+    kind = 0;
+    size = (DWORD)sizeof cmd;
+    r = RegQueryValueExW(key, NULL, NULL, &kind, (BYTE *)cmd, &size);
+    RegCloseKey(key);
+    if (r != ERROR_SUCCESS || kind != REG_SZ || size < 2 || size > (DWORD)sizeof cmd) return 0;
+    cmd[size / sizeof(wchar_t) - 1] = 0;
+
+    wchar_t expanded[2048];
+    if (wcsstr(cmd, L"%")) {
+        const DWORD n = ExpandEnvironmentStringsW(cmd, expanded, 2048);
+        if (n == 0 || n > (DWORD)2048) return 0;
+    } else {
+        wcscpy(expanded, cmd);
+    }
+    const wchar_t *p = expanded;
+    while (*p == L' ' || *p == L'\t') p++;
+    wchar_t exe[2048];
+    size_t  n = 0;
+    if (*p == L'"') {
+        p++;
+        while (*p && *p != L'"' && n < 2047) exe[n++] = *p++;
+    } else {
+        while (*p && *p != L' ' && *p != L'\t' && n < 2047) exe[n++] = *p++;
+    }
+    exe[n] = 0;
+    if (n == 0) return 0;
+    const int got = WideCharToMultiByte(CP_UTF8, 0, exe, (int)n, (char *)out, (int)cap, NULL, NULL);
+    return got > 0 ? (uint64_t)got : 0;
+}
+
+// ---- moving pictures ----
+
+// Named memory of each that both programs have mapped. `helpers/av/PROTOCOL.md` has the layout.
+#define FILMS 32
+static struct { const uint8_t *at; uint64_t size; } film[FILMS];
+
+uint64_t desk_film_close(uint64_t slot) {
+    if (slot < FILMS && film[slot].at) {
+        UnmapViewOfFile(film[slot].at);
+        film[slot].at = NULL;
+        film[slot].size = 0;
+    }
+    return 0;
+}
+
+uint64_t desk_film_open(uint64_t slot, const uint8_t *name, uint64_t len) {
+    static const char ours[] = "Local\\bludcord-av-";
+    const uint64_t head = sizeof ours - 1;
+    if (slot >= FILMS || !name || len <= head || len >= 4096 || memcmp(name, ours, (size_t)head) != 0) return 0;
+    // Only one name of this program's own, and nothing that could lead out of its folder.
+    if (memchr(name, 0, (size_t)len) || memchr(name + head, '\\', (size_t)(len - head))) return 0;
+    wchar_t *w = wide(name, len);
+    if (!w) return 0;
+    desk_film_close(slot);
+    HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, w);
+    free(w);
+    if (!map) return 0;
+    void *at = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
+    CloseHandle(map);
+    if (!at) return 0;
+    MEMORY_BASIC_INFORMATION where;
+    const SIZE_T got = VirtualQuery(at, &where, sizeof where);
+    if (got != sizeof where || where.State != MEM_COMMIT || where.RegionSize < 64) {
+        UnmapViewOfFile(at);
+        return 0;
+    }
+    film[slot].at = at;
+    film[slot].size = (uint64_t)where.RegionSize;
+    return 1;
+}
+
+uint64_t desk_film_frame(uint64_t slot, uint8_t *out, uint64_t cap) {
+    if (slot >= FILMS || !film[slot].at) return 0;
+    return desk_film_picture(film[slot].at, film[slot].size, out, cap);
+}
 
 // ---- programs ----
 
@@ -65,16 +177,30 @@ static void shut(HANDLE *h) {
     *h = NULL;
 }
 
+/// Ends every process of a job and waits for them to be gone, so that their files can be removed.
+static void end_job(HANDLE *job) {
+    if (!*job) return;
+    TerminateJobObject(*job, 1);
+    for (int i = 0; i < 200; i++) {
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info;
+        if (!QueryInformationJobObject(*job, JobObjectBasicAccountingInformation, &info, sizeof info, NULL) || info.ActiveProcesses == 0) break;
+        Sleep(10);
+    }
+    CloseHandle(*job);
+    *job = NULL;
+}
+
 uint64_t desk_child_start(const uint8_t *words, uint64_t len, uint64_t at) {
     wchar_t *all = wide(words, len);
     // Every letter could need a slash before it.
     wchar_t *line = all ? calloc(2 * (size_t)len + 512, sizeof *line) : NULL;
     if (!line) { free(all); return 0; }
     const int count = MultiByteToWideChar(CP_UTF8, 0, (const char *)words, (int)len, NULL, 0);
-    size_t    n = 0;
+    size_t    n = 0, after_program = 0;
     for (int i = 0; i < count; i += (int)wcslen(all + i) + 1) {
         if (n) line[n++] = L' ';
         n += quote(line + n, all + i);
+        if (i == 0) after_program = n;
     }
 
     uint64_t slot = 0;
@@ -91,8 +217,17 @@ uint64_t desk_child_start(const uint8_t *words, uint64_t len, uint64_t at) {
         SetHandleInformation(in[0], HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(out[0], HANDLE_FLAG_INHERIT, 0);
         none = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &pass, OPEN_EXISTING, 0, NULL);
-        // There are no numbers for files here, so a browser is told where its pipes are.
-        if (at == DESK_AT_PIPES) swprintf(line + n, 128, L" --remote-debugging-io-pipes=%llu,%llu", (unsigned long long)(uintptr_t)in[1], (unsigned long long)(uintptr_t)out[1]);
+        // There are no numbers for files here, so a browser is told where its pipes are. Right after
+        // the program, before every other word, so that a URL never hides this switch.
+        if (at == DESK_AT_PIPES) {
+            wchar_t    pipes[128];
+            const int  added = swprintf(pipes, 128, L" --remote-debugging-io-pipes=%llu,%llu", (unsigned long long)(uintptr_t)in[1], (unsigned long long)(uintptr_t)out[1]);
+            if (added > 0 && after_program > 0 && n + (size_t)added < 2 * (size_t)len + 512) {
+                memmove(line + after_program + added, line + after_program, (n - after_program + 1) * sizeof(wchar_t));
+                memcpy(line + after_program, pipes, (size_t)added * sizeof(wchar_t));
+                n += (size_t)added;
+            }
+        }
         // Only these are handed on, whatever else the program has open.
         HANDLE         mine[3] = { in[1], out[1], none };
         STARTUPINFOEXW how = {0};
@@ -190,7 +325,7 @@ uint64_t desk_child_end(uint64_t id, uint64_t ms) {
     const bool gone = WaitForSingleObject(kids[id - 1].process, ms > 60000 ? 60000 : (DWORD)ms) == WAIT_OBJECT_0;
     if (gone) GetExitCodeProcess(kids[id - 1].process, &code);
     else TerminateProcess(kids[id - 1].process, 1);
-    shut(&kids[id - 1].job);
+    end_job(&kids[id - 1].job);
     WaitForSingleObject(kids[id - 1].process, 5000);
     shut(&kids[id - 1].process);
     shut(&kids[id - 1].out);
@@ -233,14 +368,39 @@ uint64_t desk_secret_forget(const uint8_t *name, uint64_t len) {
 
 // ---- notifications ----
 
+/// The program's own icon, which is resource 1 of the exe. Without one, the system's sign.
+static HICON app_icon(int cx, int cy, bool *owned) {
+    HICON ic = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR);
+    if (ic) {
+        if (owned) *owned = true;
+        return ic;
+    }
+    if (owned) *owned = false;
+    return LoadIconW(NULL, IDI_APPLICATION);
+}
+
+/// The size of an icon beside the clock, at the system's DPI.
+static void icon_size(int *cx, int *cy) {
+    UINT dpi = GetDpiForSystem();
+    if (dpi < 48) dpi = 96;
+    *cx = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+    *cy = GetSystemMetricsForDpi(SM_CYSMICON, dpi);
+    if (*cx < 1) *cx = 16;
+    if (*cy < 1) *cy = 16;
+}
+
 typedef struct { wchar_t title[64], body[256]; } Note;
 
 /// One belongs to a sign beside the clock, so there is one for as long as the note is shown.
 static DWORD WINAPI show_note(void *arg) {
     Note *note = arg;
+    int   cx = 16, cy = 16;
+    icon_size(&cx, &cy);
+    bool  owned = false;
+    HICON icon = app_icon(cx, cy, &owned);
     HWND  w = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, GetModuleHandleW(NULL), NULL);
     if (w) {
-        NOTIFYICONDATAW d = { .cbSize = sizeof d, .hWnd = w, .uID = 1, .uFlags = NIF_ICON | NIF_TIP | NIF_INFO, .hIcon = LoadIconW(NULL, IDI_APPLICATION), .dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME };
+        NOTIFYICONDATAW d = { .cbSize = sizeof d, .hWnd = w, .uID = 1, .uFlags = NIF_ICON | NIF_TIP | NIF_INFO, .hIcon = icon, .dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME };
         wcscpy(d.szTip, L"bludcord");
         wcscpy(d.szInfoTitle, note->title);
         wcscpy(d.szInfo, note->body);
@@ -254,6 +414,7 @@ static DWORD WINAPI show_note(void *arg) {
         Shell_NotifyIconW(NIM_DELETE, &d);
         DestroyWindow(w);
     }
+    if (owned && icon) DestroyIcon(icon);
     free(note);
     return 0;
 }
@@ -272,6 +433,271 @@ uint64_t desk_notify(const uint8_t *title, uint64_t title_len, const uint8_t *bo
     free(b);
     if (!thread) { free(note); return 0; }
     CloseHandle(thread);
+    return 1;
+}
+
+// ---- the notification area ----
+
+// A hidden top-level window of the UI thread for the icon's clicks and the desktop's broadcasts.
+// Its messages are pumped by the thread that made it, the one that runs the program's window.
+#define TRAY_CLASS L"BludcordTrayWindow"
+#define TRAY_CALL (WM_APP + 0x60)
+#define TRAY_LINES 4
+#define TRAY_LINE_MAX 64
+static struct {
+    HWND    hwnd;
+    HICON   icon;
+    bool    icon_owned;
+    bool    added;
+    UINT    taskbar;
+    UINT    show;
+    wchar_t key[256];
+    wchar_t tip[128];
+    wchar_t lines[TRAY_LINES][TRAY_LINE_MAX];
+    int     count;
+} tray;
+static volatile LONG tray_pending;
+
+/// What this user's copy of the program is called, apart for each test tray that is asked for.
+static void instance_key(wchar_t *out, size_t cap) {
+    wchar_t user[128] = L"user";
+    DWORD   n = 128;
+    if (!GetUserNameW(user, &n) || user[0] == 0) wcscpy(user, L"user");
+    wchar_t tag[64] = L"";
+    DWORD   got = GetEnvironmentVariableW(L"BLUDCORD_TEST_TRAY", tag, 64);
+    size_t  w = 0;
+    if (got > 0 && got < 64 && !(got == 1 && tag[0] == L'0')) {
+        for (DWORD i = 0; i < got && w < 40; i++) {
+            wchar_t c = tag[i];
+            if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'-') tag[w++] = c;
+        }
+        if (w == 0) { tag[0] = L't'; tag[1] = L'e'; tag[2] = L's'; tag[3] = L't'; w = 4; }
+    }
+    tag[w] = 0;
+    wchar_t all[256];
+    wcscpy(all, L"bludcord");
+    if (w > 0) { wcscat(all, L"-test-"); wcscat(all, tag); }
+    wcscat(all, L"-");
+    wcscat(all, user);
+    wcsncpy(out, all, cap - 1);
+    out[cap - 1] = 0;
+}
+
+static void tray_request(uint64_t what) {
+    InterlockedExchange(&tray_pending, (LONG)what);
+    desk_wake();
+}
+
+/// For the tests: Explorer does not answer in the first four seconds.
+static bool tray_late(void) {
+    static ULONGLONG first = 0;
+    if (first == 0) first = GetTickCount64();
+    return GetTickCount64() - first < 4000 && GetEnvironmentVariableW(L"BLUDCORD_TEST_TRAY_LATE", NULL, 0) > 0;
+}
+
+/// The timer that tries again as long as the icon is not there.
+#define TRAY_AGAIN 1
+
+static bool tray_add(void) {
+    if (!tray.hwnd) return false;
+    NOTIFYICONDATAW d;
+    memset(&d, 0, sizeof d);
+    d.cbSize = sizeof d;
+    d.hWnd = tray.hwnd;
+    d.uID = 1;
+    d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    d.uCallbackMessage = TRAY_CALL;
+    d.hIcon = tray.icon;
+    wcsncpy(d.szTip, tray.tip, sizeof d.szTip / sizeof d.szTip[0] - 1);
+    d.szTip[sizeof d.szTip / sizeof d.szTip[0] - 1] = 0;
+    // Explorer may be too busy to answer, above all right after signing in to Windows. It may have taken the icon all the same.
+    tray.added = !tray_late() && (Shell_NotifyIconW(NIM_ADD, &d) || Shell_NotifyIconW(NIM_MODIFY, &d));
+    if (tray.added) KillTimer(tray.hwnd, TRAY_AGAIN); else SetTimer(tray.hwnd, TRAY_AGAIN, 2000, NULL);
+    return tray.added;
+}
+
+static void tray_refresh(void) {
+    if (!tray.hwnd) return;
+    if (!tray.added) { (void)tray_add(); return; }
+    NOTIFYICONDATAW d;
+    memset(&d, 0, sizeof d);
+    d.cbSize = sizeof d;
+    d.hWnd = tray.hwnd;
+    d.uID = 1;
+    d.uFlags = NIF_TIP;
+    wcsncpy(d.szTip, tray.tip, sizeof d.szTip / sizeof d.szTip[0] - 1);
+    d.szTip[sizeof d.szTip / sizeof d.szTip[0] - 1] = 0;
+    if (!Shell_NotifyIconW(NIM_MODIFY, &d)) (void)tray_add();
+}
+
+static void tray_words(const uint8_t *tip, uint64_t tip_len, const uint8_t *menu, uint64_t menu_len) {
+    wchar_t *t = tip && tip_len ? wide(tip, tip_len) : NULL;
+    if (t) {
+        wcsncpy(tray.tip, t, sizeof tray.tip / sizeof tray.tip[0] - 1);
+        tray.tip[sizeof tray.tip / sizeof tray.tip[0] - 1] = 0;
+        free(t);
+    }
+    tray.count = 0;
+    wchar_t *m = menu && menu_len ? wide(menu, menu_len) : NULL;
+    if (m) {
+        wchar_t *p = m;
+        while (*p && tray.count < TRAY_LINES) {
+            wchar_t *e = p;
+            while (*e && *e != L'\n') e++;
+            size_t n = (size_t)(e - p);
+            if (n >= TRAY_LINE_MAX) n = TRAY_LINE_MAX - 1;
+            if (n > 0) {
+                wmemcpy(tray.lines[tray.count], p, n);
+                tray.lines[tray.count][n] = 0;
+                tray.count++;
+            }
+            p = *e ? e + 1 : e;
+        }
+        free(m);
+    }
+}
+
+static LRESULT CALLBACK tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (tray.taskbar != 0 && msg == tray.taskbar) {
+        // Explorer began anew: the old icon went with it.
+        tray.added = false;
+        (void)tray_add();
+        return 0;
+    }
+    if (msg == WM_TIMER && wp == TRAY_AGAIN) {
+        if (tray.added) KillTimer(hwnd, TRAY_AGAIN); else (void)tray_add();
+        return 0;
+    }
+    if (tray.show != 0 && msg == tray.show) {
+        tray_request(1);
+        return 0;
+    }
+    if (msg == TRAY_CALL) {
+        UINT ev = LOWORD((DWORD_PTR)lp);
+        if (ev == WM_LBUTTONUP) { tray_request(1); return 0; }
+        if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
+            HMENU m = CreatePopupMenu();
+            if (!m) return 0;
+            int n = tray.count;
+            for (int i = 0; i < n; i++) {
+                // The first line shows the window, the last quits; in between are the call's.
+                UINT id = i == 0 ? 1u : (i == n - 1 ? 4u : (i == 1 ? 2u : 3u));
+                if (i == n - 1 && i > 0) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+                AppendMenuW(m, MF_STRING, id, tray.lines[i]);
+            }
+            POINT pt;
+            GetCursorPos(&pt);
+            SetForegroundWindow(hwnd);
+            (void)TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+            DestroyMenu(m);
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+            return 0;
+        }
+        return 0;
+    }
+    if (msg == WM_COMMAND) {
+        UINT id = LOWORD(wp);
+        if (id >= 1 && id <= 4) tray_request(id);
+        return 0;
+    }
+    if (msg == WM_QUERYENDSESSION) return TRUE;
+    if (msg == WM_ENDSESSION) {
+        if (wp) tray_request(4);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+uint64_t desk_tray_start(const uint8_t *tip, uint64_t tip_len, const uint8_t *menu, uint64_t menu_len) {
+    if (tray.hwnd) {
+        tray_words(tip, tip_len, menu, menu_len);
+        tray_refresh();
+        return 1;
+    }
+    instance_key(tray.key, sizeof tray.key / sizeof tray.key[0]);
+    HINSTANCE    inst = GetModuleHandleW(NULL);
+    static bool  class_ready = false;
+    if (!class_ready) {
+        WNDCLASSEXW wc;
+        memset(&wc, 0, sizeof wc);
+        wc.cbSize = sizeof wc;
+        wc.lpfnWndProc = tray_proc;
+        wc.hInstance = inst;
+        wc.lpszClassName = TRAY_CLASS;
+        ATOM a = RegisterClassExW(&wc);
+        class_ready = (a != 0) || (GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
+    }
+    if (!class_ready) return 0;
+    tray.taskbar = RegisterWindowMessageW(L"TaskbarCreated");
+    tray.show = RegisterWindowMessageW(L"BludcordTrayShow");
+    int cx = 16, cy = 16;
+    icon_size(&cx, &cy);
+    tray.icon = app_icon(cx, cy, &tray.icon_owned);
+    tray.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, TRAY_CLASS, tray.key, WS_POPUP, 0, 0, 0, 0, NULL, NULL, inst, NULL);
+    if (!tray.hwnd) {
+        if (tray.icon_owned && tray.icon) DestroyIcon(tray.icon);
+        tray.icon = NULL;
+        tray.icon_owned = false;
+        return 0;
+    }
+    tray_words(tip, tip_len, menu, menu_len);
+    tray.added = false;
+    (void)tray_add();
+    return 1;
+}
+
+uint64_t desk_tray_set(const uint8_t *tip, uint64_t tip_len, const uint8_t *menu, uint64_t menu_len) {
+    if (!tray.hwnd) return 0;
+    tray_words(tip, tip_len, menu, menu_len);
+    tray_refresh();
+    return 1;
+}
+
+uint64_t desk_tray_take(void) { return (uint64_t)(ULONG)InterlockedExchange(&tray_pending, 0); }
+
+uint64_t desk_tray_stop(void) {
+    if (tray.hwnd) {
+        NOTIFYICONDATAW d;
+        memset(&d, 0, sizeof d);
+        d.cbSize = sizeof d;
+        d.hWnd = tray.hwnd;
+        d.uID = 1;
+        (void)Shell_NotifyIconW(NIM_DELETE, &d);
+        DestroyWindow(tray.hwnd);
+        tray.hwnd = NULL;
+    }
+    if (tray.icon_owned && tray.icon) DestroyIcon(tray.icon);
+    tray.icon = NULL;
+    tray.icon_owned = false;
+    tray.added = false;
+    tray.count = 0;
+    InterlockedExchange(&tray_pending, 0);
+    return 1;
+}
+
+// ---- one copy for each user ----
+
+uint64_t desk_one_start(void) {
+    wchar_t key[256], name[280];
+    instance_key(key, sizeof key / sizeof key[0]);
+    wcscpy(name, L"Local\\");
+    wcscat(name, key);
+    HANDLE m = CreateMutexW(NULL, TRUE, name);
+    DWORD  err = GetLastError();
+    if (m && err == ERROR_ALREADY_EXISTS) {
+        CloseHandle(m);
+        HWND w = NULL;
+        for (int i = 0; i < 200 && !(w = FindWindowW(TRAY_CLASS, key)); i++) Sleep(10);
+        if (w) {
+            // Windows lets the copy that was just started come to the front, not the one that runs: hand that on.
+            DWORD pid = 0;
+            GetWindowThreadProcessId(w, &pid);
+            (void)AllowSetForegroundWindow(pid);
+            PostMessageW(w, RegisterWindowMessageW(L"BludcordTrayShow"), 0, 0);
+        }
+        return 0;
+    }
+    // The handle stays open for as long as the program, which is the name's life.
     return 1;
 }
 

@@ -46,13 +46,13 @@ class Socket {
     bool send(const void* data, size_t size, bool text);
     enum Got { Text, Binary, Closed, Nothing };
     Got take(Bytes& out);
-    int fd() const { return fd_; }
+    SocketId fd() const { return fd_; }
     int code() const { return code_; }
     void close(int code);
 
   private:
     void* curl_ = nullptr;
-    int fd_ = -1;
+    SocketId fd_ = kNoSocket;
     int code_ = 0;
     Bytes part_;
     bool text_ = false;

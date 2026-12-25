@@ -45,6 +45,8 @@ void remove_talker(const Talker* talker);
 
 void set_input(const Input& input);
 void set_output(const std::string& device, double gain);
+// What set_output chose; empty is the system's own.
+std::string output_device();
 void set_mute(bool on);
 void set_deaf(bool on);
 void set_talk(bool on);
@@ -90,10 +92,19 @@ bool out_good();
 bool devices(std::vector<Device>& inputs, std::vector<Device>& outputs);
 void close();  // lets go of the server when nothing is open
 
-// Everything the desktop plays except ourselves, for sharing a screen with its sound.
-// Reads `frames` stereo frames; what is missing is silence.
-bool open_desktop();
+// What the sound of a share is taken from.
+struct DesktopWish {
+    std::string source;  // the share's source: "w:<number>" a window, "m:<number>" a screen
+    std::string output;  // the output device bludcord uses; empty is the system's own
+};
+
+// Opens the desktop's sound for `wish`, or moves a running one to it. Only a live share's source and
+// output are taken; everything else the computer plays is left out. Reads `frames` stereo frames;
+// what is missing is silence.
+bool open_desktop(const DesktopWish& wish);
 void read_desktop(float* stereo, int frames);
 void close_desktop();
+// Only in a test run: checks the choosing of what a screen share takes; true when all is well.
+bool choose_test(std::string& why);
 
 } // namespace pulse

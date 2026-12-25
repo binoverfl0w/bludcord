@@ -6,7 +6,7 @@
 There is no Blood compiler for Windows yet, but the one for Linux writes LLVM IR for it, and with it the C of every
 package. This compiles both with clang, and links them with the libraries of Visual Studio.
 """
-import concurrent.futures, os, re, subprocess, sys, tempfile
+import atexit, concurrent.futures, os, re, shutil, subprocess, sys, tempfile
 
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Of the C library only the part that belongs to Visual Studio is linked in: every Windows has the rest.
@@ -32,6 +32,8 @@ def main():
         return done.returncode, " ".join(words[-3:]) + "\n" + done.stdout + done.stderr
 
     obj = tempfile.mkdtemp(prefix="bludcord-obj-")
+    # Several hundred objects: they go with the end of this, however it ends.
+    atexit.register(shutil.rmtree, obj, ignore_errors=True)
     jobs, flags, own = [], [], []
     for line in open(os.path.join(ir, "MANIFEST.txt"), encoding="utf-8"):
         key, _, rest = line.strip().partition(": ")

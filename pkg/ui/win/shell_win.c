@@ -298,6 +298,8 @@ typedef struct WinShell {
     WINDOWPLACEMENT   saved_placement;
     DWORD             saved_style;
     HCURSOR           hcursor;
+    HICON             icon_big;
+    HICON             icon_small;
     uint32_t          last_mods;
     uint16_t          pending_high_surrogate;
     char              title[256];
@@ -361,6 +363,8 @@ typedef struct WinShell {
 
 static UiHostTable g_shells = UI_HOST_TABLE_INIT;
 
+static void apply_window_icons(WinShell *s, HWND hwnd, UINT dpi);
+
 #define BORROW_SHELL(var, host) UI_HOST_BORROW(WinShell, var, &g_shells, (host))
 
 // Per-thread creation context: during CreateWindowExW the shell is not yet published in
@@ -407,6 +411,18 @@ static float effective_scale(const WinShell *s) {
     float bs = (s && s->scale > 0.0f) ? s->scale : 1.0f;
     float es = bs * ui_scale_of(s);
     return es < 0.5f ? 0.5f : es;
+}
+
+/// How far one notch of the wheel goes, in points: as many lines as the user has set in Windows, three to begin with, which is
+/// 100 points as in browsers. "One page at a time" is most of the window.
+static double wheel_notch(WinShell *s, UINT which) {
+    UINT lines = 3u;
+    if (!SystemParametersInfoW(which, 0, &lines, 0)) lines = 3u;
+    if (lines != WHEEL_PAGESCROLL) return (double)(lines > 100u ? 100u : lines) * (100.0 / 3.0);
+    RECT r;
+    if (!s->hwnd || !GetClientRect(s->hwnd, &r)) return 600.0;
+    UINT dpi = GetDpiForWindow(s->hwnd);
+    return (double)(r.bottom - r.top) * 96.0 / (double)(dpi ? dpi : 96u) * 0.85;
 }
 
 static int32_t clamp_fp16(double v) {
@@ -1095,7 +1111,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
         case WM_DPICHANGED: {
             UINT new_dpi = HIWORD(wp);
-            if (new_dpi >= 48u) s->scale = (float)new_dpi / 96.0f;
+            if (new_dpi >= 48u) { s->scale = (float)new_dpi / 96.0f; apply_window_icons(s, hwnd, new_dpi); }
             AcquireSRWLockShared(&s->a11y_mu);
             if (s->a11y) ui_win_a11y_set_scale(s->a11y, s->scale, ui_scale_of(s));
             ReleaseSRWLockShared(&s->a11y_mu);
@@ -1297,7 +1313,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
         case WM_MOUSEWHEEL: {
             short delta = (short)HIWORD(wp);
-            double dy = ((double)delta / (double)WHEEL_DELTA) * 24.0;
+            double dy = ((double)delta / (double)WHEEL_DELTA) * wheel_notch(s, SPI_GETWHEELSCROLLLINES);
             (void)push_event_shell(s, (HostEvent){
                 .kind = EV_SCROLL,
                 .mods = win_current_mods(),
@@ -1310,7 +1326,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
         case WM_MOUSEHWHEEL: {
             short delta = (short)HIWORD(wp);
-            double dx = -((double)delta / (double)WHEEL_DELTA) * 24.0;
+            double dx = -((double)delta / (double)WHEEL_DELTA) * wheel_notch(s, SPI_GETWHEELSCROLLCHARS);
             (void)push_event_shell(s, (HostEvent){
                 .kind = EV_SCROLL,
                 .mods = win_current_mods(),
@@ -1675,6 +1691,38 @@ static void clamp_initial_window_to_work(WinShell *s, HWND hwnd) {
     }
 }
 
+// Resource 1 of the exe, at the window's DPI. Without it nothing is set and the default stays.
+static HICON load_app_icon(int cx, int cy) {
+    if (cx < 1 || cy < 1) return NULL;
+    return (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR);
+}
+
+static void apply_window_icons(WinShell *s, HWND hwnd, UINT dpi) {
+    if (!s || !hwnd) return;
+    UINT use_dpi = dpi >= 48u ? dpi : 96u;
+    int  sw = GetSystemMetricsForDpi(SM_CXSMICON, use_dpi);
+    int  sh = GetSystemMetricsForDpi(SM_CYSMICON, use_dpi);
+    int  bw = GetSystemMetricsForDpi(SM_CXICON, use_dpi);
+    int  bh = GetSystemMetricsForDpi(SM_CYICON, use_dpi);
+    HICON small_ic = load_app_icon(sw, sh);
+    HICON big_ic = load_app_icon(bw, bh);
+    if (small_ic) {
+        HICON old = s->icon_small;
+        s->icon_small = small_ic;
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small_ic);
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL2, (LPARAM)small_ic);
+        SetClassLongPtrW(hwnd, GCLP_HICONSM, (LONG_PTR)small_ic);
+        if (old && old != s->icon_big) DestroyIcon(old);
+    }
+    if (big_ic) {
+        HICON old = s->icon_big;
+        s->icon_big = big_ic;
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)big_ic);
+        SetClassLongPtrW(hwnd, GCLP_HICON, (LONG_PTR)big_ic);
+        if (old && old != s->icon_small) DestroyIcon(old);
+    }
+}
+
 static bool init_windowed_surface(WinShell *s) {
     if (!g_wndclass_ready) return false;
 
@@ -1723,6 +1771,7 @@ static bool init_windowed_surface(WinShell *s) {
 
         UINT dpi = GetDpiForWindow(hwnd);
         s->scale = dpi >= 48u ? (float)dpi / 96.0f : 1.0f;
+        apply_window_icons(s, hwnd, dpi);
         if (dpi != 96u) {
             RECT dr = {
                 0, 0,
@@ -1854,9 +1903,17 @@ static void destroy_shell(WinShell *s, bool save_png) {
     }
 
     if (s->hwnd) {
+        if (s->icon_small && (HICON)GetClassLongPtrW(s->hwnd, GCLP_HICONSM) == s->icon_small) SetClassLongPtrW(s->hwnd, GCLP_HICONSM, 0);
+        if (s->icon_big && (HICON)GetClassLongPtrW(s->hwnd, GCLP_HICON) == s->icon_big) SetClassLongPtrW(s->hwnd, GCLP_HICON, 0);
         DestroyWindow(s->hwnd);
         s->hwnd = NULL;
     }
+    HICON small_ic = s->icon_small;
+    HICON big_ic = s->icon_big;
+    s->icon_small = NULL;
+    s->icon_big = NULL;
+    if (small_ic) DestroyIcon(small_ic);
+    if (big_ic && big_ic != small_ic) DestroyIcon(big_ic);
 
     if (s->wake_event) {
         CloseHandle(s->wake_event);
@@ -1894,6 +1951,28 @@ static uint64_t headless_next_event(WinShell *s, HostEvent *ev_buf) {
     }
     ev_buf[0] = ev;
     return 1uLL;
+}
+
+/// Waits for input, a wake or the end of `ms`. Windows counts its own timeouts in steps of 15.6 ms, so that a wait for 8 may take
+/// 31 and what moves stutters: short waits go by a timer that is exact, and that costs nothing while nobody waits for it.
+static void wait_ms_exact(HANDLE wake, DWORD ms, bool input) {
+    static _Thread_local HANDLE timer = NULL;
+    static _Thread_local bool   tried = false;
+    if (!tried) {
+        tried = true;
+        timer = CreateWaitableTimerExW(NULL, NULL, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, Windows 10 1803 */, TIMER_ALL_ACCESS);
+    }
+    HANDLE handles[2];
+    DWORD  n = 0;
+    if (wake) handles[n++] = wake;
+    DWORD timeout = ms;
+    if (timer && ms <= 50u) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)ms * 10000;
+        if (SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) { handles[n++] = timer; timeout = ms + 32u; }
+    }
+    if (input) (void)MsgWaitForMultipleObjectsEx(n, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    else if (n > 0u) (void)WaitForMultipleObjects(n, handles, FALSE, timeout);
 }
 
 static DWORD ms_until(uint64_t when, uint64_t now) {
@@ -2326,12 +2405,23 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
     BORROW_SHELL(s, host);
     if (!s || s->headless || !s->hwnd) return 0uLL;
     bool want_hidden = (visible == 0uLL);
-    if (s->hidden == want_hidden) return 0uLL;
+    if (s->hidden == want_hidden) {
+        // Asked to show a window that is already shown: bring it back in front, as it was.
+        if (!want_hidden) {
+            if (IsIconic(s->hwnd)) ShowWindow(s->hwnd, SW_RESTORE);
+            else ShowWindow(s->hwnd, s->no_key ? SW_SHOWNOACTIVATE : SW_SHOW);
+            if (!s->no_key) SetForegroundWindow(s->hwnd);
+            UpdateWindow(s->hwnd);
+        }
+        return 0uLL;
+    }
     s->hidden = want_hidden;
     if (want_hidden) {
         ShowWindow(s->hwnd, SW_HIDE);
     } else {
-        ShowWindow(s->hwnd, s->no_key ? SW_SHOWNOACTIVATE : SW_SHOW);
+        if (IsIconic(s->hwnd)) ShowWindow(s->hwnd, SW_RESTORE);
+        else ShowWindow(s->hwnd, s->no_key ? SW_SHOWNOACTIVATE : SW_SHOW);
+        if (!s->no_key) SetForegroundWindow(s->hwnd);
         UpdateWindow(s->hwnd);
     }
     return 1uLL;
@@ -2491,7 +2581,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
         if (ui_shell_core_is_closing(&s->core)) return 0uLL;
         if (empty && !explicit_wake && wait_ms > 0uLL && s->wake_event) {
             DWORD timeout = wait_ms > 2000uLL ? 2000u : (DWORD)wait_ms;
-            (void)WaitForSingleObject(s->wake_event, timeout);
+            wait_ms_exact(s->wake_event, timeout, false);
         }
         return drain_inbox(s, ev_buf, ev_cap);
     }
@@ -2519,9 +2609,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
             if (t < timeout) timeout = t;
         }
         if (timeout > 0u) {
-            HANDLE handles[1] = { s->wake_event };
-            DWORD n_handles = s->wake_event ? 1u : 0u;
-            (void)MsgWaitForMultipleObjectsEx(n_handles, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            wait_ms_exact(s->wake_event, timeout, true);
         }
         pump_win_messages();
         if (ui_shell_core_is_closing(&s->core)) return 0uLL;
@@ -3622,7 +3710,7 @@ uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *fea
 void blood_ui_wait(uint64_t wait_ms) {
     if (wait_ms == 0uLL || tl_win_in_live_cb) return;
     DWORD timeout = wait_ms > 2000uLL ? 2000u : (DWORD)wait_ms;
-    (void)MsgWaitForMultipleObjectsEx(0u, NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    wait_ms_exact(NULL, timeout, true);
     pump_win_messages();
 }
 

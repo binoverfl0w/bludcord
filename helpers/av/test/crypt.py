@@ -1,9 +1,33 @@
-"""Encryption for the fake server, straight from libcrypto and libsodium."""
-import ctypes, ctypes.util, functools, os, struct, threading
+"""Encryption for the fake server: AES-GCM and ECDSA from libcrypto, XChaCha20-Poly1305 from libsodium
+or, where there is no libsodium (Windows), written out here."""
+import ctypes, ctypes.util, functools, glob, hmac, os, struct, sys, threading
 
-_c = ctypes.CDLL(ctypes.util.find_library("crypto"))
-_s = ctypes.CDLL(ctypes.util.find_library("sodium"))
-_s.sodium_init()
+def _crypto_library():
+    name = ctypes.util.find_library("crypto")
+    if name:
+        try:
+            return ctypes.CDLL(name)
+        except OSError:
+            pass
+    # The OpenSSL that Python itself carries, in its DLLs folder.
+    if os.name == "nt":
+        for folder in (os.path.join(sys.base_prefix, "DLLs"), os.path.join(os.path.dirname(sys.executable), "DLLs")):
+            for found in sorted(glob.glob(os.path.join(folder, "libcrypto-3*.dll"))):
+                try:
+                    return ctypes.CDLL(found)
+                except OSError:
+                    pass
+    raise OSError("no libcrypto found")
+
+def _sodium_library():
+    if os.name == "nt":
+        return None                       # nothing installs it here; the pure Python below is enough
+    return ctypes.CDLL(ctypes.util.find_library("sodium"))
+
+_c = _crypto_library()
+_s = _sodium_library()
+if _s is not None:
+    _s.sodium_init()
 P, I, S = ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t
 for name, res, args in [
     ("EVP_CIPHER_CTX_new", P, []), ("EVP_aes_256_gcm", P, []),
@@ -31,6 +55,74 @@ def alone(f):
             return f(*args)
     return g
 
+# ---- XChaCha20-Poly1305 without libsodium
+
+_M32 = 0xFFFFFFFF
+
+def _quarter(x, a, b, c, d):
+    x[a] = (x[a] + x[b]) & _M32; x[d] ^= x[a]; x[d] = ((x[d] << 16) | (x[d] >> 16)) & _M32
+    x[c] = (x[c] + x[d]) & _M32; x[b] ^= x[c]; x[b] = ((x[b] << 12) | (x[b] >> 20)) & _M32
+    x[a] = (x[a] + x[b]) & _M32; x[d] ^= x[a]; x[d] = ((x[d] << 8) | (x[d] >> 24)) & _M32
+    x[c] = (x[c] + x[d]) & _M32; x[b] ^= x[c]; x[b] = ((x[b] << 7) | (x[b] >> 25)) & _M32
+
+def _chacha_rounds(x):
+    for _ in range(10):
+        _quarter(x, 0, 4, 8, 12); _quarter(x, 1, 5, 9, 13); _quarter(x, 2, 6, 10, 14); _quarter(x, 3, 7, 11, 15)
+        _quarter(x, 0, 5, 10, 15); _quarter(x, 1, 6, 11, 12); _quarter(x, 2, 7, 8, 13); _quarter(x, 3, 4, 9, 14)
+
+_CONST = (0x61707865, 0x3320646E, 0x79622D32, 0x6B206574)
+
+def _hchacha20(key, nonce):
+    x = list(_CONST) + list(struct.unpack("<8I", key)) + list(struct.unpack("<4I", nonce))
+    _chacha_rounds(x)
+    return struct.pack("<8I", x[0], x[1], x[2], x[3], x[12], x[13], x[14], x[15])
+
+def _chacha20_block(key, counter, nonce):
+    x = list(_CONST) + list(struct.unpack("<8I", key)) + [counter & _M32] + list(struct.unpack("<3I", nonce))
+    w = x[:]
+    _chacha_rounds(w)
+    return struct.pack("<16I", *((w[i] + x[i]) & _M32 for i in range(16)))
+
+def _chacha20_xor(key, counter, nonce, data):
+    out = bytearray()
+    for at in range(0, len(data), 64):
+        block = _chacha20_block(key, counter + at // 64, nonce)
+        chunk = data[at:at + 64]
+        n = len(chunk)
+        out += (int.from_bytes(chunk, "little") ^ int.from_bytes(block[:n], "little")).to_bytes(n, "little")
+    return bytes(out)
+
+def _poly1305(key, data):
+    r = int.from_bytes(key[:16], "little") & 0x0FFFFFFC0FFFFFFC0FFFFFFC0FFFFFFF
+    s = int.from_bytes(key[16:32], "little")
+    prime = (1 << 130) - 5
+    acc = 0
+    for at in range(0, len(data), 16):
+        chunk = data[at:at + 16]
+        acc = ((acc + int.from_bytes(chunk + b"\1", "little")) * r) % prime
+    return ((acc + s) & ((1 << 128) - 1)).to_bytes(16, "little")
+
+def _xchacha_seal(key, nonce, clear, body):
+    subkey = _hchacha20(key, nonce[:16])
+    n12 = bytes(4) + nonce[16:24]
+    otk = _chacha20_block(subkey, 0, n12)[:32]
+    text = _chacha20_xor(subkey, 1, n12, body)
+    pad = lambda b: b + bytes(-len(b) % 16)
+    tag = _poly1305(otk, pad(clear) + pad(text) + struct.pack("<QQ", len(clear), len(text)))
+    return text + tag
+
+def _xchacha_open(key, nonce, clear, body):
+    if len(body) < 16:
+        return None
+    subkey = _hchacha20(key, nonce[:16])
+    n12 = bytes(4) + nonce[16:24]
+    otk = _chacha20_block(subkey, 0, n12)[:32]
+    text, tag = body[:-16], body[-16:]
+    pad = lambda b: b + bytes(-len(b) % 16)
+    want = _poly1305(otk, pad(clear) + pad(text) + struct.pack("<QQ", len(clear), len(text)))
+    if not hmac.compare_digest(want, tag):
+        return None
+    return _chacha20_xor(subkey, 1, n12, text)
 
 class Cipher:
     """The two rtpsize modes; the nonce is the packet's last four bytes."""
@@ -49,10 +141,12 @@ class Cipher:
             _c.EVP_EncryptFinal_ex(_ctx, tag, ctypes.byref(n))
             _c.EVP_CIPHER_CTX_ctrl(_ctx, 16, 16, tag)
             return clear + out.raw[:len(body)] + tag.raw + tail
-        out, n = ctypes.create_string_buffer(len(body) + 16), ctypes.c_ulonglong()
-        _s.crypto_aead_xchacha20poly1305_ietf_encrypt(out, ctypes.byref(n), body, ctypes.c_ulonglong(len(body)), clear,
-                                                       ctypes.c_ulonglong(len(clear)), None, tail + bytes(20), self.key)
-        return clear + out.raw + tail
+        if _s is not None:
+            out, n = ctypes.create_string_buffer(len(body) + 16), ctypes.c_ulonglong()
+            _s.crypto_aead_xchacha20poly1305_ietf_encrypt(out, ctypes.byref(n), body, ctypes.c_ulonglong(len(body)), clear,
+                                                           ctypes.c_ulonglong(len(clear)), None, tail + bytes(20), self.key)
+            return clear + out.raw + tail
+        return clear + _xchacha_seal(self.key, tail + bytes(20), clear, body) + tail
 
     @alone
     def open(self, p, clear):
@@ -67,10 +161,12 @@ class Cipher:
             _c.EVP_DecryptUpdate(_ctx, out, ctypes.byref(n), text, len(text))
             _c.EVP_CIPHER_CTX_ctrl(_ctx, 17, 16, tag)
             return out.raw[:len(text)] if _c.EVP_DecryptFinal_ex(_ctx, out, ctypes.byref(n)) == 1 else None
-        out, n = ctypes.create_string_buffer(len(body)), ctypes.c_ulonglong()
-        r = _s.crypto_aead_xchacha20poly1305_ietf_decrypt(out, ctypes.byref(n), None, body, ctypes.c_ulonglong(len(body)), head,
-                                                           ctypes.c_ulonglong(len(head)), tail + bytes(20), self.key)
-        return out.raw[:len(body) - 16] if r == 0 else None
+        if _s is not None:
+            out, n = ctypes.create_string_buffer(len(body)), ctypes.c_ulonglong()
+            r = _s.crypto_aead_xchacha20poly1305_ietf_decrypt(out, ctypes.byref(n), None, body, ctypes.c_ulonglong(len(body)), head,
+                                                               ctypes.c_ulonglong(len(head)), tail + bytes(20), self.key)
+            return out.raw[:len(body) - 16] if r == 0 else None
+        return _xchacha_open(self.key, tail + bytes(20), head, body)
 
 class SigningKey:
     """ECDSA on P-256 with SHA-256, as the MLS suite of the calls has it."""

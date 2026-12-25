@@ -1,0 +1,28 @@
+namespace bludcord
+
+test "without the helper each system says what is missing" {
+    assert has_helper(.Linux) && has_helper(.Windows) && !has_helper(.MacOs)
+    assert no_av(.Linux, "Calls") == "Calls need bludcord-av, which is missing beside bludcord or does not start"
+    assert no_av(.Windows, "Calls") == "Calls need bludcord-av.exe, which is missing beside bludcord or does not start"
+    assert no_av(.MacOs, "Calls") == "Calls work only on Linux and Windows so far"
+}
+
+test "a film in Windows memory keeps the name it was given" {
+    let name = "Local\\bludcord-av-4321-2-0123456789abcdef"
+    let line = "{\"on\":\"film\",\"key\":\"call:voice:12\",\"path\":\"Local\\\\bludcord-av-4321-2-0123456789abcdef\",\"size\":8192}"
+    let .Some(.Film { key, path }) = av_news(line) else { assert false; return }
+    assert key == "call:voice:12" && path == name
+    let play = "{\"on\":\"film\",\"key\":\"play:t1\",\"path\":\"Local\\\\bludcord-av-7-1-fedcba9876543210\",\"size\":4096}"
+    let .Some(.Film { key: play_key, path: play_path }) = av_news(play) else { assert false; return }
+    assert play_key == "play:t1" && play_path == "Local\\bludcord-av-7-1-fedcba9876543210"
+}
+
+test "a voice message path keeps its file name with mixed slashes and other letters" {
+    let folder = "C:\\Users\\Jöhn\\AppData\\Local\\Temp"
+    let path = std.path.join_in(.Windows, folder, "voice-message-42.ogg")
+    assert path == "C:\\Users\\Jöhn\\AppData\\Local\\Temp\\voice-message-42.ogg"
+    let mixed = "C:\\Users\\Jöhn\\AppData\\Local\\Temp/voice-message-42.ogg"
+    let .Some(name) = std.path.file_name_view_in(.Windows, mixed) else { assert false; return }
+    assert name == "voice-message-42.ogg"
+    assert quoted(path) == "\"C:\\\\Users\\\\Jöhn\\\\AppData\\\\Local\\\\Temp\\\\voice-message-42.ogg\""
+}

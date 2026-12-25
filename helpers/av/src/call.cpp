@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -12,16 +11,9 @@
 #include <set>
 #include <thread>
 
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/ip.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
-
 #include "dave.hpp"
 #include "json.hpp"
+#include "os.hpp"
 #include "rtp.hpp"
 #include "sound.hpp"
 #include "video.hpp"
@@ -75,7 +67,7 @@ class Voices : public Source {
 // Everything needed to send, shared with the microphone's and the encoder's threads.
 struct Out {
     std::mutex m;
-    int udp = -1;
+    SocketId udp = kNoSocket;
     bool ready = false;
     Cipher cipher;
     std::shared_ptr<Dave> dave;
@@ -98,9 +90,8 @@ struct Out {
 
 uint64_t ntp_now()
 {
-    timeval t;
-    gettimeofday(&t, nullptr);
-    return (uint64_t(t.tv_sec) + 2208988800u) << 32 | uint64_t(double(t.tv_usec) * 4294.967296);
+    int64_t us = unix_us();
+    return (uint64_t(us / 1000000) + 2208988800u) << 32 | uint64_t(double(us % 1000000) * 4294.967296);
 }
 
 std::string uuid()
@@ -137,7 +128,7 @@ class Call : public Talker, public std::enable_shared_from_this<Call> {
     }
     ~Call() override
     {
-        if (udp_ >= 0) close(udp_);
+        if (udp_ != kNoSocket) close_socket(udp_);
     }
 
     // `before` had the same id and is still saying goodbye; its last words must come first.
@@ -146,7 +137,7 @@ class Call : public Talker, public std::enable_shared_from_this<Call> {
         auto self = shared_from_this();
         std::thread([self, before] {
             name_thread("av-call");
-            while (before && !before->ended() && !self->quit_) usleep(5000);
+            while (before && !before->ended() && !self->quit_) sleep_us(5000);
             self->run();
         }).detach();
     }
@@ -236,7 +227,8 @@ class Call : public Talker, public std::enable_shared_from_this<Call> {
     void send_video(const uint8_t* p, size_t n, bool key, int64_t at);
     void send_video_packet(const Out::Kept& k, bool again);
     void send_rtcp(Bytes b);
-    void start_desktop_sound();
+    void start_desktop_sound(const std::string& source);
+    void stop_desktop_sound();
 
     const std::string id_;
     const bool stream_, own_;
@@ -254,14 +246,14 @@ class Call : public Talker, public std::enable_shared_from_this<Call> {
     bool resumable_ = false, was_up_ = false, told_up_ = false, secure_ = false;
     int64_t seq_ack_ = -1;
     int beat_every_ = 0;
-    int64_t beat_at_ = 0, beat_seen_ = 0, beat_sent_ = 0;
+    int64_t beat_at_ = 0, beat_seen_ = 0;
     int tries_ = 0;
     int64_t up_since_ = 0;
 
     // the media line
-    int udp_ = -1;
+    SocketId udp_ = kNoSocket;
     std::string mode_;
-    int64_t discover_at_ = 0, ping_at_ = 0, ping_sent_ = 0, ping_told_ = 0;
+    int64_t discover_at_ = 0, ping_at_ = 0, ping_sent_ = 0;
     uint32_t ping_number_ = 0;
     int rtt_ = 80;
     Out out_;
@@ -383,9 +375,9 @@ void Call::turn(int most)
     int64_t now = now_ms();
     int wait = most;
     auto due = [&](int64_t at) { wait = std::clamp(int(at - now), 0, wait); };
-    bool line = ws_ && !ws_->code() && ws_->fd() >= 0;
+    bool line = ws_ && !ws_->code() && ws_->fd() != kNoSocket;
     if (line && beat_every_) due(beat_at_);
-    if (udp_ >= 0) {
+    if (udp_ != kNoSocket) {
         bool watching = false, talking_now = false;
         for (auto& [u, k] : looks_) watching |= k.ssrc != 0;
         for (auto& [u, x] : users_) talking_now |= x.talking;
@@ -393,8 +385,8 @@ void Call::turn(int most)
         if (watching) wait = std::min(wait, 20);
         else if (talking_now) wait = std::min(wait, 100);
     }
-    pollfd p[3] = {{wake_.fd(), POLLIN, 0}, {udp_, POLLIN, 0}, {line ? ws_->fd() : -1, POLLIN, 0}};
-    int n = poll(p, 3, wait);
+    Poll p[3] = {{wake_.fd(), kPollIn, 0}, {udp_, kPollIn, 0}, {line ? ws_->fd() : kNoSocket, kPollIn, 0}};
+    int n = poll_sockets(p, 3, wait);
     if (n > 0 && p[0].revents) {
         wake_.clear();
         std::vector<std::function<void()>> todo;
@@ -405,10 +397,10 @@ void Call::turn(int most)
         for (auto& f : todo) f();
         if (quit_ || moved_) return;
     }
-    if (n > 0 && p[1].revents && udp_ >= 0) {
+    if (n > 0 && p[1].revents && udp_ != kNoSocket) {
         uint8_t b[2048];
         for (int i = 0; i < 400; ++i) {
-            ssize_t got = recv(udp_, b, sizeof b, MSG_DONTWAIT);
+            long got = recv_nowait(udp_, b, sizeof b);
             if (got < 0) break;
             datagram(b, size_t(got));
         }
@@ -430,7 +422,7 @@ void Call::turn(int most)
 
 void Call::text(int op, const std::string& d)
 {
-    if (!ws_ || ws_->code() || ws_->fd() < 0) return;
+    if (!ws_ || ws_->code() || ws_->fd() == kNoSocket) return;
     std::string s = "{\"op\":" + std::to_string(op) + ",\"d\":" + d + "}";
     ws_->send(s.data(), s.size(), true);
 }
@@ -464,12 +456,12 @@ void Call::forget_server()
     {
         std::lock_guard lock(out_.m);
         out_.ready = false;
-        out_.udp = -1;
+        out_.udp = kNoSocket;
         out_.dave.reset();
         for (auto& k : out_.kept) k = {};
     }
-    if (udp_ >= 0) close(udp_);
-    udp_ = -1;
+    if (udp_ != kNoSocket) close_socket(udp_);
+    udp_ = kNoSocket;
     while (!users_.empty()) forget_user(users_.begin()->first);
     talking(server_.user, false);
     voices_->clear();
@@ -694,10 +686,11 @@ void Call::announce_video()
         text(12, Obj().i("audio_ssrc", audio).i("video_ssrc", 0).i("rtx_ssrc", 0).raw("streams", "[]").done());
         return;
     }
-    auto& p = share_->plan();
+    Share::Plan p = share_->plan();
+    int most_w = p.w > 0 ? p.w : 3840, most_h = p.h > 0 ? p.h : 2160;
     std::string s = Obj().s("type", "video").s("rid", rid).i("ssrc", video).b("active", true).i("quality", 100).i("rtx_ssrc", rtx)
-                        .i("max_bitrate", 8000000).i("max_framerate", p.fps)
-                        .raw("max_resolution", Obj().s("type", "fixed").i("width", p.w).i("height", p.h).done()).done();
+                        .i("max_bitrate", share_top_rate(most_w, most_h, p.fps)).i("max_framerate", p.fps)
+                        .raw("max_resolution", Obj().s("type", "fixed").i("width", most_w).i("height", most_h).done()).done();
     text(12, Obj().i("audio_ssrc", audio).i("video_ssrc", video).i("rtx_ssrc", rtx).raw("streams", "[" + s + "]").done());
     share_->want(want_quality_, want_pixels_);
     share_->need_key();
@@ -736,6 +729,7 @@ void Call::video_state(const Json& d)
         emit(Obj().s("on", "video").s("id", id_).s("user", user).b("is", on).i("w", w).i("h", h).done());
     }
     u.video = on;
+    wants_dirty_ = true;
     choose(user);
 }
 
@@ -795,8 +789,15 @@ void Call::choose(const std::string& user)
 
 void Call::send_wants()
 {
+    // Sound counts as well: "any" at 0 would keep everybody's voice away. So all is wanted but the
+    // pictures that nobody here looks at.
     Obj o, pixels;
-    o.i("any", 0);
+    o.i("any", 100);
+    for (auto& [user, u] : users_) {
+        auto look = looks_.find(user);
+        for (auto& l : u.layers)
+            if (look == looks_.end() || look->second.ssrc != l.ssrc) o.i(std::to_string(l.ssrc), 0);
+    }
     for (auto& [user, k] : looks_) {
         if (!k.ssrc) continue;
         o.i(std::to_string(k.ssrc), 100);
@@ -810,20 +811,9 @@ void Call::send_wants()
 
 bool Call::open_udp(const std::string& ip, int port)
 {
-    addrinfo hint{}, *a = nullptr;
-    hint.ai_family = AF_UNSPEC;
-    hint.ai_socktype = SOCK_DGRAM;
-    hint.ai_flags = AI_NUMERICHOST;
-    if (!port || getaddrinfo(ip.c_str(), std::to_string(port).c_str(), &hint, &a) != 0) return false;
-    if (udp_ >= 0) close(udp_);
-    udp_ = socket(a->ai_family, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    bool ok = udp_ >= 0 && connect(udp_, a->ai_addr, a->ai_addrlen) == 0;
-    freeaddrinfo(a);
-    int room = 1 << 20, tos = IPTOS_DSCP_EF;
-    setsockopt(udp_, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
-    setsockopt(udp_, SOL_SOCKET, SO_SNDBUF, &room, sizeof room);
-    setsockopt(udp_, IPPROTO_IP, IP_TOS, &tos, sizeof tos);
-    return ok;
+    if (udp_ != kNoSocket) close_socket(udp_);
+    udp_ = open_udp_socket(ip, port);
+    return udp_ != kNoSocket;
 }
 
 void Call::datagram(uint8_t* p, size_t n)
@@ -1022,7 +1012,7 @@ void Call::send_rtp(Out::Stream& s, int type, bool marker, uint16_t seq, uint32_
     if (head_size) memcpy(&b[16 + ext_size], head, head_size);
     memcpy(&b[16 + ext_size + head_size], p, n);
     out_.cipher.seal(b, 16);
-    if (send(out_.udp, b.data(), b.size(), MSG_DONTWAIT) < 0) {}
+    send_nowait(out_.udp, b.data(), b.size());
 }
 
 void Call::send_audio(const uint8_t* opus, size_t size, uint32_t time, int level, bool plain)
@@ -1095,7 +1085,7 @@ void Call::send_video(const uint8_t* p, size_t n, bool, int64_t at)
     }
     // A large picture is spread over a few milliseconds instead of flooding the line at once.
     for (size_t i = 0; i < pieces.size(); ++i) {
-        if (i && i % 12 == 0) usleep(1000);
+        if (i && i % 12 == 0) sleep_us(1000);
         std::lock_guard lock(out_.m);
         if (!out_.ready) return;
         auto& s = out_.video;
@@ -1113,7 +1103,7 @@ void Call::send_rtcp(Bytes b)
     std::lock_guard lock(out_.m);
     if (!out_.ready) return;
     out_.cipher.seal(b, 8);
-    if (send(out_.udp, b.data(), b.size(), MSG_DONTWAIT) < 0) {}
+    send_nowait(out_.udp, b.data(), b.size());
 }
 
 // ---- sharing
@@ -1128,14 +1118,19 @@ void Call::share(Share::Plan plan, bool on)
     if (!on) {
         if (!share_ || share_->plan().what != plan.what) return;
         std::string what = share_->plan().what;
-        sound_stop_ = true;
-        if (sound_thread_.joinable()) sound_thread_.join();
+        stop_desktop_sound();
         share_.reset();
         announce_video();
         sharing(what, false);
         return;
     }
-    if (share_) share({share_->plan().what, "", 0, 0, 0, false}, false);
+    if (share_ && share_->plan().what == "screen" && plan.what == "screen") {
+        // At once, and also when nobody looks or the new source cannot be opened.
+        if (!plan.sound) stop_desktop_sound();
+        share_->change(std::move(plan));
+        return;
+    }
+    if (share_) share({share_->plan().what, "", "", 0, 0, 0, false}, false);
     auto number = ++share_number_;
     std::string what = plan.what;
     share_ = std::make_unique<Share>(plan,
@@ -1144,27 +1139,39 @@ void Call::share(Share::Plan plan, bool on)
             post([this, what, number] {
                 if (number != share_number_ || !share_) return;
                 sharing(what, true);
-                if (share_->plan().sound) start_desktop_sound();
+                if (share_->plan().sound) start_desktop_sound(share_->plan().source);
             });
         },
         [this, what, number](std::string why) {
             post([this, what, number, why] {
                 if (number != share_number_ || !share_) return;
-                sound_stop_ = true;
-                if (sound_thread_.joinable()) sound_thread_.join();
+                stop_desktop_sound();
                 share_.reset();
                 announce_video();
                 sharing(what, false, why);
+            });
+        },
+        [this, what, number](std::string why) {
+            post([this, what, number, why] {
+                if (number != share_number_ || !share_) return;
+                if (why.empty()) {
+                    if (step_ == Step::Up) announce_video();
+                    sharing(what, true);
+                    if (share_->plan().sound) start_desktop_sound(share_->plan().source);
+                }
+                else sharing(what, true, why);
             });
         });
     if (mirror_w_ > 0) share_->mirror(true, "call:" + id_ + ":" + server_.user, mirror_w_, mirror_h_);
     if (step_ == Step::Up) announce_video();
 }
 
-// The desktop's sound beside a shared screen: 20 ms at a time by our own clock.
-void Call::start_desktop_sound()
+// The desktop's sound beside a shared screen: 20 ms at a time by our own clock. A live share whose
+// source changed only tells the sound where to take it from.
+void Call::start_desktop_sound(const std::string& source)
 {
-    if (sound_thread_.joinable() || !pulse::open_desktop()) return;
+    if (!pulse::open_desktop({source, sound::output_device()})) return;
+    if (sound_thread_.joinable()) return;
     sound_stop_ = false;
     sound_thread_ = std::thread([this] {
         name_thread("av-desktop");
@@ -1189,7 +1196,7 @@ void Call::start_desktop_sound()
             time += kFrame;
             next += 20000;
             int64_t wait = next - now_us();
-            if (wait > 0) usleep(useconds_t(wait));
+            if (wait > 0) sleep_us(wait);
             else if (wait < -200000) next = now_us();
         }
         opus_encoder_destroy(enc);
@@ -1197,12 +1204,18 @@ void Call::start_desktop_sound()
     });
 }
 
+void Call::stop_desktop_sound()
+{
+    sound_stop_ = true;
+    if (sound_thread_.joinable()) sound_thread_.join();
+}
+
 // ---- what is due
 
 void Call::timers()
 {
     int64_t now = now_ms();
-    bool line = ws_ && !ws_->code() && ws_->fd() >= 0;
+    bool line = ws_ && !ws_->code() && ws_->fd() != kNoSocket;
     if (line && dave_) dave_->tick();
     if (line) {
         if (step_ != Step::Up && now - step_at_ > 12000) {
@@ -1216,9 +1229,7 @@ void Call::timers()
                 ws_->close(4000);
                 return;
             }
-            timeval t;
-            gettimeofday(&t, nullptr);
-            text(3, Obj().i("t", int64_t(t.tv_sec) * 1000 + t.tv_usec / 1000).i("seq_ack", seq_ack_).done());
+            text(3, Obj().i("t", unix_us() / 1000).i("seq_ack", seq_ack_).done());
             beat_at_ = now + beat_every_;
         }
         if (step_ == Step::Discover && now >= discover_at_) {
@@ -1226,7 +1237,7 @@ void Call::timers()
             put16(b, 1);
             put16(b + 2, 70);
             put32(b + 4, out_.audio.ssrc);
-            if (send(udp_, b, sizeof b, MSG_DONTWAIT) < 0) {}
+            send_nowait(udp_, b, sizeof b);
             discover_at_ = now + 400;
         }
         if (step_ == Step::Up) {
@@ -1239,13 +1250,13 @@ void Call::timers()
             if (std::exchange(wants_dirty_, false)) send_wants();
         }
     }
-    if (udp_ < 0 || !out_.ready) return;
+    if (udp_ == kNoSocket || !out_.ready) return;
     if (now >= ping_at_) {
         uint8_t b[8];
         put32(b, 0x1337CAFE);
         put32(b + 4, ++ping_number_);
         ping_sent_ = now_us();
-        if (send(udp_, b, sizeof b, MSG_DONTWAIT) < 0) {}
+        send_nowait(udp_, b, sizeof b);
         ping_at_ = now + 5000;
     }
     if (!early_.empty()) {
@@ -1356,8 +1367,19 @@ void share(const Json& c, bool screen)
 {
     auto call = find(c.str("id"));
     if (!call) return;
-    Share::Plan p{screen ? "screen" : "camera", c.str("device"), c.integer("w", 1280, 0, 16384), c.integer("h", 720, 0, 16384),
-                  c.integer("fps", 30, 1, 60), screen && c.flag("sound")};
+    std::string source = screen ? c.str("source") : "";
+    int w = c.integer("w", 1280, 0, 16384), h = c.integer("h", 720, 0, 16384);
+    if (screen && w <= 0) {
+        int sw = 0, sh = 0;
+        if (screen_size(source, sw, sh)) {
+            w = std::clamp(sw, 2, 3840) / 2 * 2;
+            h = std::clamp(sh, 2, 2160) / 2 * 2;
+        }
+        else {
+            w = h = 0;
+        }
+    }
+    Share::Plan p{screen ? "screen" : "camera", c.str("device"), source, w, h, c.integer("fps", 30, 1, 60), screen && c.flag("sound")};
     call->post([call = call.get(), p, on = c.flag("on")] { call->share(p, on); });
 }
 
@@ -1371,7 +1393,7 @@ void leave_all()
     for (auto& [id, c] : leaving) left.push_back(c);
     int64_t until = now_ms() + 1500;
     for (auto& c : left)
-        while (!c->ended() && now_ms() < until) usleep(5000);
+        while (!c->ended() && now_ms() < until) sleep_us(5000);
 }
 
 } // namespace calls

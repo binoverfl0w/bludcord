@@ -10,11 +10,6 @@
 #include <mutex>
 #include <thread>
 
-#include <poll.h>
-#include <pthread.h>
-#include <sys/eventfd.h>
-#include <unistd.h>
-
 #include "json.hpp"
 
 int64_t now_us()
@@ -52,7 +47,7 @@ void say(const char* format, ...)
     va_end(args);
     n = std::min(n, int(sizeof line) - 2);
     line[n] = '\n';
-    if (write(2, line, size_t(n) + 1) < 0) {}
+    write_stderr(line, size_t(n) + 1);
 }
 
 namespace {
@@ -80,15 +75,8 @@ void out_loop()
         out_size -= all.size();
         out_idle = false;
         lock.unlock();
-        for (size_t at = 0; at < all.size();) {
-            ssize_t n = write(1, all.data() + at, all.size() - at);
-            if (n > 0) at += size_t(n);
-            else if (errno == EAGAIN) {
-                pollfd p{1, POLLOUT, 0};
-                poll(&p, 1, 1000);
-            }
-            else if (errno != EINTR) break;  // the parent is gone; stdin tells the main thread the same
-        }
+        // The parent is gone when this fails; stdin tells the main thread the same.
+        write_stdout(all.data(), all.size());
         lock.lock();
     }
 }
@@ -134,26 +122,11 @@ std::string base64(const uint8_t* d, size_t n)
     return out;
 }
 
-void name_thread(const char* name) { pthread_setname_np(pthread_self(), name); }
-
 float slider(double percent)
 {
     if (percent <= 0) return 0;
     if (percent <= 100) return float(percent * percent / 10000);
     return float(percent / 100);
-}
-
-Wake::Wake() : fd_(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)) {}
-Wake::~Wake() { close(fd_); }
-void Wake::ring() const
-{
-    uint64_t one = 1;
-    if (write(fd_, &one, sizeof one) < 0) {}
-}
-void Wake::clear() const
-{
-    uint64_t n;
-    if (read(fd_, &n, sizeof n) < 0) {}
 }
 
 Wake& main_wake()

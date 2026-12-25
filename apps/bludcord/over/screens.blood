@@ -1,0 +1,330 @@
+/// Choosing what the others in a call get to see, where the system does not ask for it itself: the screens and windows of this
+/// computer as small moving pictures, how sharp and how smooth, and whether with its sound. Discord hears of it only once the
+/// person says so. Names and pictures of windows stay in here: they are never written down.
+namespace bludcord
+
+/// Something that can be shown. `id` is the helper's, and good for as long as the thing is there.
+pub struct Sight { pub id: str = "", pub window: bool = false, pub name: str = "", pub app: str = "", pub w: u32 = 0, pub h: u32 = 0 }
+
+@derive(Eq, Show)
+pub enum ShowDo {
+    Take(str)
+    /// The arrows.
+    Move { dx: i32, dy: i32 }
+    Go
+    Fine(u64)
+    Smooth(u64)
+    Sound
+    /// Asks the helper once more what there is.
+    Again
+}
+
+pub struct Showing {
+    /// Whether the helper was asked for the list, when, and when it was last told that somebody looks.
+    pub on: bool = false
+    pub since: i64 = 0
+    pub told: i64 = 0
+    pub heard: bool = false
+    pub all: Vec<Sight> = []
+    pub chosen: str = ""
+    /// Since when the stream is on its way, 0 when it is not.
+    pub going: i64 = 0
+    pub wrong: str = ""
+    /// What it takes to choose what was clicked.
+    pub locked: str = ""
+    /// Where each stands, and how high all are.
+    pub view: Vec<ui.Rect> = []
+    pub tall: f32 = 0.0
+}
+
+/// So long Discord and the helper get to answer.
+const GO_WAIT: i64 = 10_000
+const LIST_WAIT: i64 = 5_000
+/// The helper stops by itself after five minutes without a word.
+const REMIND: i64 = 60_000
+
+const SHOW_HEAD: f32 = 84.0
+const SHOW_FOOT: f32 = 90.0
+const SHOW_PAD: f32 = 24.0
+const SHOW_GAP: f32 = 12.0
+const CAP_ONE: f32 = 32.0
+const CAP_TWO: f32 = 48.0
+const SHOW_TITLE: f32 = 28.0
+
+pub const FINENESS: [(u64, str); 4] = [(720, "720p"), (1080, "1080p"), (1440, "1440p"), (0, "As it is")]
+pub const SMOOTHNESS: [u64; 3] = [15, 30, 60]
+
+/// The size a picture is sent in at most; nothing for as large as it is.
+pub fn fine_size(fine: u64) -> (u64, u64) { match fine { 720 => (1280, 720), 1440 => (2560, 1440), 0 => (0, 0), _ => (1920, 1080) } }
+
+// ---- opening and closing ----
+
+pub fn App.open_screens(mut a: App) {
+    a.show = Showing { on: true, since: a.now }
+    a.slides[Pane.Settings.ix()] = 0.0
+    a.over = .Screens
+    a.ask_sights()
+}
+
+priv fn App.ask_sights(mut a: App) {
+    a.show.told = a.now
+    a.av("screens", "\"on\":true,\"w\":${(360.0 * a.scale).to_u64()},\"h\":${(203.0 * a.scale).to_u64()}")
+}
+
+pub fn App.show_do(mut a: App, what: ShowDo) {
+    a.show.locked = ""
+    match what {
+        .Take(id) => if a.show.going == 0 { a.show.chosen = id.clone(); a.show.wrong = "" }
+        .Move { dx, dy } => a.show_move(dx, dy)
+        .Go => a.go_live()
+        .Fine(n) => {
+            if a.reach().most(n) == 0 { a.show.wrong = ""; a.show.locked = a.reach().fine_why(n) }
+            else if a.given().0 != n { a.prefs.ears.fine = n; a.prefs.ears.swift = false; a.wish(.Save) }
+        }
+        .Smooth(n) => {
+            if !a.reach().runs(n) { a.show.wrong = ""; a.show.locked = a.reach().smooth_why(n) }
+            else if a.given().1 != n { a.prefs.ears.smooth = n; a.prefs.ears.swift = true; a.wish(.Save) }
+        }
+        .Sound => { a.prefs.ears.along = !a.prefs.ears.along; a.wish(.Save) }
+        .Again => { a.show.wrong = ""; a.show.since = a.now; a.ask_sights() }
+    }
+}
+
+/// Whether there is something to go live with.
+pub fn App.can_go(a: App) -> bool { a.show.going == 0 && a.show.all.any { k => k.id == a.show.chosen } }
+
+priv fn App.go_live(mut a: App) {
+    if !a.can_go() { return }
+    if !(a.call.state is .Up) { a.show.wrong = "The line to the call is lost right now"; return }
+    a.show.wrong = ""
+    a.show.going = a.now
+    a.start_share()
+}
+
+/// The stream stands: the helper is told what goes into it.
+pub fn App.send_sight(mut a: App) {
+    let (fine, smooth) = a.given()
+    let (w, h) = fine_size(fine)
+    a.show.going = a.now
+    a.av("screen", "\"id\":\"s${a.store.me.id}\",\"on\":true,\"source\":${quoted(a.show.chosen)},\"w\":$w,\"h\":$h,\"fps\":$smooth,\"sound\":${a.prefs.ears.along}")
+}
+
+/// It did not work: the panel stays, and says why. A stream with nothing in it is not left standing.
+pub fn App.show_refused(mut a: App, why: str) {
+    a.show.going = 0
+    a.drop_share(a.store.me.id, true)
+    a.show.wrong = why.clone()
+}
+
+/// The helper's list. Those that were there keep their places, so that nothing moves away from under the mouse.
+pub fn App.sights_came(mut a: App, all: Vec<Sight>) {
+    if !a.show.on { return }
+    a.show.heard = true
+    let out: Vec<Sight> = []
+    for k in a.show.all { for n in all { if n.id == k.id { out.push(n.clone()) } } }
+    for n in all { if !(out.any { k => k.id == n.id }) { out.push(n.clone()) } }
+    // Screens stay first.
+    out.sort_by_key { k => if k.window { 1u64 } else { 0u64 } }
+    a.show.all = move out
+    if a.show.chosen != "" && a.show.going == 0 && !a.can_go() { a.show.chosen = ""; a.show.wrong = "What you chose is not there any more" }
+}
+
+/// Once in a while: what took too long, and a word to the helper that somebody still looks.
+pub fn App.show_turn(mut a: App) {
+    if !(a.over is .Screens) { return }
+    if a.show.going != 0 && a.now - a.show.going > GO_WAIT { a.show_refused("Discord did not answer. Try again in a moment.") }
+    if a.now - a.show.told > REMIND { a.ask_sights() }
+}
+
+/// Whether the window has to look at it more often than it would.
+pub fn App.show_waits(a: App) -> bool { a.over is .Screens && (a.show.going != 0 || !a.show.heard) }
+
+// ---- where they stand ----
+
+priv fn App.screens_w(a: App) -> f32 { std.num.min(1080.0, a.w - 40.0) }
+priv fn App.screens_line(a: App) -> f32 { if a.show.wrong != "" || a.show.locked != "" { 34.0 } else { 0.0 } }
+/// A line of words takes its room from the list, so that what was clicked stays under the mouse.
+priv fn App.screens_room(a: App) -> f32 { std.num.max(std.num.min(std.num.max(a.show.tall, 360.0), a.h - 40.0 - SHOW_HEAD - SHOW_FOOT) - a.screens_line(), 80.0) }
+
+/// `n` screens and `m` windows in a room so wide: where each stands, and how high that is.
+fn sights_laid(n: u64, m: u64, wide: f32) -> (Vec<ui.Rect>, f32) {
+    let out: Vec<ui.Rect> = []
+    let y: f32 = 0.0
+    for part in 0u64..2 {
+        let count = if part == 0 { n } else { m }
+        if count == 0 { continue }
+        let cols: u64 = if wide > 900.0 { 4 } else { 3 }
+        let w = std.f32.floor((wide - SHOW_GAP * (cols - 1).to_f32()) / cols.to_f32())
+        let h = std.f32.floor(w * 9.0 / 16.0) + if part == 0 { CAP_ONE } else { CAP_TWO }
+        y += SHOW_TITLE
+        for i in 0..count { out.push(ui.Rect.new((i % cols).to_f32() * (w + SHOW_GAP), y + (i / cols).to_f32() * (h + SHOW_GAP), w, h)) }
+        y += ((count + cols - 1) / cols).to_f32() * (h + SHOW_GAP) + 4.0
+    }
+    (out, y)
+}
+
+/// Runs with everything else that is arranged. When the panel is no longer there the small pictures go, and so does a stream
+/// nobody has seen anything of yet.
+pub fn App.arrange_screens(mut a: App) {
+    if !a.show.on { return }
+    if !(a.over is .Screens) {
+        a.av("screens", "\"on\":false")
+        if a.show.going != 0 { a.drop_share(a.store.me.id, true) }
+        a.show = Showing {}
+        return
+    }
+    let n: u64 = 0
+    for k in a.show.all { if !k.window { n += 1 } }
+    let (view, tall) = sights_laid(n, a.show.all.len() - n, a.screens_w() - SHOW_PAD * 2.0)
+    a.show.view = view
+    a.show.tall = tall
+    let i = Pane.Settings.ix()
+    a.slide_most[i] = std.num.max(tall - a.screens_room(), 0.0)
+    a.slides[i] = std.num.min(a.slides[i], a.slide_most[i])
+}
+
+/// The one an arrow leads to: the next in the row, or the nearest above or below.
+fn sight_beside(view: Vec<ui.Rect>, at: Option<u64>, dx: i32, dy: i32) -> Option<u64> {
+    if view.len() == 0 { return .None }
+    let .Some(i) = at else { return .Some(0) }
+    if dx != 0 { return .Some(std.num.clamp(i.to_i64() + dx.to_i64(), 0, view.len().to_i64() - 1).to_u64()) }
+    let r = view[i]
+    let best = i
+    let far: f32 = 1.0e9
+    for k in 0..view.len() {
+        let down = (view[k].y - r.y) * dy.to_f32()
+        if down <= 1.0 { continue }
+        // A row further counts for more than any step to the side.
+        let d = down * 10.0 + (view[k].x - r.x).abs()
+        if d < far { far = d; best = k }
+    }
+    .Some(best)
+}
+
+priv fn App.show_move(mut a: App, dx: i32, dy: i32) {
+    if a.show.going != 0 { return }
+    let at: Option<u64> = .None
+    for i in 0..a.show.all.len() { if a.show.all[i].id == a.show.chosen { at = .Some(i) } }
+    let .Some(to) = sight_beside(a.show.view, at, dx, dy) else { return }
+    if to >= a.show.all.len() { return }
+    a.show.chosen = a.show.all[to].id.clone()
+    a.show.wrong = ""
+    let r = a.show.view[to]
+    let i = Pane.Settings.ix()
+    let low = r.y + r.h + 8.0 - a.screens_room()
+    a.slides[i] = std.num.max(std.num.min(std.num.max(a.slides[i], low), r.y - SHOW_TITLE), 0.0)
+}
+
+/// The title of a window without the name of its program at the end, which stands above it.
+fn plain_title(name: str, app: str) -> str {
+    let t = std.text.trim(name.replace("\n", " "))
+    if app == "" { return t }
+    for dash in [" - ", " – ", " — "] { let end = "$dash$app"; if t.ends_with(end) && t.len() > end.len() { return part(t, 0, t.len() - end.len()) } }
+    if t == app { "" } else { t }
+}
+
+// ---- drawing ----
+
+pub fn draw_screens(a: App, s: Skin, mut v: ui.View<Msg>) {
+    let w = std.f32.floor(a.screens_w())
+    let room = std.f32.floor(a.screens_room())
+    let line = a.screens_line()
+    let h = SHOW_HEAD + room + line + SHOW_FOOT
+    floating(mut v, s, "screens", std.f32.floor((a.w - w) * 0.5), std.f32.floor((a.h - h) * 0.5), w, h, 0.0, { move ev => wheel(.Settings, move ev) }) { mut v =>
+        say(mut v, s.head("Show the screen"), SHOW_PAD, 14.0, w - 100.0, 36.0, Pen { size: s.head_size(28.0), face: FACE_TALL, color: s.text })
+        knob(mut v, s, "shut", .Cross, w - 50.0, 13.0, 36.0, false, "", .Close)
+        say(mut v, "Only you see these pictures. Nobody sees anything before you go live.", SHOW_PAD, 50.0, w - SHOW_PAD * 2.0, 20.0, Pen { size: 12.5, color: s.dim })
+        let hold = v.open_stack_at("sights", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: SHOW_HEAD } })
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: room }, style: clip }) { mut v => draw_sights(a, s, mut v, w, room) }
+        v.end(move hold)
+        if line > 0.0 {
+            let bad = a.show.wrong != ""
+            let ink = if bad { s.love } else { s.text }
+            icon(mut v, "warn", 0, if bad { .Warn } else { .Lock }, SHOW_PAD, SHOW_HEAD + room + 8.0, 18.0, ink)
+            let t = cut(mut v, if bad { a.show.wrong.clone() } else { a.show.locked.clone() }, 13.5, ui.FACE_MEDIUM, w - SHOW_PAD * 2.0 - 30.0)
+            say(mut v, t, SHOW_PAD + 27.0, SHOW_HEAD + room, w - SHOW_PAD * 2.0 - 24.0, line, Pen { size: 13.5, face: ui.FACE_MEDIUM, color: ink })
+        }
+        draw_show_foot(a, s, mut v, w, h - SHOW_FOOT)
+    }
+}
+
+/// How sharp, how smooth, with the sound or not; and the one thing to do.
+priv fn draw_show_foot(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
+    let reach = a.reach()
+    let (fine, smooth) = a.given()
+    let small = Pen { size: 11.5, color: s.dim }
+    plate(mut v, 0.0, y, w, 1.0, 0.0, s.line)
+    let x = SHOW_PAD
+    say(mut v, "Sharpness", x, y + 12.0, 200.0, 18.0, small)
+    for i in 0..FINENESS.len() {
+        let (n, name) = FINENESS[i]
+        segment(mut v, s, "fine", i, name, x + i.to_f32() * 70.0, y + 36.0, 66.0, fine == n, reach.most(n) > 0, .Showing(.Fine(n)))
+    }
+    x += 4.0 * 70.0 + 18.0
+    say(mut v, "Frames a second", x, y + 12.0, 200.0, 18.0, small)
+    for i in 0..SMOOTHNESS.len() { segment(mut v, s, "smooth", i, "${SMOOTHNESS[i]}", x + i.to_f32() * 46.0, y + 36.0, 42.0, smooth == SMOOTHNESS[i], reach.runs(SMOOTHNESS[i]), .Showing(.Smooth(SMOOTHNESS[i]))) }
+    x += 3.0 * 46.0 + 18.0
+    say(mut v, "Sound", x, y + 12.0, 100.0, 18.0, small)
+    let t = ui.clamp01(v.spring("along", if a.prefs.ears.along { 1.0 } else { 0.0 }, ui.motion.SETTLE))
+    tap(mut v, "sound", 0, x - 5.0, y + 34.0, 46.0, 36.0, soft(s, 4.0), .Showing(.Sound)) { mut v => flick(mut v, s, 5.0, 9.0, 36.0, 18.0, t) }
+    let ready = a.can_go()
+    word_button(mut v, s, "go", 0, if a.show.going != 0 { "One moment…" } else { "Go live" }, w - SHOW_PAD - 116.0, y + 32.0, 116.0, 38.0, if ready { s.iris } else { s.raise }, if ready { s.back } else { s.dim }, .Showing(.Go))
+}
+
+priv fn segment(mut v: ui.View<Msg>, s: Skin, key: str, ix: u64, label: str, x: f32, y: f32, w: f32, lit: bool, open: bool, move msg: Msg) {
+    let bg = if lit { s.iris } else if open { s.raise } else { mix(s.raise, s.card, 0.6) }
+    tap(mut v, key, ix, x, y, w, 32.0, ui.Style { radius: 4.0, bg: .Some(bg), hover_bg: .Some(mix(bg, s.text, 0.12)) }, move msg) { mut v =>
+        say(mut v, label, 0.0, 0.0, w, 32.0, Pen { size: 12.5, face: ui.FACE_SEMIBOLD, color: if lit { s.on_fill() } else if open { s.text } else { s.faint }, mid: true })
+    }
+}
+
+priv fn draw_sights(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, room: f32) {
+    let k = a.show
+    let mid = Pen { size: 13.5, color: s.dim, mid: true }
+    if !k.heard {
+        let late = a.now - k.since > LIST_WAIT
+        say(mut v, if late { "This computer has not said what there is to show" } else { "Looking at what is open…" }, 0.0, room * 0.5 - 40.0, w, 30.0, mid)
+        if late { word_button(mut v, s, "again", 0, "Look again", w * 0.5 - 60.0, room * 0.5, 120.0, 36.0, s.raise, s.text, .Showing(.Again)) }
+        return
+    }
+    if k.all.len() == 0 { say(mut v, "There is nothing open to show", 0.0, room * 0.5 - 20.0, w, 40.0, mid); return }
+    let up = a.slides[Pane.Settings.ix()]
+    roll(a, mut v, .Settings, w, room) { mut v =>
+        for i in 0..std.num.min(k.view.len(), k.all.len()) {
+            let r = k.view[i]
+            // A name over the first of each kind.
+            if i == 0 || k.all[i].window && !k.all[i - 1].window { say(mut v, if k.all[i].window { "Windows" } else { "Screens" }, SHOW_PAD, r.y - SHOW_TITLE, 300.0, 22.0, Pen { size: 13.5, face: ui.FACE_BOLD, color: s.dim }) }
+            if r.y + r.h > up - 20.0 && r.y < up + room + 20.0 { draw_sight(a, s, mut v, k.all[i], i, r) }
+        }
+    }
+    slider(a, s, mut v, .Settings, w, 4.0, room - 8.0)
+}
+
+priv fn draw_sight(a: App, s: Skin, mut v: ui.View<Msg>, k: Sight, i: u64, r: ui.Rect) {
+    let chosen = a.show.chosen == k.id
+    let high = r.h - if k.window { CAP_TWO } else { CAP_ONE }
+    let bg = if chosen { mix(s.raise, s.iris, 0.2) } else { s.raise }
+    tap(mut v, "sight", i, SHOW_PAD + r.x, r.y, r.w, r.h, ui.Style { radius: 6.0, bg: .Some(bg), hover_bg: .Some(mix(bg, s.text, 0.1)), border_w: 2.0, border: .Some(if chosen { s.iris } else { ui.Color.clear() }), opacity: if a.show.going != 0 && !chosen { 0.45 } else { 1.0 }, clip_children: true }, .Showing(.Take(k.id.clone()))) { mut v =>
+        plate(mut v, 2.0, 2.0, r.w - 4.0, high - 2.0, 0.0, s.back)
+        let there = moving_picture(mut v, a, "pick:${k.id}", 2.0, 2.0, r.w - 4.0, high - 2.0, 0.0) || a.demo && picture(mut v, a, "made", 0, sight_pic(k, a.scene()), 2.0, 2.0, r.w - 4.0, high - 2.0, 0.0)
+        // Until there is a picture, and for windows that give none.
+        if !there { icon(mut v, "none", 0, if k.window { .File } else { .Screen }, r.w * 0.5 - 14.0, high * 0.5 - 14.0, 28.0, s.faint) }
+        let room = r.w - 24.0 - if chosen { 24.0 } else { 0.0 }
+        if chosen { icon(mut v, "yes", 0, .Check, r.w - 30.0, high + (r.h - high - 18.0) * 0.5, 18.0, s.iris) }
+        let title = if k.window { plain_title(k.name, k.app) } else if k.w > 0 { "${k.w} x ${k.h}" } else { "" }
+        let first = if k.window && k.app != "" { k.app.clone() } else { k.name.clone() }
+        let one = cut(mut v, first, 13.0, ui.FACE_SEMIBOLD, room)
+        if !k.window || k.app == "" || title == "" {
+            tell_line(mut v, a, one, 12.0, high, room + 4.0, r.h - high, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: s.text })
+            if !k.window && !chosen { say(mut v, title, 12.0, high, room, r.h - high, Pen { size: 11.5, color: s.dim, end: true }) }
+            return
+        }
+        tell_line(mut v, a, one, 12.0, high + 5.0, room + 4.0, 20.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: s.text })
+        let two = cut(mut v, title, 12.0, 0, room)
+        tell_line(mut v, a, two, 12.0, high + 24.0, room + 4.0, 18.0, Pen { size: 12.0, color: if chosen { s.text } else { s.dim } })
+    }
+}
+
+/// The made-up picture of something in the made-up account.
+pub fn sight_pic(k: Sight, g: Scene) -> Pic { .Net { url: "${g.cdn}/pick/${k.id}.png", w: 360, h: if k.w > 0 { std.num.clamp(360 * k.h / k.w, 60, 400) } else { 203 }, cover: false } }

@@ -17,3 +17,7 @@ enum { DESK_AT_INPUT = 0, DESK_ALONE = 1, DESK_AT_PIPES = 3 };
 bool desk_fit(const uint8_t *from, uint32_t w, uint32_t h, int64_t pitch, bool bgra, uint32_t size, uint8_t *out);
 /// The same for a part of it that is given.
 void desk_shrink(const uint8_t *from, uint32_t w, uint32_t h, int64_t pitch, bool bgra, uint32_t size, uint8_t *out);
+
+/// One film's header, the same on every system. Reads the newest picture of the `size` bytes mapped at
+/// `at`: its size as `w << 32 | h`, or 0. With room for it in `out`, also copies what is on it.
+uint64_t desk_film_picture(const uint8_t *at, uint64_t size, uint8_t *out, uint64_t cap);

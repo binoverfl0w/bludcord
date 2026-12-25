@@ -16,10 +16,14 @@ from files import Web, make
 from helper import Helper, tone
 from server import Server
 
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    from window import BLUE as W_BLUE, RED as W_RED, TestWindow
+
 app, shots = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 os.makedirs(shots, exist_ok=True)
 work = tempfile.TemporaryDirectory(prefix="bludcord-calls-")
-helper = os.path.join(os.path.dirname(app), "bludcord-av")
+helper = os.path.join(os.path.dirname(app), "bludcord-av.exe" if WINDOWS else "bludcord-av")
 failed = []
 ME, ANA = "1000001", "1000002"
 HALL, ROOM, DM = "2000", "2004", "3001"
@@ -74,17 +78,21 @@ class Run:
 
     def __init__(self, name, play, told=None, media=None, ears=None, dave=1):
         self.name, self.checks = name, []
-        self.port, self.log = free_port(), f"{work.name}/{name}.log"
-        self.home = f"{work.name}/{name}"
-        os.makedirs(f"{self.home}/config/bludcord")
+        self.port, self.log = free_port(), os.path.join(work.name, f"{name}.log")
+        self.home = os.path.join(work.name, name)
+        self.window = TestWindow() if WINDOWS and name in ("screens", "share") else None
+        self.other = TestWindow(left=W_BLUE, right=W_RED, x=520) if WINDOWS and name == "share" else None
+        os.makedirs(os.path.join(self.home, "config", "bludcord"), exist_ok=True)
         self.voice, self.web = Server(dave=dave), Web(media) if media else None
-        self.heard = f"{self.home}/heard.f32"
+        self.heard = os.path.join(self.home, "heard.f32")
         open(self.heard, "wb").close()
-        json.dump({"ears": {"input": "tone:440", "output": "raw:" + self.heard, "gate": 1, "clean": False, "echo": False, **(ears or {})}},
-                  open(f"{self.home}/config/bludcord/prefs.json", "w"))
-        open(f"{self.home}/play", "w").write("\n".join(l.strip().replace("shot ", f"shot {shots}/{name}-") for l in play.strip().split("\n")))
+        prefs = {"ears": {"input": "tone:440", "output": "raw:" + self.heard, "gate": 1, "clean": False, "echo": False, **(ears or {})}}
+        if WINDOWS:
+            prefs["notify"] = False
+        json.dump(prefs, open(os.path.join(self.home, "config", "bludcord", "prefs.json"), "w"))
+        open(os.path.join(self.home, "play"), "w").write("\n".join(l.strip().replace("shot ", f"shot {os.path.join(shots, name)}-") for l in play.strip().split("\n")))
         self.told, self.over, self.others = told, threading.Event(), []
-        self.discord = subprocess.Popen([sys.executable, f"{here}/fake_discord.py", str(self.port), self.log, "calls"])
+        self.discord = subprocess.Popen([sys.executable, os.path.join(here, "fake_discord.py"), str(self.port), self.log, "calls"])
         for _ in range(100):
             try:
                 socket.create_connection(("127.0.0.1", self.port), 0.1).close()
@@ -133,12 +141,19 @@ class Run:
             where = {"guild_id": d["guild_id"]} if d["guild_id"] else {"guild_id": None, "channel_id": d["channel_id"]}
             self.event("VOICE_SERVER_UPDATE", **where, token="tok-" + ME, endpoint=self.voice.endpoint)
 
+    def shown(self):
+        """What the others' own screen is made of: on Windows it has to be named."""
+        return f"w:{self.window.hwnd}" if self.window else ""
+
     def ana(self, room=HALL, channel=ROOM, group=None, kind="voice", id="c", own=False, who=None):
         """The other one, by way of a helper of their own."""
         h = who
         if not h:
-            os.makedirs(f"{self.home}/ana{len(self.others)}")
-            h = Helper(helper, f"{self.home}/ana{len(self.others)}", name="ana", mic="tone:1000")
+            if not os.path.isdir(self.home):
+                os.makedirs(self.home)
+            folder = os.path.join(self.home, f"ana{len(self.others)}")
+            os.makedirs(folder)
+            h = Helper(helper, folder, name="ana", mic="tone:1000", env=({"BLUDCORD_AV_TEST_WINDOW": str(self.window.hwnd)} if self.window else None))
             self.others.append(h)
         h.do("call", id=id, kind=kind, endpoint=self.voice.endpoint, server=room, channel=channel, user=ANA, session="s" + ANA, token="tok-" + ANA, group=group or channel, own=own)
         h.wait(on="call", id=id, state="up")
@@ -146,6 +161,9 @@ class Run:
 
     def weigh(self, when):
         """Says how much memory the program and its helper take, each with its part of what they share."""
+        if WINDOWS:
+            self.checks.append(f"skip  {self.name}: memory {when} (Windows has no /proc; not measured)")
+            return
         size = lambda pid: sum(int(l.split()[1]) for l in open(f"/proc/{pid}/smaps_rollup") if l.startswith("Pss:")) / 1024
         kids = open(f"/proc/{self.p.pid}/task/{self.p.pid}/children").read().split() or subprocess.run(["pgrep", "-P", str(self.p.pid)], capture_output=True, text=True).stdout.split()
         self.checks.append(f"      {self.name}: {when}: bludcord {size(self.p.pid):.0f} MB, bludcord-av {sum(map(size, kids)):.0f} MB")
@@ -162,18 +180,33 @@ class Run:
         return a[-last:] if last else a
 
     def go(self, during=None):
-        run_dir = f"{self.home}/run"
-        os.makedirs(run_dir, mode=0o700)
-        tools = f"{self.home}/tools"
-        os.makedirs(tools)
-        for x in ("notify-send", "xdg-open", "zenity", "wl-paste", "secret-tool", "google-chrome-stable"):
-            open(f"{tools}/{x}", "w").write(f"#!/bin/sh\necho {x} \"$@\" >> '{self.home}/called'\nexit 1\n")
-            os.chmod(f"{tools}/{x}", 0o755)
-        env = {k: v for k, v in os.environ.items() if k not in ("BLUDCORD_TOKEN", "DISPLAY", "WAYLAND_DISPLAY", "PULSE_SERVER", "PIPEWIRE_REMOTE")}
-        env.update(PATH=f"{tools}:{env['PATH']}", BLUDCORD_TEST_SERVER=f"127.0.0.1:{self.port}", BLUDCORD_TOKEN="test-token", BLUDCORD_AV=helper, BLUDCORD_AV_TEST="1", BLUDCORD_AV_LOG="1",
-                   XDG_RUNTIME_DIR=run_dir, DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent", XDG_CONFIG_HOME=f"{self.home}/config", XDG_CACHE_HOME=f"{self.home}/cache", TZ="Asia/Kolkata")
-        out = open(f"{shots}/{self.name}.txt", "w")
-        p = subprocess.Popen([app, "--play", f"{self.home}/play"], env=env, stdout=out, stderr=out)
+        run_dir = os.path.join(self.home, "run")
+        if WINDOWS:
+            config, cache, user = os.path.join(self.home, "config"), os.path.join(self.home, "cache"), os.path.join(self.home, "user")
+            os.makedirs(run_dir, exist_ok=True)
+            os.makedirs(config, exist_ok=True)
+            os.makedirs(cache, exist_ok=True)
+            os.makedirs(user, exist_ok=True)
+            drop = {"BLUDCORD_TOKEN", "BLUDCORD_AV", "BLUDCORD_AV_TEST", "BLUDCORD_AV_LOG", "BLUDCORD_AV_TEST_WINDOW", "BLUDCORD_TEST_SERVER",
+                    "DISPLAY", "WAYLAND_DISPLAY", "PULSE_SERVER", "PIPEWIRE_REMOTE", "BLUDCORD_AV_TEST_PORTAL", "BLUDCORD_AV_TEST_SINK"}
+            env = {k: v for k, v in os.environ.items() if k.upper() not in drop}
+            env.update(APPDATA=config, LOCALAPPDATA=cache, USERPROFILE=user, HOME=user, TEMP=run_dir, TMP=run_dir,
+                       PROGRAMFILES=os.path.join(self.home, "no-browser"), **{"PROGRAMFILES(X86)": os.path.join(self.home, "no-browser")})
+        else:
+            os.makedirs(run_dir, mode=0o700, exist_ok=True)
+            tools = os.path.join(self.home, "tools")
+            os.makedirs(tools)
+            for x in ("notify-send", "xdg-open", "zenity", "wl-paste", "secret-tool", "google-chrome-stable"):
+                open(f"{tools}/{x}", "w").write(f"#!/bin/sh\necho {x} \"$@\" >> '{self.home}/called'\nexit 1\n")
+                os.chmod(f"{tools}/{x}", 0o755)
+            env = {k: v for k, v in os.environ.items() if k not in ("BLUDCORD_TOKEN", "DISPLAY", "WAYLAND_DISPLAY", "PULSE_SERVER", "PIPEWIRE_REMOTE")}
+            env.update(PATH=f"{tools}:{env['PATH']}", XDG_RUNTIME_DIR=run_dir, DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",
+                       XDG_CONFIG_HOME=os.path.join(self.home, "config"), XDG_CACHE_HOME=os.path.join(self.home, "cache"))
+        env.update(BLUDCORD_TEST_SERVER=f"127.0.0.1:{self.port}", BLUDCORD_TOKEN="test-token", BLUDCORD_AV=helper, BLUDCORD_AV_TEST="1", BLUDCORD_AV_LOG="1", TZ="Asia/Kolkata")
+        if self.window:
+            env["BLUDCORD_AV_TEST_WINDOW"] = ",".join(str(w.hwnd) for w in (self.window, self.other) if w)
+        out = open(os.path.join(shots, self.name + ".txt"), "w")
+        p = subprocess.Popen([app, "--play", os.path.join(self.home, "play")], env=env, stdout=out, stderr=out)
         self.p = p
         try:
             if during:
@@ -183,15 +216,18 @@ class Run:
             p.kill()
             code = traceback.format_exc()
             p.wait()
-        self.check("ends well", code == 0, str(code) + open(f"{shots}/{self.name}.txt").read()[-1500:])
+        self.check("ends well", code == 0, str(code) + open(os.path.join(shots, self.name + ".txt")).read()[-1500:])
         time.sleep(0.3)
-        left = [x for x in os.listdir(run_dir) if x.startswith("bludcord")]
+        left = os.listdir(run_dir) if WINDOWS else [x for x in os.listdir(run_dir) if x.startswith("bludcord")]
         self.check("leaves nothing behind", not left, left)
         self.over.set()
         for h in self.others:
             h.close()
         self.discord.kill()
         self.discord.wait()
+        for w in (self.window, self.other):
+            if w:
+                w.close()
         return self
 
 
@@ -293,7 +329,7 @@ def screens():
         r.place(ANA, self_stream=True)
         a = r.ana()
         r.ana("900", group="899", kind="stream", id="mine", own=True, who=a)
-        a.do("screen", id="mine", on=True, w=1280, h=720, fps=30, sound=False)
+        a.do("screen", id="mine", on=True, source=r.shown(), w=1280, h=720, fps=30, sound=False)
         r.check("asks for the other's screen", until(lambda: r.said(20) == [{"stream_key": f"guild:{HALL}:{ROOM}:{ANA}"}], 15), r.said(20))
         r.check("and goes to it", until(lambda: ME in r.voice.rooms["900"].conns))
         r.check("lets go of it", until(lambda: r.said(19), 15) and until(lambda: ME not in r.voice.rooms["900"].conns, 3))
@@ -324,11 +360,75 @@ def screens():
         click 747 229
         wait 1200
         click 673 357
+    """ + CHOOSE + """
         wait 5000
         shot 3.png
         click 673 357
         wait 2500
         shot 4.png
+    """, told).go(during)
+
+
+# Windows has a panel for what to show, where the arrows go from one to the next; on Linux the desktop asks.
+CHOOSE = """
+        wait 2500
+        key right
+        wait 300
+        key enter
+""" if WINDOWS else ""
+
+
+def share_screen():
+    """The panel on Windows: nothing is told before one goes live, and the others see the one of two windows that was chosen."""
+    def told(r, op, d):
+        if op == 4:
+            r.let_in(d)
+        if op == 18:
+            r.event("STREAM_CREATE", stream_key=f"guild:{HALL}:{ROOM}:{ME}", rtc_server_id="910", rtc_channel_id=ROOM, region="here", viewer_ids=[], paused=False)
+            r.event("STREAM_SERVER_UPDATE", stream_key=f"guild:{HALL}:{ROOM}:{ME}", guild_id=None, token="tok-" + ME, endpoint=r.voice.endpoint)
+
+    def during(r):
+        r.voice.groups.update({"910": 909})
+        until(lambda: r.said(2))
+        time.sleep(0.7)
+        r.place(ANA)
+        a = r.ana()
+        panel = os.path.join(shots, "share-1.png")
+        until(lambda: os.path.exists(panel), 20)
+        r.check("tells nobody while one chooses", not r.said(18), r.said(18))
+        r.check("asks for a stream once it goes live", until(lambda: len(r.said(18)) == 1, 10), r.said(18))
+        r.check("and fills it", until(lambda: "910" in r.voice.rooms and ME in r.voice.rooms["910"].conns, 10))
+        r.ana("910", group="909", kind="stream", id="theirs", who=a)
+        a.do("look", id="theirs", user=ME, on=True, w=640, h=640)
+        def seen(): a.wait(on="frame", key=f"call:theirs:{ME}"); av.sees(a, f"call:theirs:{ME}", red=(.9, .9), blue=(.1, .9))
+        g = good(seen)
+        r.check("the others see the second window", g is True, g)
+        r.check("ends it", until(lambda: len(r.said(19)) == 1, 15), r.said(19))
+        r.check("had small moving pictures to choose from", share(panel, RED) > 0.01 and share(panel, BLUE) > 0.01)
+
+    if os.path.exists(os.path.join(shots, "share-1.png")):
+        os.remove(os.path.join(shots, "share-1.png"))
+    return Run("share", """
+        wait 1200
+        click 40 105
+        wait 1200
+        right 160 180
+        wait 200
+        pick Join the call
+        wait 2500
+        click 276 705
+        wait 2500
+        shot 1.png
+        wait 800
+        key right
+        key right
+        wait 300
+        shot 2.png
+        key enter
+        wait 7000
+        shot 3.png
+        click 276 705
+        wait 1500
     """, told).go(during)
 
 
@@ -406,11 +506,13 @@ def media():
 
 
 runs = {"voice": voice, "screens": screens, "ring": ring, "media": media}
+if WINDOWS:
+    runs["share"] = share_screen
 
 if __name__ == "__main__":
     av.FOLDER = work.name
     av.BINARY = helper
-    av.MEDIA = MEDIA = f"{work.name}/media"
+    av.MEDIA = MEDIA = os.path.join(work.name, "media")
     os.makedirs(MEDIA)
     made = os.path.join(here, "..", "helpers", "av", ".build", "test", "plain", "media")
     if os.path.exists(f"{made}/concat.txt"):
@@ -433,4 +535,12 @@ if __name__ == "__main__":
         print("\n".join(done[n]))
     print("all well" if not failed else f"{len(failed)} wrong")
     sys.stdout.flush()
+    if not failed:
+        # Windows lets go of a file only some time after the program that had it is gone.
+        for _ in range(40):
+            try:
+                work.cleanup()
+                break
+            except OSError:
+                time.sleep(0.25)
     os._exit(bool(failed))

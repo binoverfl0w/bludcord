@@ -718,7 +718,7 @@ pub fn Store.apply(mut s: Store, e: Event, now: i64) -> Vec<Effect> {
                 if guild.roles.len() > 0 { g.roles = guild.roles.clone() }
                 if guild.emojis.len() > 0 { g.emojis = guild.emojis.clone() }
                 if guild.stickers.len() > 0 { g.stickers = guild.stickers.clone() }
-                g.about = guild.about.clone(); g.level = guild.level; g.verify = guild.verify; g.filter = guild.filter; g.system = guild.system; g.afk = guild.afk
+                g.about = guild.about.clone(); g.level = guild.level; g.verify = guild.verify; g.filter = guild.filter; g.system = guild.system; g.afk = guild.afk; g.tier = guild.tier
             }
             s.epoch += 1
         }

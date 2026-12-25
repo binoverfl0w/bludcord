@@ -2,14 +2,40 @@
 namespace bludcord
 
 test "settings survive a round trip" {
-    let p = Prefs { skin: 2, people: false, notify: false, calm: true, folded: true, place: 77, shut: [5, 6] }
+    let p = Prefs { skin: 2, people: false, notify: false, calm: true, folded: true, place: 77, shut: [5, 6], keep: false, keep_told: true }
     p.last.insert(77, 88)
     let q = prefs_of(prefs_json(p))
     assert q.skin == 2 && !q.people && !q.notify && q.calm && q.folded && q.place == 77 && q.shut == [5, 6]
-    assert q.last.get_cloned(77) == .Some(88)
+    assert q.last.get_cloned(77) == .Some(88) && !q.keep && q.keep_told
+    assert Prefs {}.keep && !Prefs {}.keep_told && prefs_of("{}").keep
     // A broken file is as good as none.
     assert prefs_of("{oops").people == Prefs {}.people
     assert prefs_of("{\"look\":99}").skin == 4
+}
+
+test "closing to the icon beside the clock hides once and says so once" {
+    let a = App { tray: true }
+    a.now = 500
+    a.hide_to_tray()
+    assert a.hidden && !a.focused && a.left_at == 500 && a.prefs.keep_told
+    let notes: u64 = 0
+    for w in a.wishes {
+        if w is .Notify { body } {
+            assert body == "bludcord is still running. Quit it from its icon beside the clock."
+            notes += 1
+        }
+    }
+    assert notes == 1
+    a.wishes.clear()
+    a.hide_to_tray()
+    assert a.wishes.len() == 0
+    // On a system with no notification area closing still ends the program.
+    let b = App {}
+    let ended = provide { Meter.Fixed } { b.update(.Stop) }
+    assert ended && !b.hidden
+    let c = App {}
+    let now = provide { Meter.Fixed } { c.update(.Quit) }
+    assert now && !c.hidden
 }
 
 test "powers modulo a number" {

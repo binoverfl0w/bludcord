@@ -140,6 +140,8 @@ pub struct Guild {
     /// The roles the signed-in user holds here.
     pub mine: Vec<u64> = []
     pub members: u64 = 0
+    /// How far its members have boosted it, 0 to 3.
+    pub tier: u64 = 0
     /// False while Discord says the server is down.
     pub up: bool = true
 }

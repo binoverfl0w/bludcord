@@ -1,15 +1,8 @@
-#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 
-#include <dirent.h>
-#include <fcntl.h>
-#include <malloc.h>
-#include <poll.h>
 #include <sodium.h>
-#include <sys/prctl.h>
-#include <unistd.h>
 
 extern "C" {
 #include <libavutil/log.h>
@@ -25,22 +18,10 @@ extern "C" {
 #include "video.hpp"
 #include "web.hpp"
 
-static volatile sig_atomic_t over = 0;
-static pid_t parent;
-
-static void on_signal(int s)
-{
-    // The parent-died signal also comes when only the thread that started us ended.
-    if (s == SIGHUP && getppid() == parent) return;
-    over = 1;
-    alarm(4);
-    main_wake().ring();
-}
-
 static void devices()
 {
     std::vector<pulse::Device> in, out;
-    if (!pulse::devices(in, out)) trouble("There is no sound server (PipeWire or PulseAudio).");
+    if (!pulse::devices(in, out)) trouble(kNoSoundServer);
     auto list = [](auto& all) {
         std::string s;
         for (auto& d : all) s += (s.empty() ? "" : ",") + Obj().s("id", d.id).s("name", d.name).done();
@@ -76,6 +57,7 @@ static void command(const Json& c)
     else if (what == "devices") devices();
     else if (what == "camera") calls::share(c, false);
     else if (what == "screen") calls::share(c, true);
+    else if (what == "screens") screens_command(c);
     else if (what == "look") calls::look(c);
     else if (what == "play") players::play(c);
     else if (what == "hold") players::hold(id, on);
@@ -86,39 +68,17 @@ static void command(const Json& c)
     else if (what == "recorded") sound::recorded(c.flag("keep"));
     else if (what == "sound") players::sound(c.str("url"), c.num("gain", 100));
     else if (what == "chime") sound::chime(c.str("what"));
-}
-
-// Picture files of a helper that was killed before it could tidy up.
-static void tidy()
-{
-    const char* dir = getenv("XDG_RUNTIME_DIR");
-    DIR* d = opendir(dir && *dir ? dir : "/tmp");
-    if (!d) return;
-    while (auto e = readdir(d)) {
-        int pid, n;
-        if (sscanf(e->d_name, "bludcord-av-%d-%d.film", &pid, &n) == 2 && kill(pid, 0) < 0 && errno == ESRCH)
-            unlinkat(dirfd(d), e->d_name, 0);
+    else if (what == "sound_choose" && testing()) {
+        std::string why;
+        bool good = pulse::choose_test(why);
+        emit(Obj().s("on", "sound_choose").b("ok", good).s("why", why).done());
     }
-    closedir(d);
 }
 
 int main()
 {
-    parent = getppid();
-    main_wake();
-    struct sigaction a{};
-    a.sa_handler = on_signal;
-    for (int s : {SIGHUP, SIGTERM, SIGINT}) sigaction(s, &a, nullptr);
-    signal(SIGPIPE, SIG_IGN);
-    prctl(PR_SET_PDEATHSIG, SIGHUP);
-    if (getppid() != parent) return 0;
-    if (!logging()) {
-        // Libraries print to stderr as they please.
-        int null = open("/dev/null", O_WRONLY | O_CLOEXEC);
-        if (null >= 0) dup2(null, 2);
-    }
-    // One arena for each of our many short threads would add up.
-    mallopt(M_ARENA_MAX, 4);
+    if (!setup_process()) return 0;
+    if (!logging()) quiet_stderr();
     tidy();
     if (sodium_init() < 0) return 1;
     web::start();
@@ -128,22 +88,22 @@ int main()
     emit_start();
     emit(Obj().s("on", "hello").i("version", 1).done());
 
-    fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
+    input_start();
     std::string rest;
     bool busy = false, skipping = false;
-    while (!over) {
-        pollfd p[2] = {{0, POLLIN, 0}, {main_wake().fd(), POLLIN, 0}};
-        int n = poll(p, 2, busy ? 1000 : -1);
-        if (over) break;
+    while (!stopping()) {
+        Poll p[2] = {{input_fd(), kPollIn, 0}, {main_wake().fd(), kPollIn, 0}};
+        int n = poll_sockets(p, 2, busy ? 1000 : -1);
+        if (stopping()) break;
         if (n > 0 && p[1].revents) {
             main_wake().clear();
             busy = true;
         }
-        if (n > 0 && p[0].revents) {
-            char b[65536];
-            ssize_t got = read(0, b, sizeof b);
-            if (got == 0 || (got < 0 && errno != EAGAIN && errno != EINTR)) break;
-            if (got > 0) rest.append(b, size_t(got));
+        bool fed = false;
+        std::string chunk;
+        while (input_read(chunk)) {
+            fed = true;
+            rest.append(chunk);
             size_t from = 0;
             for (size_t end; (end = rest.find('\n', from)) != std::string::npos; from = end + 1) {
                 if (std::exchange(skipping, false)) continue;
@@ -155,18 +115,20 @@ int main()
                 rest.clear();
                 skipping = true;
             }
-            busy = true;
         }
+        if (fed) busy = true;
+        if (input_ended()) break;
         if (busy && !sound::tick()) {
             busy = false;
-            malloc_trim(0);
+            return_memory();
         }
     }
-    alarm(4);
+    start_alarm();
+    screens_stop();
     players::stop_all();
     calls::leave_all();
     sound::stop();
     Film::sweep();
     emit_finish();
-    _exit(0);
+    exit_now(0);
 }

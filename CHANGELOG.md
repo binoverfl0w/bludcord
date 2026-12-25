@@ -2,6 +2,28 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- Signing in on Windows: the browser window is an ordinary window with its address bar, in the default browser when it
+  can be steered (Chrome, Chromium, Brave, Vivaldi, Edge or Opera), otherwise in another that is there, with a sentence
+  saying why. The private browser profile refuses account sign-in and sync from its first start; a profile left by a
+  crash is removed at the next start; errors say what happened and name the QR code and token as other ways.
+- A browser that leaves at once, because it has an update waiting or because bludcord was started as an administrator, no longer
+  ends signing in: it is started again, and then the next browser there is. When Discord drops the phone's code after a captcha,
+  the page asks for a new one by itself.
+- Windows: calls with camera, screen sharing (with its sound) and end-to-end encryption, the soundboard, voice messages,
+  and films and sounds in the window, through `bludcord-av.exe` beside `bludcord.exe`. It needs Windows 10 1903 or newer,
+  x86-64 and AVX2. It is cross-built on Linux with llvm-mingw. Calls have been used with Discord's own servers on one computer
+  with Windows 11 so far.
+- Windows: what to show in a call is chosen in bludcord, among small moving pictures of the screens and windows, with sharpness,
+  frames a second and sound below, as far as the account or the server's boosts go. Nobody is told anything before **Go live**.
+- Windows: a notch of the wheel goes as far as in browsers, as many lines as are set in Windows; before, it was a quarter of that.
+  What moves is drawn evenly.
+- Windows: the window's title bar, taskbar and notifications show bludcord's own red drop. Closing the window keeps
+  bludcord running beside the clock: click the icon to bring the window back, right-click it to open the window, mute or
+  unmute, leave a call or quit. **Keep running when closed** in the settings turns that off, and starting `bludcord.exe`
+  again brings the running window to the front instead of opening a second one.
+
 ## 0.2.2
 
 - On Linux the desktop no longer refuses to share the screen with "The desktop has no way to share the screen". Closing the

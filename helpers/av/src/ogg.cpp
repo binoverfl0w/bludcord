@@ -29,7 +29,7 @@ OggOpus::~OggOpus()
 
 bool OggOpus::open(const std::string& path, int skip)
 {
-    f_ = fopen(path.c_str(), "wbe");
+    f_ = open_recording(path);
     if (!f_) return false;
     serial_ = std::random_device{}();
     skip_ = skip;

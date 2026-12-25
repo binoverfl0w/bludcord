@@ -100,7 +100,7 @@ def ready():
                                        "last_message_id": channels[i][-1]["id"] if channels.get(i) else None, **k}
     return {"v": 9, "session_id": "s1", "resume_gateway_url": f"{WS}/gateway", "user": ME,
             "guilds": [{"id": GUILD, "name": "Test Hall", "icon": "i1", "owner_id": ME["id"] if KEEPER else ANA["id"], "member_count": 3,
-                        "roles": [{"id": GUILD, "name": "@everyone", "permissions": str((1 << 46 | 1 << 21 | 1 << 20 | 1 << 9 if CALLS else 0) | 1 << 49 | 1 << 38 | 1 << 31 | 1 << 10 | 1 << 11 | 1 << 6 | 1 << 15 | 1 << 16), "position": 0, "color": 0, "hoist": False, "mentionable": False},
+                        "roles": [{"id": GUILD, "name": "@everyone", "permissions": str(((1 << 21 | 1 << 20 | 1 << 9) if CALLS else 0) | ((1 << 46) if CALLS or VOICE_MESSAGES else 0) | 1 << 49 | 1 << 38 | 1 << 31 | 1 << 10 | 1 << 11 | 1 << 6 | 1 << 15 | 1 << 16), "position": 0, "color": 0, "hoist": False, "mentionable": False},
                                   {"id": "2100", "name": "Hosts", "permissions": "0", "position": 2, "color": 0x3E8FB0, "hoist": True, "mentionable": True}],
                         "channels": [ch(GENERAL, 0, "general", 0, topic="Talk"), ch(PICS, 0, "pictures", 1), ch(FORUM, 15, "questions", 2)] + ([ch("2004", 2, "Stairwell", 3)] if CALLS else []),
                         "members": [{"user": ME, "roles": []}, {"user": ANA, "roles": ["2100"]}], "emojis": [], "presences": [], "voice_states": [], "threads": []}] + crowd(),
@@ -195,6 +195,7 @@ def seal(der, data):
 phone_key = [b""]
 scanned = threading.Event()
 lose_script = threading.Event()
+page_shown = threading.Event()
 # Tokens taken; one Discord gave in place of another; whether the account's sign-in was ended.
 taken = {TOKEN}
 revoked = threading.Event()
@@ -205,6 +206,8 @@ KEEPER = "keeper" in sys.argv
 BOT = "bot" in sys.argv
 # With "calls" there is a voice channel that all may use.
 CALLS = "calls" in sys.argv
+# With "voice-messages" all may send voice messages, without adding a voice channel.
+VOICE_MESSAGES = "voice-messages" in sys.argv
 if "lose-script" in sys.argv:
     lose_script.set()
 
@@ -410,12 +413,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/login":
             # Discord's page as far as it matters: once someone is in, it asks for things with their token.
             log(page=self.headers.get("User-Agent"))
+            if page_shown.is_set():
+                lose_script.clear()
+            page_shown.set()
             return self.answer(200, b'<title>Sign in</title><script src="/page.js"></script>', "text/html")
         if path == "/page.js":
             log(script=True)
             if lose_script.is_set():
-                # As when the browser drops what it is loading: the page stays white.
-                lose_script.clear()
+                # As when the browser drops what it is loading: the page stays white until it is loaded again. A browser that
+                # asks once more for the script by itself, on a new connection, does not get it either.
                 self.close_connection = True
                 return self.connection.shutdown(socket.SHUT_RDWR)
             return self.answer(200, b"""

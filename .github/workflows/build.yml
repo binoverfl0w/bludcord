@@ -163,8 +163,44 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: windows-code, path: ir.tar.zst, retention-days: 1, compression-level: 0 }
 
+  # bludcord-av for Windows: cross-built with llvm-mingw, from libraries that are linked in.
+  windows-helper:
+    if: startsWith(github.ref, 'refs/tags/') || inputs.system == 'all' || inputs.system == 'windows'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - name: What it is built with
+        run: sudo tools/release/windows-packages.sh
+      - name: The libraries that are linked in
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: libs
+        with:
+          path: |
+            .libs/windows
+            .libs/llvm-mingw
+          key: windows-${{ hashFiles('tools/release/windows-libs.sh') }}
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: tools/release/windows-libs.sh
+      # Kept at once: it takes long to make, and what is wrong further down has nothing to do with it.
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .libs/windows
+            .libs/llvm-mingw
+          key: windows-${{ hashFiles('tools/release/windows-libs.sh') }}
+      - name: bludcord-av
+        run: |
+          helpers/av/build-windows.sh dist/helper
+          mkdir -p dist/helper/licenses
+          cp .libs/windows/out/licenses/* dist/helper/licenses/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: windows-helper, path: dist/helper, retention-days: 1, compression-level: 0 }
+
   windows:
-    needs: windows-code
+    needs: [windows-code, windows-helper]
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -201,15 +237,18 @@ jobs:
           python tools/release/windows.py ir dist/bludcord/bludcord.exe "$version"
           pip install -q --disable-pip-version-check meson==1.9.1 ninja==1.13.0
           python tools/release/windows_sticker.py dist/bludcord
-          cp -r assets/fonts dist/bludcord/fonts
-          cp LICENSE dist/bludcord/licenses/bludcord.txt
-          cp pkg/LICENSE dist/bludcord/licenses/blood.txt
-          cp pkg/THIRD-PARTY-NOTICES.md dist/bludcord/licenses/blood-third-party.txt
-          cp pkg/UNICODE-LICENSE.txt dist/bludcord/licenses/
           echo "VERSION=$version" >> "$GITHUB_ENV"
-      - run: cd dist && 7z a -tzip "bludcord-$VERSION-windows-x86_64.zip" bludcord >/dev/null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: windows-helper, path: dist/helper }
+      - name: Put it together
+        run: python tools/release/windows_package.py "$VERSION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: bludcord-windows, path: dist/*.zip, retention-days: 7, compression-level: 0 }
+      - name: What the helper's tests need
+        run: choco install -y --no-progress ffmpeg
+      - name: The helper's tests
+        env: { JOBS: "4" }
+        run: python helpers/av/test/check.py dist/bludcord/bludcord-av.exe build/av-test
       - name: Look at it
         run: |
           mkdir -p shots

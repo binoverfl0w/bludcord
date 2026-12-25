@@ -1,0 +1,59 @@
+/// How sharp and how smooth the user's own screen may be shown: what the account pays for, or what the boosts of the call's
+/// server lend, whichever is more.
+namespace bludcord
+
+/// `nitro` as Discord counts it: 0 nothing, 1 Classic, 2 Nitro, 3 Basic. `hall` is false in a private call, where no server lends anything.
+@derive(Copy, Eq, Show)
+pub struct Reach { pub nitro: u8 = 0, pub tier: u8 = 0, pub bot: bool = false, pub hall: bool = false }
+
+/// The most pictures a second at a fineness, as in `FINENESS`; 0 where it is not open at all.
+pub fn Reach.most(r: Reach, fine: u64) -> u64 {
+    let paid: u64 = match (if r.bot { 0u8 } else { r.nitro }, fine) {
+        (2, _) => 60
+        (1, 720 | 1080) => 60
+        (3, 720) => 60
+        (3, 1080) => 30
+        (_, 720) => 30
+        _ => 0
+    }
+    let lent: u64 = match (if r.hall { std.num.min(r.tier, 2) } else { 0u8 }, fine) {
+        (1 | 2, 720) => 60
+        (2, 1080) => 60
+        _ => 0
+    }
+    std.num.max(paid, lent)
+}
+
+/// Whether so many a second are open at any fineness.
+pub fn Reach.runs(r: Reach, smooth: u64) -> bool { FINENESS.any { f => r.most(f.0) >= smooth } }
+
+/// The wish brought down to what is open. `swift`: smoothness was chosen last, so fineness is what gives way.
+pub fn Reach.fit(r: Reach, fine: u64, smooth: u64, swift: bool) -> (u64, u64) {
+    let pace = smooth
+    if swift { pace = 0; for n in SMOOTHNESS { if n <= smooth && r.runs(n) { pace = n } } }
+    let out: u64 = 720
+    for (n, _) in FINENESS {
+        // As large as it is counts as the finest.
+        let within = fine == 0 || n != 0 && n <= fine
+        let open = r.most(n)
+        if within && open > 0 && (!swift || open >= pace) { out = n }
+    }
+    (out, std.num.min(pace, r.most(out)))
+}
+
+pub fn Reach.fine_why(r: Reach, fine: u64) -> str {
+    match fine { 0 => "The full size needs Nitro", 1080 => "1080p needs Nitro Basic${r.or_boosts(2)}", _ => "${fine}p needs Nitro" }
+}
+
+pub fn Reach.smooth_why(r: Reach, smooth: u64) -> str { "$smooth frames need Nitro Basic${r.or_boosts(1)}" }
+
+priv fn Reach.or_boosts(r: Reach, tier: u64) -> str { if r.hall { " or a server boosted to level $tier" } else { "" } }
+
+/// What is open in the call the user is in.
+pub fn App.reach(a: App) -> Reach {
+    let tier = if a.store.guilds.get_view(a.call.guild) is .Some(g) { std.num.min(g.tier, 3).to_u8() } else { 0u8 }
+    Reach { nitro: a.store.nitro, tier, bot: a.store.bot, hall: a.call.guild != 0 }
+}
+
+/// How the screen is shown here: the remembered wish, as far as it goes.
+pub fn App.given(a: App) -> (u64, u64) { let e = a.prefs.ears; a.reach().fit(e.fine, e.smooth, e.swift) }

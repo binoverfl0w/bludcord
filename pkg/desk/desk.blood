@@ -130,6 +130,59 @@ pub layer Desk.Live: Desk needs { std.sys.Process, Native, ui.desktop.Host, ui.d
 /// Text without the markup that a notification's words can have on Linux.
 pub fn bare(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
+// ---- the notification area ----
+
+/// Whether closing the window only hides it: on Windows, with the setting on, and where an icon
+/// beside the clock is there for this run.
+pub fn closes_to_tray(keep: bool, os: std.os.Os, tray: bool) -> bool { tray && keep && os is .Windows }
+
+/// Whether this run has an icon in the notification area: on Windows, and never for the demo, a
+/// script, or a test server, unless `BLUDCORD_TEST_TRAY` gives the test a tray of its own.
+pub fn tray_mode(os: std.os.Os, demo: bool, script: bool, near: bool, named: bool) -> bool {
+    os is .Windows && !demo && !script && (!near || named)
+}
+
+/// What the tip beside the clock says: the name, and the number of mentions when there are any.
+pub fn tray_tip(mentions: u64) -> str { if mentions == 0 { "bludcord" } else { "bludcord ($mentions)" } }
+
+/// The lines of the menu beside the clock, by what the program is doing.
+pub fn tray_menu(in_call: bool, muted: bool) -> Vec<str> {
+    let out: Vec<str> = ["Open bludcord"]
+    if in_call {
+        out.push(if muted { "Unmute" } else { "Mute" })
+        out.push("Leave the call")
+    }
+    out.push("Quit bludcord")
+    out
+}
+
+/// The same lines as `win.c` takes them: one on each line.
+pub fn tray_menu_text(in_call: bool, muted: bool) -> str { std.text.join(tray_menu(in_call, muted), "\n") }
+
+/// What `tray_take` answers.
+pub const TRAY_SHOW: u64 = 1
+pub const TRAY_MUTE: u64 = 2
+pub const TRAY_LEAVE: u64 = 3
+pub const TRAY_QUIT: u64 = 4
+
+/// Puts the icon beside the clock: its tip and the lines of its menu. False where there is none.
+pub fn tray_start(tip: str, menu: str) -> bool needs { Native } { Native.tray_start(std.bytes.of_str(tip), std.bytes.of_str(menu)) != 0 }
+
+/// Changes the tip and the menu of the icon beside the clock.
+pub fn tray_set(tip: str, menu: str) needs { Native } {
+    let _ = Native.tray_set(std.bytes.of_str(tip), std.bytes.of_str(menu))
+}
+
+/// What was asked of the icon beside the clock since the last time: one of `TRAY_*` or 0.
+pub fn tray_take() -> u64 needs { Native } { Native.tray_take() }
+
+/// Takes the icon beside the clock away.
+pub fn tray_stop() needs { Native } { let _ = Native.tray_stop() }
+
+/// Takes this user's name for this run, or asks the copy that is running to show its window. False
+/// when another copy is running.
+pub fn one_start() -> bool needs { Native } { Native.one_start() != 0 }
+
 // ---- folders ----
 
 /// Where what the user downloads goes.
@@ -156,8 +209,18 @@ pub fn named_dir(text: str, name: str, home: str) -> Option<str> {
     .None
 }
 
-/// Where files go that nobody needs after this run.
-pub fn scratch_dir() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? std.sys.temp_dir() }
+/// Where files go that nobody needs after this run. On Windows that is the temporary folder.
+pub fn scratch_dir() -> str needs { std.sys.Env } {
+    let xdg = if std.os.target() is .Windows { "" } else { std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? "" }
+    scratch_of(std.os.target(), xdg, std.sys.temp_dir())
+}
+
+/// The folder for scratch files of `os`, from `xdg` and the system's temporary folder.
+pub fn scratch_of(os: std.os.Os, xdg: str, temp: str) -> str {
+    if os is .Windows { return temp.clone() }
+    if xdg != "" { return xdg.clone() }
+    temp.clone()
+}
 
 /// A file name that every folder here can have, without a way out of it.
 pub fn safe_name(name: str) -> str { safe_name_in(std.path.host_flavor(), name) }

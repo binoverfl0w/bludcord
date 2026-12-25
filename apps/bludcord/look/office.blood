@@ -142,7 +142,7 @@ pub fn draw_office_bar(a: App, s: Skin, mut v: ui.View<Msg>) {
         let word = match a.link { .Up => if a.store.ready { "" } else { "Loading…" }, .Joining => "Connecting…", .Down(_) => "Reconnecting…", .Refused { .. } | .Barred(_) => "Not connected" }
         say(mut v, word, x - 180.0, 0.0, 126.0, OFFICE_BAR, Pen { size: 12.0, color: s.faint, end: true })
         // What wants all attention darkens this too.
-        if a.under || a.over is .Settings | .Ask { .. } | .Form { put(mut v, "veil", 0, 0.0, 0.0, a.w, OFFICE_BAR, ui.Style { bg: .Some(fade(hue(0x000000), 0.4)), overlay: true, fade_enter: true }) { mut _ => } }
+        if a.under || a.over is .Settings | .Screens | .Ask { .. } | .Form { put(mut v, "veil", 0, 0.0, 0.0, a.w, OFFICE_BAR, ui.Style { bg: .Some(fade(hue(0x000000), 0.4)), overlay: true, fade_enter: true }) { mut _ => } }
     }
 }
 

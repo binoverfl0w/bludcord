@@ -7,12 +7,14 @@ const VAULT: str = "bludcord"
 /// The folders the program uses, and the browsers there may be. Looked up once: the environment is not
 /// for tasks to read.
 @derive(Eq)
-pub struct Home { pub config: str = "", pub cache: str = "", pub saves: str = "", pub browsers: Vec<str> = [], pub near: bool = false }
+pub struct Home { pub config: str = "", pub cache: str = "", pub saves: str = "", pub browsers: Vec<str> = [], pub default_browser: str = "", pub near: bool = false, pub offscreen: bool = false }
 
-pub fn Home.find() -> Home needs { std.sys.Env, std.sys.Fs } {
+pub fn Home.find() -> Home needs { std.sys.Env, std.sys.Fs, desk.Native } {
     // A test must not get at the token of the one who runs it.
     let near = std.sys.Env.var_non_empty("BLUDCORD_TEST_SERVER") is .Some(_)
-    Home { near, config: "${std.sys.config_dir() ?? "."}/bludcord", cache: "${std.sys.cache_dir() ?? "."}/bludcord", saves: desk.downloads_dir(), browsers: desk.browsers() }
+    let only = std.sys.Env.var_non_empty("BLUDCORD_TEST_BROWSER") ?? ""
+    let browsers: Vec<str> = if near && only != "" { only.split("|") } else { desk.browsers() }
+    Home { near, config: "${std.sys.config_dir() ?? "."}/bludcord", cache: "${std.sys.cache_dir() ?? "."}/bludcord", saves: desk.downloads_dir(), browsers, default_browser: desk.browser_default(), offscreen: std.sys.Env.var_non_empty("BLUDCORD_TEST_OFFSCREEN") is .Some(_) }
 }
 
 pub fn prefs_json(p: Prefs) -> str {
@@ -22,19 +24,21 @@ pub fn prefs_json(p: Prefs) -> str {
     let shut = std.text.join(["\"$x\"" for x in p.shut], ",")
     let handy = std.text.join(["{\"id\":\"${e.id}\",\"name\":${quoted(e.name)},\"animated\":${e.animated}}" for e in p.handy], ",")
     let stickers = std.text.join(["{\"id\":\"${k.id}\",\"name\":${quoted(k.name)},\"format_type\":${k.format}}" for k in p.handy_stickers], ",")
-    "{\"look\":${p.skin},\"letters\":${p.letters},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"ears\":${ears_json(p.ears)}}\n"
+    "{\"look\":${p.skin},\"letters\":${p.letters},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"keep\":${p.keep},\"keep_told\":${p.keep_told},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"ears\":${ears_json(p.ears)}}\n"
 }
 
 priv fn ears_json(e: Ears) -> str {
     let loud = ""
     e.loud.for_each { k, x => loud.push("${if loud == "" { "" } else { "," }}\"$k\":$x") }
-    "{\"input\":${quoted(e.input)},\"output\":${quoted(e.output)},\"camera\":${quoted(e.camera)},\"in_gain\":${e.in_gain},\"out_gain\":${e.out_gain},\"gate\":${e.gate},\"clean\":${e.clean},\"echo\":${e.echo},\"muted\":${e.muted},\"deaf\":${e.deaf},\"loud\":{$loud}}"
+    "{\"input\":${quoted(e.input)},\"output\":${quoted(e.output)},\"camera\":${quoted(e.camera)},\"in_gain\":${e.in_gain},\"out_gain\":${e.out_gain},\"gate\":${e.gate},\"clean\":${e.clean},\"echo\":${e.echo},\"fine\":${e.fine},\"smooth\":${e.smooth},\"swift\":${e.swift},\"along\":${e.along},\"muted\":${e.muted},\"deaf\":${e.deaf},\"loud\":{$loud}}"
 }
 
 priv fn gain_of(n: std.json.DocNode, key: str) -> u64 { if jget(n, key) is .Some(_) { std.num.min(jnum(n, key), 100) } else { 100 } }
 
 priv fn ears_of(n: std.json.DocNode) -> Ears {
     let e = Ears { input: jstr(n, "input"), output: jstr(n, "output"), camera: jstr(n, "camera"), in_gain: gain_of(n, "in_gain"), out_gain: gain_of(n, "out_gain"), gate: std.num.min(jnum(n, "gate"), 100), clean: jbool(n, "clean"), echo: jbool(n, "echo"), muted: jbool(n, "muted"), deaf: jbool(n, "deaf") }
+    // A file from before this could be chosen says nothing of it.
+    if jget(n, "fine") is .Some(_) { e.fine = jnum(n, "fine"); e.smooth = std.num.clamp(jnum(n, "smooth"), 15, 60); e.swift = jbool(n, "swift"); e.along = jbool(n, "along") }
     if jget(n, "loud") is .Some(m) {
         let it = m.fields()
         while it.next(m) is .Some(f) { e.loud.insert(std.num.parse_u64(f.key_str()) ?? 0, std.num.min((f.value.as_i64() ?? 100).to_u64(), 200)) }
@@ -56,6 +60,8 @@ pub fn prefs_of(text: str) -> Prefs {
     p.asked = jnum(n, "asked").to_i64()
     p.newest = jstr(n, "newest")
     p.passed = jstr(n, "passed")
+    if jget(n, "keep") is .Some(_) { p.keep = jbool(n, "keep") }
+    if jget(n, "keep_told") is .Some(_) { p.keep_told = jbool(n, "keep_told") }
     p.folded = jbool(n, "folded")
     p.place = jid(n, "place")
     p.shut = jids(n, "shut")

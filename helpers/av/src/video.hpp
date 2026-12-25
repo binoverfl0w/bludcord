@@ -13,6 +13,7 @@
 #include "rtp.hpp"
 
 struct AVCodecContext;
+struct Json;
 
 bool can_decode(Codec codec);
 void close_codec(AVCodecContext*);
@@ -50,28 +51,63 @@ class Camera {
 
 // Null, with `why` in plain words, if it cannot be opened.
 std::unique_ptr<Camera> open_camera(const std::string& device, int w, int h, int fps, Camera::Got got, Camera::Gone gone, std::string& why);
-// Waits while the person chooses what to share, unless `stopped` turns true.
-std::unique_ptr<Camera> open_screen(int fps, Camera::Got got, Camera::Gone gone, std::string& why, std::function<bool()> stopped);
+// `source` is one of the ids of screen_items(): "m:<number>" or "w:<number>" on Windows, ignored on Linux.
+std::unique_ptr<Camera> open_screen(const std::string& source, int fps, Camera::Got got, Camera::Gone gone, std::string& why, std::function<bool()> stopped);
 std::unique_ptr<Camera> open_pattern(int w, int h, int fps, Camera::Got got, Camera::Gone gone);  // for tests
 struct CameraName {
     std::string id, name;
 };
 std::vector<CameraName> cameras();
 
+// One thing that can be shared, as the panel lists it.
+struct ScreenItem {
+    std::string id, kind, name, app;  // id "m:<number>" or "w:<number>"; kind "screen" or "window"
+    int w = 0, h = 0;
+};
+// Whether the system asks itself (the portal on Linux); the list is empty then.
+bool screen_asks();
+// The screens, left to right, then the windows, those used last first; at most 24 together. With
+// BLUDCORD_AV_TEST only the windows named by BLUDCORD_AV_TEST_WINDOW, and no screen.
+std::vector<ScreenItem> screen_items();
+// Notes that a source was chosen, so that its window comes first next time.
+void screen_used(const std::string& id);
+// The size of a source that is in the list now; false when it is not there.
+bool screen_size(const std::string& id, int& w, int& h);
+// A picture of `item` now for the panel, as BGR0 in a frame the caller frees; null if it cannot be had.
+// Not much larger than `box_w` x `box_h`: two dozen whole windows would take hundreds of megabytes.
+// On Windows it runs on a thread of its own, so that nothing waits for another program's window.
+AVFrame* screen_picture(const ScreenItem& item, int box_w, int box_h);
+// The `screens` command: the list and its small live pictures, until told off or five minutes pass.
+void screens_command(const Json& c);
+void screens_stop();
+
+// The most bits a second a share of w x h at `fps` pictures uses; the server is told, and the encoder starts there.
+int share_top_rate(int w, int h, int fps);
+
 // Encodes a source to H264 for one call.
 class Share {
   public:
     struct Plan {
-        std::string what, device;  // "camera" or "screen"
-        int w = 1280, h = 720, fps = 30;
+        std::string what, device, source;  // "camera" or "screen"; source from screen_items()
+        int w = 1280, h = 720, fps = 30;   // w 0: as large as the source, at most 3840x2160, even
         bool sound = false;
     };
     using Send = std::function<void(const uint8_t* data, size_t size, bool key, int64_t at_us)>;
     // `began` is called with the first picture of the source, whether or not anybody looks; `ended`
-    // at most once, when the source stops of itself or never started.
-    Share(Plan plan, Send send, std::function<void()> began, std::function<void(std::string)> ended);
+    // at most once, when the source stops of itself or never started. `renewed` is called after the
+    // first picture of a changed source has been sent (why empty), or when a change could not be
+    // made (why says why; the old source keeps running).
+    Share(Plan plan, Send send, std::function<void()> began, std::function<void(std::string)> ended,
+          std::function<void(std::string)> renewed);
     ~Share();
-    const Plan& plan() const { return plan_; }
+    Plan plan() const
+    {
+        std::lock_guard lock(m_);
+        return plan_;
+    }
+    // A screen share can change its source or size without ending: a key frame at once, `began`
+    // is not called again, and the picture's size may change.
+    void change(Plan plan);
     void need_key() { key_ = true; poke(); }
     void want(int quality, double pixels);          // from the server: 0 pauses
     void loss(double part, double limit);           // how the line does; limit in bits, 0 if unknown
@@ -82,15 +118,17 @@ class Share {
   private:
     void run();
     void poke();
-    bool open_encoder(int w, int h);
+    bool open_encoder(int w, int h, int fps);
     void close_encoder();
     Plan plan_;
     Send send_;
     std::function<void()> began_;
     std::function<void(std::string)> ended_;
-    std::mutex m_;
+    std::function<void(std::string)> renewed_;
+    mutable std::mutex m_;
     std::condition_variable wake_;
-    bool stop_ = false;
+    bool stop_ = false, change_pending_ = false;
+    Plan next_plan_;
     AVFrame* newest_;
     bool fresh_ = false;
     std::mutex mirror_m_;  // never taken while holding m_
@@ -104,6 +142,7 @@ class Share {
     int64_t raised_ = 0, lowered_ = 0;
     AVCodecContext* enc_ = nullptr;
     int enc_rate_ = 0;
+    int old_most_ = 0;
     SwsContext* sws_ = nullptr;
     std::thread thread_;
 };
