@@ -31,11 +31,15 @@ class Talker {
 
 namespace sound {
 
+enum class Noise { Off, Gentle, Strong };
+
 struct Input {
     std::string device;
     double gain = 100;
     double gate = 0;
-    bool clean = true, echo = true, hold = false;
+    Noise noise = Noise::Strong;
+    // open: all of it is sent, whether anyone speaks or not.
+    bool echo = true, hold = false, open = false;
 };
 
 void add(std::shared_ptr<Source> source);
@@ -51,6 +55,12 @@ void set_talk(bool on);
 void set_volume(const std::string& user, double percent);
 float volume(const std::string& user);
 void set_loss(int percent);  // how much of what we send gets lost, for Opus's own repair
+
+// The user hears what others would hear of them: "hear" takes in what is said, and no call gets it
+// meanwhile; "play" plays it back, which also happens by itself after a while; "stop" ends it.
+void try_mic(const std::string& what);
+// Goes on with that when it is time. Called by the main thread alone, as try_mic() is.
+void tend_try();
 
 void record(const std::string& path);
 void recorded(bool keep);

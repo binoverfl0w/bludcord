@@ -1332,6 +1332,10 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
 }
 
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
+uint64_t blood_ui_is_fullscreen(uint64_t host) {
+    BORROW_SHELL(s, host);
+    return s && !s->dead && s->fullscreen ? 1uLL : 0uLL;
+}
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
     return blood_linux_post_event(host, kind, mods, a, b);
 }
@@ -1799,6 +1803,7 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
     (void)host; (void)rects; (void)rects_len; (void)blocking_len; errno = ENOSYS; return 0uLL;
 }
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
+uint64_t blood_ui_is_fullscreen(uint64_t host) { (void)host; return 0uLL; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
     return blood_linux_post_event(host, kind, mods, a, b);
 }

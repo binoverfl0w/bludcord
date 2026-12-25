@@ -6,7 +6,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
     if a.over is .None { return }
     // Everything behind goes darker for what wants all attention, and a click beside it closes it.
     let seen = a.looking()
-    let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .View { .. } | .Settings | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
+    let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .Wide | .View { .. } | .Settings | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
     let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else { 0.55 }
     let veil = v.style(ui.Style { overlay: true, bg: .Some(if heavy { if s.office && deep < 0.8 { fade(hue(0x000000), if a.over is .Quick { 0.0 } else { 0.4 }) } else { s.fade(hue(0x08070d), deep) } } else { ui.Color.clear() }), fade_enter: heavy })
     v.stack("over", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h }, style: veil }) { mut v =>
@@ -24,6 +24,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
             .Card { user, x, y } => draw_card(a, s, mut v, user, x, y)
             .View { shots, at } => draw_view(a, s, mut v, shots, at)
             .Film => draw_film(a, s, mut v)
+            .Wide => draw_wide(a, s, mut v)
             .Settings => draw_settings(a, s, mut v)
             .Ask { title, text, yes, then } => draw_ask(a, s, mut v, title, text, yes, then)
             .Form => draw_form(a, s, mut v)

@@ -4,6 +4,8 @@ namespace bludcord
 /// What the window asks of the world. Collected during an update and carried out after it, so an
 /// update can be tested by looking at what it asked for.
 pub enum Wish {
+    /// The window fills the screen, or no longer.
+    Full
     /// What was kept of the last page is to go.
     NoPast
     Say(str)
@@ -52,10 +54,10 @@ pub enum Rung { Guild { id: u64, inside: bool }, Folder { id: u64, open: bool } 
 
 /// The lists that scroll by themselves, each with its place.
 @derive(Copy, Eq, Show)
-pub enum Pane { Rail, Side, Side2, Forum, Emoji, Friends, Quick, Settings, Form, Shelf, Log }
+pub enum Pane { Rail, Side, Side2, Forum, Emoji, Friends, Quick, Settings, Form, Shelf, Log, Picks }
 
-pub const PANES: u64 = 11
-pub fn Pane.ix(p: Pane) -> u64 { match p { .Rail => 0, .Side => 1, .Side2 => 2, .Forum => 3, .Emoji => 4, .Friends => 5, .Quick => 6, .Settings => 7, .Form => 8, .Shelf => 9, .Log => 10 } }
+pub const PANES: u64 = 12
+pub fn Pane.ix(p: Pane) -> u64 { match p { .Rail => 0, .Side => 1, .Side2 => 2, .Forum => 3, .Emoji => 4, .Friends => 5, .Quick => 6, .Settings => 7, .Form => 8, .Shelf => 9, .Log => 10, .Picks => 11 } }
 
 @derive(Copy, Eq, Show)
 pub enum Aim { Compose, React { channel: u64, message: u64 } }
@@ -133,6 +135,10 @@ pub enum Deed {
     InCall(CallDo)
     /// How loud someone is, in percent.
     Loud { user: u64, to: u64 }
+    /// Another microphone, or other speakers where `out` is true, and how loud they are.
+    Device { out: bool, id: str }
+    Gain { out: bool, to: u64 }
+    Treat(Treated)
     /// Starts a voice message.
     Record { channel: u64 }
 }
@@ -153,6 +159,8 @@ pub enum Over {
     Shelf
     /// The film of `App.reel`.
     Film
+    /// The picture of a call in `App.wide`.
+    Wide
 }
 
 pub enum Msg {
@@ -237,7 +245,8 @@ pub enum Msg {
     Unfold { n: u64 }
     Pick { n: u64, value: str }
     PickQuery(str)
-    PickFrom(u64)
+    /// Begins to try the microphone, plays back what was said, or ends that.
+    TryMic
     Offer { n: u64, k: u64 }
     PickFile { n: u64 }
     Tall { n: u64, ev: ui.InputEvent }
@@ -255,12 +264,13 @@ pub enum Msg {
     Narrow(str)
     InCall(CallDo)
     Film(FilmDo)
+    Wide(WideDo)
     /// Ends a voice message, to send it or not.
     Spoken { send: bool }
 }
 
 @derive(Copy, Eq, Show)
-pub enum Target { Channel(u64), Guild(u64), User(u64), Folder(u64), Add }
+pub enum Target { Channel(u64), Guild(u64), User(u64), Folder(u64), Add, Gear { out: bool } }
 
 /// Where a channel's list stands: at the newest message, or with the top of one message at a
 /// height, so nothing jumps when others are loaded above or grow.
@@ -348,6 +358,8 @@ pub struct Prefs {
     pub handy_stickers: Vec<Sticker> = []
     pub place: u64 = 0
     pub ears: Ears = Ears {}
+    /// Over a large picture of a call: who speaks.
+    pub faces: bool = true
 }
 
 pub enum Quest { Channel(u64), Guild(u64), User(u64) }
@@ -485,6 +497,7 @@ pub struct App {
     pub tune: Tune = Tune {}
     pub reel: Reel = Reel {}
     pub rec: Recorder = Recorder {}
+    pub trial: Trial = Trial {}
     pub canvases: Vec<Canvas> = []
     pub clips: Vec<Clip> = []
     /// When the window was left.
@@ -499,6 +512,9 @@ pub struct App {
     pub tiles: Vec<Tile> = []
     pub stage_h: f32 = 0.0
     pub stage_big: bool = false
+    /// One of them over the whole window, and whether the window fills the screen.
+    pub wide: Wide = Wide {}
+    pub full: bool = false
     pub offer_key: str = ""
     pub offer_nonce: str = ""
     /// The commands of bots, by server or conversation.
@@ -557,8 +573,8 @@ pub struct App {
     pub emoji_locks: Vec<Lock> = []
     /// Where each group starts, its name, and whether it is locked.
     pub emoji_heads: Vec<(u64, str, bool)> = []
-    pub slides: [f32; 11] = [0.0; 11]
-    pub slide_most: [f32; 11] = [0.0; 11]
+    pub slides: [f32; 12] = [0.0; 12]
+    pub slide_most: [f32; 12] = [0.0; 12]
     pub list: Vec<Line> = []
     pub tab: Tab = .Online
     pub friend_name: str = ""
@@ -652,7 +668,7 @@ pub fn App.side_w(a: App) -> f32 { if a.office() { std.num.min(std.num.max(std.f
 /// How far down in the rail the first face is, and the first server.
 pub fn App.face_first(a: App) -> f32 { 66.0 }
 pub fn App.rail_first(a: App) -> f32 { (if a.office() { 66.0 } else { 78.0 }) + a.faces.len().to_f32() * RUNG }
-pub fn App.bar(a: App) -> f32 { if a.office() && a.signed { OFFICE_BAR } else { 0.0 } }
+pub fn App.bar(a: App) -> f32 { if a.office() && a.signed && !(a.over is .Wide) { OFFICE_BAR } else { 0.0 } }
 
 pub const COMPOSE: f32 = 14.5
 
@@ -666,6 +682,7 @@ pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 {
 /// Works out what stands where. Runs after every change and before anything is drawn.
 pub fn App.arrange(mut a: App) needs { Meter } {
     a.turns += 1
+    a.mind_wide()
     let bar = a.bar()
     if a.barred != bar { a.h += a.barred - bar; a.barred = bar }
     a.log_w = if a.is_narrow() { a.main_w() } else { a.main_w() - a.panel_w() }
@@ -686,6 +703,7 @@ pub fn App.arrange(mut a: App) needs { Meter } {
         a.caret_spot = .Some((a.main_x() + a.box_x() + a.box_in() + a.widths.of(before, COMPOSE, 0), 8.0 + a.log_top() + a.log_h + extra + 12.0 + (row - std.num.min(a.first_line(), row)).to_f32() * LINE))
     }
     if a.side_caret() is .Some(at) { a.caret_spot = .Some(at) }
+    a.mind_trial()
     a.arrange_form()
     a.rail = a.rail_marks()
     a.faces = a.faces_now()

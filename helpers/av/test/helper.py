@@ -21,7 +21,7 @@ class Helper:
         threading.Thread(target=self._read, daemon=True).start()
         self.wait(on="hello")
         self.do("output", device="raw:" + self.sound, gain=100)
-        self.do("input", device=mic, gain=100, gate=1, clean=False, echo=False, hold=False)
+        self.do("input", device=mic, gain=100, gate=1, noise="off", echo=False, hold=False)
 
     def _read(self):
         for line in self.p.stdout:

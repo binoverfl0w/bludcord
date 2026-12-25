@@ -1,7 +1,7 @@
 /// A Discord client: gateway, REST and window, all in Blood. What the desktop does for it is in `desk`.
 Package {
     name: "bludcord"
-    version: "0.2.2"
+    version: "0.2.3"
     entry: "bludcord.main"
     // No C of its own; but `Meter.Host` is made of the toolkit's, for which this has to be here.
     ffi: Ffi { symbols: [] }

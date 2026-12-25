@@ -140,6 +140,7 @@ priv fn App.beat(a: App) -> i64 {
     if a.moving && a.focused && !a.prefs.calm { return FRAME * 2 }
     if a.ooze.moving && a.focused { return FRAME * a.ooze.pace() }
     if a.react_due != 0 { return 60_000_000 }
+    if a.wide_waits() { return 200_000_000 }
     if (a.box_on || a.chain.desk.on) && a.focused { return 265_000_000 }
     // Something is asked for as soon as the typing pauses.
     if a.form_due != 0 || (a.over is .Shelf && a.shelf.due != 0) { return 90_000_000 }
@@ -231,12 +232,15 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
         // Its shape is only known when what was done has been drawn: one more turn for that.
         if a.stirred { a.stirred = false; let _ = desk.Native.wake() }
         // What lies on the messages takes the mouse without a word to them.
+        let full = known != 0 && ui.WindowHost.is_fullscreen(known) != 0
+        if full != a.full { a.full = full; fresh = true }
         if r.hovers_within(FAR, log_id()) {
             let (px, py) = { let at = r.pointer_at(FAR); (at.0, at.1 - a.barred) }
             if a.log_over(px - a.main_x(), py - 8.0 - a.log_top()) { fresh = true }
         } else if a.log_left() { fresh = true }
         if known != 0 {
             let (px, py) = { let at = r.pointer_at(FAR); (at.0, at.1 - a.barred) }
+            if a.wide_turn(px, py) { fresh = true }
             let was = a.pet.here
             if a.pet_turn(px, py) { fresh = true; stirs = a.pet.here }
             // What it took to show it is given back.
@@ -406,6 +410,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
                 .AvOff => if av is .Some(c) { c.hush() }
                 .Trash(path) => std.sys.Fs.remove(path) catch { _ => {} }
                 .Quit => r.request_quit()
+                .Full => { let _ = ui.WindowHost.toggle_fullscreen(known) }
             }
         }
         if (a.own_letters && a.prefs.letters) != lettered { lettered = !lettered; slant(mut r, lettered); fresh = true }
@@ -599,7 +604,7 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
                 if f.open == .Some(i) || a.offers_shown(i) {
                     let all = a.picks(e, f.query)
                     let more: f32 = if a.picks(e, "").len() > MANY { 44.0 } else { 0.0 }
-                    for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 80.0, at + 67.0 + more + k.to_f32() * PICK + 15.0)) } }
+                    for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 80.0, at + 67.0 + more + k.to_f32() * PICK + 15.0 - if f.open == .Some(i) { a.slides[Pane.Picks.ix()] } else { 0.0 })) } }
                 }
             }
         }

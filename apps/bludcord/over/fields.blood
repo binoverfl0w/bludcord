@@ -25,6 +25,7 @@ pub fn App.arrange_form(mut a: App) needs { Meter } {
         if kind is .Note { a.form.entries[i].lines = rows_of(mut a.widths, a.form.entries[i].label, 13.0, FIELD_W) }
         let h = match kind {
             .Line | .Swatch | .File => 22.0 + FIELD + 12.0 + if a.offers_shown(i) { std.num.min(a.form.entries[i].picks.len(), PICKS).to_f32() * PICK + 6.0 } else { 0.0 }
+            .Try => 22.0 + FIELD + 12.0
             .Tall => 22.0 + tall_h(a.form.entries[i]) + 12.0
             .Pick => 22.0 + FIELD + 12.0 + if a.form.open == .Some(i) { a.open_h(i) } else { 0.0 }
             .Flag => if a.form.entries[i].hint != "" { 52.0 } else { 40.0 }
@@ -41,7 +42,13 @@ pub fn App.arrange_form(mut a: App) needs { Meter } {
     let p = Pane.Form.ix()
     a.slide_most[p] = std.num.max(y - room, 0.0)
     a.slides[p] = std.num.min(a.slides[p], a.slide_most[p])
+    let o = Pane.Picks.ix()
+    a.slide_most[o] = if a.form.open is .Some(n) { picks_over(a.picks(a.form.entries[n], a.form.query).len()) } else { 0.0 }
+    a.slides[o] = std.num.min(a.slides[o], a.slide_most[o])
 }
+
+/// How far `n` open choices can be scrolled.
+priv fn picks_over(n: u64) -> f32 { if n > PICKS { (n - PICKS).to_f32() * PICK } else { 0.0 } }
 
 priv fn tall_h(e: Entry) -> f32 { std.num.max(std.num.min(e.lines.len(), 9), 3).to_f32() * LINE + 18.0 }
 pub fn App.offers_shown(a: App, i: u64) -> bool { a.form.entries[i].offers && a.offer_key == a.form.entries[i].key && a.form.entries[i].chosen.len() == 0 && a.form.entries[i].picks.len() > 0 }
@@ -149,7 +156,11 @@ pub fn App.form_enter(mut a: App) {
 pub fn App.unfold(mut a: App, n: u64) {
     a.form.query = ""
     a.form.open = if a.form.open == .Some(n) { Option<u64>.None } else { .Some(n) }
-    a.form.from = 0
+    // What is chosen now is in sight, with some of what stands around it.
+    let at: u64 = 0
+    let all = a.picks(a.form.entries[n], "")
+    for k in 0..all.len() { if a.form.entries[n].chosen.contains(all[k].value) { at = k; break } }
+    a.slides[Pane.Picks.ix()] = std.num.min(if at > 2 { (at - 2).to_f32() * PICK } else { 0.0 }, picks_over(all.len()))
 }
 
 /// Where the entries of the form start in the window.
@@ -220,6 +231,19 @@ priv fn draw_entry(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, y: f32) {
                 tell_line(mut v, a, t, 38.0, 0.0, FIELD_W - 50.0, FIELD, Pen { size: 13.5, color: if has { s.text } else { s.faint } })
             }
         }
+        .Try => {
+            let t = a.trial
+            put(mut v, "try", i, x, fy, FIELD_W, FIELD, s.well(t.at is .Speaks)) { mut v =>
+                let room = FIELD_W - 118.0
+                if t.at is .Speaks && t.loud.len() > 0 { loud_bars(mut v, s, t.loud, 12.0, FIELD * 0.5, room - 12.0, 24.0) }
+                else {
+                    let line = match t.at { .Speaks => "Say something…", .Hears => "This is how others hear you", .None => if t.mute { "Nothing came through" } else { "Speak, then hear yourself" } }
+                    let shown = cut(mut v, line, 13.0, 0, room - 16.0)
+                    tell_line(mut v, a, shown, 12.0, 0.0, room - 12.0, FIELD, Pen { size: 13.0, color: if t.mute { s.gold } else if t.at is .None { s.faint } else { s.text } })
+                }
+                word_button(mut v, s, "go", 0, match t.at { .None => "Try it", .Speaks => "Hear it", .Hears => "Stop" }, FIELD_W - 106.0, 4.0, 102.0, FIELD - 8.0, if t.at is .None { s.raise } else { s.iris }, if t.at is .None { s.text } else { s.back }, .TryMic)
+            }
+        }
         .Tall => draw_tall(a, s, mut v, i, e, x, fy)
         .Pick => draw_pick(a, s, mut v, i, e, x, fy)
         .Flag => {
@@ -284,24 +308,26 @@ priv fn draw_pick(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, e: Entry, x: f32
     }
     let shown = a.picks(e, a.form.query)
     if shown.len() == 0 { say(mut v, "Nothing by that name", x, top, FIELD_W, PICK, Pen { size: 13.0, color: s.faint, mid: true }) }
-    let from = std.num.min(a.form.from, if shown.len() > PICKS { shown.len() - PICKS } else { 0 })
-    put_in(mut v, "picks", i, x, top, FIELD_W, std.num.min(shown.len(), PICKS).to_f32() * PICK, ui.Style { cursor: .Some(.Pointer) }, { move ev => pick_reply(from, shown.len(), move ev) }) { mut v =>
-        for k in 0..std.num.min(shown.len() - from, PICKS) {
-            let c = shown[from + k].clone()
-            choice_row(a, s, mut v, "choice", k, c, e.chosen.contains(c.value), 0.0, k.to_f32() * PICK, .Pick { n: i, value: c.value.clone() })
+    let room = std.num.min(shown.len(), PICKS).to_f32() * PICK
+    let up = a.slides[Pane.Picks.ix()]
+    let most = a.slide_most[Pane.Picks.ix()]
+    put_in(mut v, "picks", i, x, top, FIELD_W, room, ui.Style { cursor: .Some(.Pointer), clip_children: true }, { move ev => pick_reply(up, most, move ev) }) { mut v =>
+        roll(a, mut v, .Picks, FIELD_W, room) { mut v =>
+            for k in 0..shown.len() {
+                let ky = k.to_f32() * PICK
+                if ky + PICK < up || ky > up + room { continue }
+                let c = shown[k].clone()
+                choice_row(a, s, mut v, "choice", k, c, e.chosen.contains(c.value), 0.0, ky, .Pick { n: i, value: c.value.clone() })
+            }
         }
-        if shown.len() > PICKS {
-            let all_h = PICKS.to_f32() * PICK
-            let len = std.num.max(all_h * PICKS.to_f32() / shown.len().to_f32(), 20.0)
-            put(mut v, "bar", 0, FIELD_W - 4.0, (all_h - len) * from.to_f32() / (shown.len() - PICKS).to_f32(), 3.0, len, ui.Style { radius: 1.5, bg: .Some(s.fade(s.text, 0.2)) }) { mut _ => }
-        }
+        slider(a, s, mut v, .Picks, FIELD_W, 0.0, room - 2.0)
     }
 }
 
 /// Turning the wheel over open choices goes through them, and at their end through the form.
-priv fn pick_reply(from: u64, n: u64, move ev: ui.InputEvent) -> ui.Reply<Msg> {
+priv fn pick_reply(up: f32, most: f32, move ev: ui.InputEvent) -> ui.Reply<Msg> {
     match ev.kind {
-        .Wheel { dy, .. } => if dy > 0.0 && from + PICKS < n { .Send(.PickFrom(from + 1)) } else if dy < 0.0 && from > 0 { .Send(.PickFrom(from - 1)) } else { wheel(.Form, move ev) }
+        .Wheel { dy, .. } => if (dy > 0.0 && up < most) || (dy < 0.0 && up > 0.0) { wheel(.Picks, move ev) } else { wheel(.Form, move ev) }
         _ => .Pass
     }
 }

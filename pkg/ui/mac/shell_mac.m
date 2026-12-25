@@ -3546,6 +3546,12 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
     return 1;
 }
 
+uint64_t blood_ui_is_fullscreen(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s || s->headless || !s->window || s->is_panel) return 0;
+    return (s->window.styleMask & NSWindowStyleMaskFullScreen) != 0 ? 1 : 0;
+}
+
 static uint64_t unregister_hotkey_shell(MacShell *s, uint32_t id) {
     int i = hotkey_slot(s, id);
     if (i < 0) return 0;

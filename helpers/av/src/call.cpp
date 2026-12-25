@@ -795,11 +795,18 @@ void Call::choose(const std::string& user)
 
 void Call::send_wants()
 {
+    // All that is not named, and with it every voice; what shows people nobody looks at is named, and not wanted.
     Obj o, pixels;
-    o.i("any", 0);
+    o.i("any", 100);
+    std::set<uint32_t> seen;
+    for (auto& [user, k] : looks_)
+        if (k.ssrc) seen.insert(k.ssrc);
+    for (auto& [user, u] : users_)
+        for (auto& l : u.layers)
+            if (!seen.contains(l.ssrc)) o.i(std::to_string(l.ssrc), 0);
+    for (uint32_t ssrc : seen) o.i(std::to_string(ssrc), 100);
     for (auto& [user, k] : looks_) {
         if (!k.ssrc) continue;
-        o.i(std::to_string(k.ssrc), 100);
         if (k.w > 0 && k.h > 0) pixels.i(std::to_string(k.ssrc), int64_t(k.w) * k.h);
     }
     o.raw("pixelCounts", pixels.done());

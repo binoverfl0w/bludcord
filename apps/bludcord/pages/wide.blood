@@ -1,0 +1,203 @@
+/// One picture of a call, a screen or a camera, over the whole window or the whole screen. What can be
+/// clicked goes away while the mouse rests; who speaks is told by their faces, if that is wanted.
+namespace bludcord
+
+/// The picture on show; `user` is 0 while there is none.
+pub struct Wide {
+    pub user: u64 = 0
+    pub what: Shows = .Screen
+    /// The window fills the screen for this picture, and goes back with it.
+    pub own: bool = false
+    /// Where the mouse was seen last, when it moved, and whether that was just now.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    moved: i64 = 0
+    pub awake: bool = true
+    /// Who spoke just now, in the order they began, and when they were heard last.
+    pub heard: Vec<(u64, i64)> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum WideDo {
+    Open { user: u64, what: Shows }
+    /// The whole screen, or the window again.
+    Full
+    /// Whether it is told who speaks.
+    Faces
+    /// To the next picture of the call, or the one before.
+    Turn { by: i64 }
+}
+
+/// How long after the mouse the buttons stay, and after a word the face of who said it.
+const REST: i64 = 2_500
+const LINGER: i64 = 1_200
+/// No more faces than these at once.
+const MOST_HEARD: u64 = 5
+/// The largest picture that is asked for, in pixels across: more than that is sent by nobody.
+const MOST_WIDE: u64 = 2_560
+
+pub fn App.wide_do(mut a: App, what: WideDo) {
+    match what {
+        .Open { user, what } => {
+            if !a.has_picture(user, what) { return }
+            a.wide = Wide { user, what, moved: a.now }
+            a.over = .Wide
+        }
+        .Full => { a.wide.own = !a.full; a.wish(.Full) }
+        .Faces => { a.prefs.faces = !a.prefs.faces; a.wish(.Save) }
+        .Turn { by } => {
+            let all = a.pictures()
+            let n = all.len().to_i64()
+            for i in 0..all.len() {
+                if all[i] != (a.wide.user, a.wide.what) { continue }
+                let to = all[((i.to_i64() + by + n) % n).to_u64()]
+                a.wide.user = to.0
+                a.wide.what = to.1
+                return
+            }
+        }
+    }
+}
+
+/// Whether someone in the open call shows this, and it is fetched.
+pub fn App.has_picture(a: App, user: u64, what: Shows) -> bool {
+    if !a.in_call(a.open) { return false }
+    match what {
+        .Face => false
+        .Screen => a.share_of(user) is .Some(_)
+        .Camera => if user == a.store.me.id { a.call.camera } else if a.store.voices.get_view(user) is .Some(v) { v.camera && v.channel == a.open } else { false }
+    }
+}
+
+/// All pictures of the open call, as they stand above its messages.
+pub fn App.pictures(a: App) -> Vec<(u64, Shows)> { [(t.user, t.what) for t in a.tiles if a.has_picture(t.user, t.what)] }
+
+/// Escape: from the whole screen to the window first. False when there is nothing to go back from.
+pub fn App.wide_back(mut a: App) -> bool {
+    if !(a.over is .Wide) || !a.wide.own || !a.full { return false }
+    a.wide.own = false
+    a.wish(.Full)
+    true
+}
+
+/// Lets go of a picture that ended or was closed, and of the screen if it was taken for it.
+pub fn App.mind_wide(mut a: App) {
+    if a.wide.user == 0 { return }
+    if a.over is .Wide {
+        if a.has_picture(a.wide.user, a.wide.what) { return }
+        a.over = .None
+        a.wish(.FocusBox)
+    }
+    if a.wide.own && a.full { a.wish(.Full) }
+    a.wide = Wide {}
+}
+
+/// What the mouse and the voices do to it. True when something else is to be shown.
+pub fn App.wide_turn(mut a: App, px: f32, py: f32) -> bool {
+    if !(a.over is .Wide) { return false }
+    if px != a.wide.x || py != a.wide.y { a.wide.x = px; a.wide.y = py; a.wide.moved = a.now }
+    let was = a.wide.awake
+    a.wide.awake = a.now - a.wide.moved < REST
+    let new = was != a.wide.awake
+    for u in a.call.talking {
+        let known = false
+        for i in 0..a.wide.heard.len() { if a.wide.heard[i].0 == u { a.wide.heard[i].1 = a.now; known = true } }
+        if !known { a.wide.heard.push((u, a.now)); new = true }
+    }
+    let n = a.wide.heard.len()
+    let since = a.now - LINGER
+    a.wide.heard.retain { h => h.1 > since }
+    new || a.wide.heard.len() != n
+}
+
+/// Whether time alone changes what is shown.
+pub fn App.wide_waits(a: App) -> bool { a.over is .Wide && (a.wide.awake || a.wide.heard.len() > 0) }
+
+/// How large the picture is wanted, in steps, so that a window being drawn larger does not ask each time.
+pub fn App.wide_size(a: App) -> (u32, u32) {
+    (step_of(a.w * a.scale), step_of(a.h * a.scale))
+}
+
+priv fn step_of(x: f32) -> u32 { std.num.min(((x / 160.0).to_u64() + 1) * 160, MOST_WIDE).to_u32() }
+
+pub fn picture_key(user: u64, what: Shows) -> str { if what is .Screen { "call:s$user:$user" } else { "call:voice:$user" } }
+
+pub fn shown_name(a: App, user: u64, what: Shows) -> str {
+    let me = user == a.store.me.id
+    let name = if me { "You" } else { a.store.name_in(a.guild(), user) }
+    if !(what is .Screen) { name } else if me { "Your screen" } else { "$name’s screen" }
+}
+
+// ---- drawing ----
+
+const NIGHT: u32 = 0x08070d
+const PALE: u32 = 0xf2f0fa
+
+pub fn draw_wide(a: App, s: Skin, mut v: ui.View<Msg>) {
+    let k = a.wide
+    let white = hue(PALE)
+    put_in(mut v, "wide", 0, 0.0, 0.0, a.w, a.h, ui.Style { bg: .Some(hue(NIGHT)), clip_children: true, cursor: .Some(.Default) }, { move ev => wide_reply(move ev) }) { mut v =>
+        if !moving_picture(mut v, a, picture_key(k.user, k.what), 0.0, 0.0, a.w, a.h, 0.0) { say(mut v, "Fetching…", 0.0, 0.0, a.w, a.h, Pen { size: 14.0, color: fade(white, 0.6), mid: true }) }
+    }
+    if a.prefs.faces { draw_heard(a, s, mut v) }
+    if !k.awake { return }
+    let name = cut(mut v, shown_name(a, k.user, k.what), 14.0, ui.FACE_SEMIBOLD, a.w - 180.0)
+    let nw = width_of(mut v, name, 14.0, ui.FACE_SEMIBOLD)
+    put(mut v, "whose", 0, 20.0, 20.0, nw + 28.0, 34.0, ui.Style { radius: 10.0, bg: .Some(fade(hue(NIGHT), 0.8)) }) { mut v => tell_line(mut v, a, name, 14.0, 0.0, nw + 6.0, 34.0, Pen { size: 14.0, face: ui.FACE_SEMIBOLD, color: white }) }
+    dark_knob(mut v, "shut", .Cross, a.w - 66.0, 20.0, 46.0, .Close)
+    if a.pictures().len() > 1 {
+        dark_knob(mut v, "prev", .Left, 20.0, a.h * 0.5 - 23.0, 46.0, .Wide(.Turn { by: -1 }))
+        dark_knob(mut v, "next", .Right, a.w - 66.0, a.h * 0.5 - 23.0, 46.0, .Wide(.Turn { by: 1 }))
+    }
+    let e = a.prefs.ears
+    let all: [(Icon, bool, bool, str, Msg); 5] = [
+        (if e.muted || e.deaf { .MicOff } else { .Mic }, e.muted || e.deaf, false, if e.muted { "Speak  $CTRL Shift M" } else { "Mute  $CTRL Shift M" }, .InCall(.Mic))
+        (if e.deaf { .DeafOff } else { .Ear }, e.deaf, false, if e.deaf { "Hear  $CTRL Shift D" } else { "Hear nothing  $CTRL Shift D" }, .InCall(.Ears))
+        (.People, false, a.prefs.faces, if a.prefs.faces { "Hide who is speaking  S" } else { "Show who is speaking  S" }, .Wide(.Faces))
+        (.Expand, false, a.full, if a.full { "Back to the window  F" } else { "The whole screen  F" }, .Wide(.Full))
+        (.HangUp, true, false, "Leave", .InCall(.Hang))
+    ]
+    let w: f32 = 46.0
+    let wide = all.len().to_f32() * (w + 6.0) + 10.0
+    let x = (a.w - wide) * 0.5
+    let y = a.h - 78.0
+    let named: (str, f32) = ("", 0.0)
+    put(mut v, "bar", 0, x, y, wide, 58.0, ui.Style { radius: 16.0, bg: .Some(fade(hue(NIGHT), 0.86)) }) { mut v =>
+        for i in 0..all.len() {
+            let (sign, off, lit, name, msg) = all[i].clone()
+            let bx = 8.0 + i.to_f32() * (w + 6.0)
+            let ground = if msg is .InCall(.Hang) { s.love } else if off { fade(s.love, 0.35) } else if lit { fade(white, 0.24) } else { fade(white, 0.08) }
+            tap(mut v, "do", i, bx, 8.0, w, 42.0, ui.Style { radius: 12.0, bg: .Some(ground), hover_bg: .Some(if off { fade(s.love, 0.5) } else { fade(white, 0.34) }) }, move msg) { mut v => icon(mut v, "i", 0, sign, 13.0, 11.0, 20.0, white) }
+            if on(mut v, "do", i) { named = (name, x + bx + w * 0.5) }
+        }
+    }
+    // Above the bar and all in it, which would cover it.
+    if named.0 != "" { tip(mut v, s, named.0, named.1, y - 33.0) }
+}
+
+/// Who speaks: a face and a name each, from the corner up, so that little of the picture is covered.
+priv fn draw_heard(a: App, s: Skin, mut v: ui.View<Msg>) {
+    // In a narrow window the buttons reach over there.
+    let foot = a.h - 18.0 - if a.wide.awake && a.w < 760.0 { 70.0 } else { 0.0 }
+    let talk = if a.wide.heard.len() > MOST_HEARD { MOST_HEARD } else { a.wide.heard.len() }
+    for i in 0..talk {
+        let id = a.wide.heard[i].0
+        let name = cut(mut v, if id == a.store.me.id { "You" } else { a.store.name_in(a.guild(), id) }, 13.0, ui.FACE_SEMIBOLD, 180.0)
+        let nw = width_of(mut v, name, 13.0, ui.FACE_SEMIBOLD)
+        put(mut v, "heard", id, 18.0, foot - 40.0 - i.to_f32() * 46.0, nw + 58.0, 40.0, ui.Style { radius: 20.0, bg: .Some(fade(hue(NIGHT), 0.82)), border_w: 1.5, border: .Some(s.foam), fade_enter: true }) { mut v =>
+            face(mut v, a, s, "f", 0, a.store.user(id), 6.0, 6.0, 28.0, AVATAR)
+            tell_line(mut v, a, name, 42.0, 0.0, nw + 6.0, 40.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: hue(PALE) })
+        }
+    }
+}
+
+/// A button that can be seen on a picture of any colour.
+pub fn dark_knob(mut v: ui.View<Msg>, key: str, i: Icon, x: f32, y: f32, size: f32, move msg: Msg) {
+    let k = size * 0.5
+    tap(mut v, key, 0, x, y, size, size, ui.Style { radius: k, bg: .Some(fade(hue(NIGHT), 0.8)), hover_bg: .Some(mix(hue(NIGHT), hue(PALE), 0.3)) }, move msg) { mut v => icon(mut v, "i", 0, i, k * 0.5, k * 0.5, k, hue(PALE)) }
+}
+
+/// A double click takes the whole screen, or gives it back.
+priv fn wide_reply(move ev: ui.InputEvent) -> ui.Reply<Msg> {
+    match ev.kind { .Down { button, clicks } => if button is .Left && clicks == 2 { .Send(.Wide(.Full)) } else { .Take }, _ => .Pass }
+}

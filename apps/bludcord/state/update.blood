@@ -417,6 +417,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .More { id, x, y, link } => a.menu_message(id, x, y, .None, link)
         .InCall(what) => a.call_do(what)
         .Film(what) => a.film_do(what)
+        .Wide(what) => a.wide_do(what)
         .Spoken { send } => { a.end_record(send); a.wish(.FocusBox) }
         .Do(d) => {
             // The picture is looked at again after what was done with it.
@@ -432,11 +433,11 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Carry(what) => a.carry_on(what)
         .Veil { n } => if n < a.files.len() { let f = a.files[n].clone(); if a.veils.contains(f) { a.veils.retain { x => x != f } } else { a.veils.push(f) } }
         .Field { n, text } => a.write_field(n, text)
-        .FieldOn { n } => if n < a.form.entries.len() { a.form.entries[n].on = !a.form.entries[n].on }
+        .FieldOn { n } => if n < a.form.entries.len() { a.form.entries[n].on = !a.form.entries[n].on; a.gear_tried() }
         .Unfold { n } => { a.unfold(n); if a.form.open is .Some(_) { a.wish(.FocusField) } }
-        .Pick { n, value } => a.choose(n, value)
-        .PickQuery(t) => { a.form.query = t.clone(); a.form.from = 0 }
-        .PickFrom(n) => a.form.from = n
+        .Pick { n, value } => { a.choose(n, value); a.gear_tried() }
+        .PickQuery(t) => { a.form.query = t.clone(); a.slides[Pane.Picks.ix()] = 0.0 }
+        .TryMic => a.try_mic()
         .Offer { n, k } => a.take_offer(n, k)
         .PickFile { n } => { a.form.picking = n; a.wish(.PickFiles) }
         .Tall { n, ev } => a.tall_input(n, ev)
@@ -530,6 +531,7 @@ pub fn App.browse(mut a: App, url: str) { if is_web(url) { a.wish(.Browse(url.cl
 
 priv fn App.close_top(mut a: App) {
     if a.carry is .Some(_) { a.carry = .None; return }
+    if a.wide_back() { return }
     if a.under && a.over is .Menu { .. } | .Ask { .. } | .Form { a.over = .Shelf; a.wish(.FocusField); return }
     if a.over is .Menu { .. } && a.behind is .Some(p) { a.over = .View { shots: p.0.clone(), at: p.1 }; a.behind = .None; return }
     if !(a.over is .None) { a.over = .None; a.under = false; a.wish(.FocusBox); return }
@@ -1333,6 +1335,7 @@ pub fn App.folder_name(a: App, f: Folder) -> str { if f.name != "" { f.name.clon
 priv fn App.menu_for(mut a: App, what: Target, x: f32, y: f32) {
     let all: Vec<Item> = []
     match what {
+        .Gear { out } => { a.open_gear(out, x, y); return }
         .Folder(id) => {
             for f in a.store.folders { if f.id == id && f.guilds.len() > 0 {
                 all.push(Item { label: "Mark as read", icon: .Check, deed: .Each([.ReadGuild { guild: g } for g in f.guilds]) })
@@ -1561,6 +1564,7 @@ pub fn App.deed(mut a: App, d: Deed) {
         .Dismiss { id } => a.store.forget(here, [id])
         .InCall(what) => a.call_do(what)
         .Loud { user, to } => a.set_loud(user, to)
+        .Device { .. } | .Gain { .. } | .Treat(_) => a.take_gear(d)
         .Record { channel } => a.start_record(channel)
         .SignOut => a.sign_out(true)
     }

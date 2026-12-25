@@ -57,6 +57,12 @@ pub fn draw_keys(a: App, mut v: ui.View<Msg>) {
             v.key(.Left, ui.Mods {}, .Film(.Step(-5.0)))
             v.key(.Right, ui.Mods {}, .Film(.Step(5.0)))
         }
+        .Wide => {
+            v.key(.Char { ch: 'f' }, ui.Mods {}, .Wide(.Full))
+            v.key(.Char { ch: 's' }, ui.Mods {}, .Wide(.Faces))
+            v.key(.Left, ui.Mods {}, .Wide(.Turn { by: -1 }))
+            v.key(.Right, ui.Mods {}, .Wide(.Turn { by: 1 }))
+        }
         .Emoji { aim } => {
             // With nothing looked for, what was picked so far is sent.
             if a.emoji_query == "" && aim is .Compose { v.key(.Enter, ui.Mods {}, .Send) }

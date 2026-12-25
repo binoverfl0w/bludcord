@@ -21,7 +21,63 @@
 namespace sound {
 namespace {
 
+// What the microphone gives, kept as one in a call would get it, and then played once.
+class Trial : public Talker, public Source {
+  public:
+    static constexpr size_t kMost = 10 * kRate;
+    static constexpr int32_t kLead = kRate / 2;
+    Trial()
+    {
+        int err;
+        opus_ = opus_decoder_create(kRate, 2, &err);
+    }
+    ~Trial() override
+    {
+        if (opus_) opus_decoder_destroy(opus_);
+    }
+    void voice(const uint8_t* opus, size_t size, uint32_t time, int) override
+    {
+        std::lock_guard lock(m_);
+        // The pauses count; a microphone that was changed meanwhile begins to count anew. A moment before the
+        // first word gives headphones the time to wake up.
+        int32_t gap = pcm_.empty() ? kLead : int32_t(time - next_);
+        if (gap < 0 || gap > int32_t(kMost)) gap = 0;
+        next_ = time + kFrame;
+        if (!opus_ || pcm_.size() / 2 + size_t(gap) + kFrame > kMost) return;
+        size_t at = pcm_.size() + 2 * size_t(gap);
+        pcm_.resize(at + 2 * kFrame);
+        if (opus_decode_float(opus_, opus, int(size), pcm_.data() + at, kFrame, 0) < 0) pcm_.resize(at);
+    }
+    void quiet(uint32_t) override {}
+    bool mix(float* out, int frames, bool) override
+    {
+        std::lock_guard lock(m_);
+        size_t n = std::min(size_t(frames) * 2, pcm_.size() - at_);
+        for (size_t i = 0; i < n; ++i) out[i] += pcm_[at_ + i];
+        at_ += n;
+        if (at_ < pcm_.size()) return true;
+        over = true;
+        main_wake().ring();
+        return false;
+    }
+    double secs()
+    {
+        std::lock_guard lock(m_);
+        return double(pcm_.size() / 2) / kRate;
+    }
+    std::atomic<bool> hears{true}, over{false};
+    const int64_t since = now_ms();
+
+  private:
+    std::mutex m_;
+    OpusDecoder* opus_;
+    std::vector<float> pcm_;
+    size_t at_ = 0;
+    uint32_t next_ = 0;
+};
+
 std::mutex m;  // guards the lists and settings; held for moments only
+std::shared_ptr<Trial> trial;  // changed by the main thread alone
 std::vector<std::shared_ptr<Source>> sources;
 std::vector<std::shared_ptr<Talker>> talkers;
 Input input;
@@ -37,6 +93,7 @@ std::atomic<bool> rendering{false};
 std::mutex device_m;
 bool in_open = false, out_open = false;
 std::string in_name, out_name;
+const Trial* in_trial = nullptr;  // whom the open microphone is for, if not for the calls
 int64_t in_retry = 0, out_retry = 0;
 int64_t out_idle = 0, all_idle = 0;
 
@@ -186,23 +243,51 @@ class Mic {
         opus_encoder_destroy(opus_);
     }
 
-    void echo(bool on)
+    void treat(bool echo, bool gentle)
     {
-        if (on == bool(apm_)) return;
-        if (!on) {
-            apm_ = nullptr;
-            return;
-        }
+        if (echo == echo_ && gentle == gentle_) return;
+        echo_ = echo;
+        gentle_ = gentle;
+        apm_ = nullptr;
+        if (!echo && !gentle) return;
         apm_ = webrtc::AudioProcessingBuilder().Create();
         webrtc::AudioProcessing::Config c;
-        c.echo_canceller.enabled = true;
+        c.echo_canceller.enabled = echo;
         c.high_pass_filter.enabled = true;
+        c.noise_suppression.enabled = gentle;
+        c.noise_suppression.level = webrtc::AudioProcessing::Config::NoiseSuppression::kLow;
         apm_->ApplyConfig(c);
+    }
+
+    // Takes the noise out, and tells how surely somebody speaks. By itself it takes much of the high
+    // tones of a voice along, the more the louder the noise is; so while somebody speaks, some of what
+    // came in is put back, where the voice covers its noise. In the pauses nothing is.
+    float strong(float* pcm)
+    {
+        float big[kTick];
+        for (int i = 0; i < kTick; ++i) big[i] = pcm[i] * 32768;
+        float voice = rnnoise_process_frame(noise_, big, big);
+        for (int i = 0; i < kTick; ++i) {
+            float want = voice > 0.5f ? kBack : 0;
+            back_ += (want - back_) * (want > back_ ? 0.004f : 0.0005f);
+            float was = std::exchange(came_[came_at_], pcm[i]);
+            came_at_ = (came_at_ + 1) % kLate;
+            pcm[i] = big[i] / 32768 * (1 - back_) + was * back_;
+        }
+        return voice;
+    }
+
+    // How surely somebody speaks, with nothing changed.
+    float speaks(const float* pcm)
+    {
+        float big[kTick], none[kTick];
+        for (int i = 0; i < kTick; ++i) big[i] = pcm[i] * 32768;
+        return rnnoise_process_frame(noise_, none, big);
     }
 
     void far(const float* stereo)
     {
-        if (!apm_) return;
+        if (!echo_) return;
         float l[kTick], r[kTick];
         for (int i = 0; i < kTick; ++i) {
             l[i] = stereo[2 * i];
@@ -215,7 +300,13 @@ class Mic {
     }
 
     rtc::scoped_refptr<webrtc::AudioProcessing> apm_;
+    bool echo_ = false, gentle_ = false;
     DenoiseState* noise_;
+    static constexpr float kBack = 0.35f;
+    static constexpr int kLate = 2 * kTick;  // how far rnnoise runs behind
+    float came_[kLate] = {};
+    int came_at_ = 0;
+    float back_ = 0;
     OpusEncoder* opus_;
     std::vector<float> rest_;
     uint32_t time_;
@@ -230,6 +321,7 @@ class Mic {
     int level_ = 0, level_ticks_ = 0;
     int loss_ = -1;
     std::vector<Talker*> talking_;
+    const Trial* trial_ = nullptr;
 };
 
 std::mutex mic_m;  // the microphone's own state; render() takes it too, for the echo canceller
@@ -280,9 +372,16 @@ void tick_mic(Mic& k, float* pcm)
         in = input;
         muted = mute || deaf;
         hot = talk;
-        to = talkers;
+        const Trial* now = trial && trial->hears ? trial.get() : nullptr;
+        // Only until tick() has opened it anew for the other.
+        if (now != k.trial_) return;
+        if (now) {
+            to.push_back(trial);
+            muted = false;
+        }
+        else to = talkers;
     }
-    k.echo(in.echo && rendering);
+    k.treat(in.echo && rendering, in.noise == Noise::Gentle);
     if (k.apm_) {
         const float* i[1] = {pcm};
         float* o[1] = {pcm};
@@ -291,12 +390,8 @@ void tick_mic(Mic& k, float* pcm)
         k.apm_->ProcessStream(i, c, c, o);
     }
     float voice = 0;
-    if (in.clean) {
-        float big[kTick];
-        for (int i = 0; i < kTick; ++i) big[i] = pcm[i] * 32768;
-        voice = rnnoise_process_frame(k.noise_, big, big);
-        for (int i = 0; i < kTick; ++i) pcm[i] = big[i] / 32768;
-    }
+    if (in.noise == Noise::Strong) voice = k.strong(pcm);
+    else if (!in.hold && !in.open && in.gate <= 0) voice = k.speaks(pcm);
     float gain = slider(in.gain);
     for (int i = 0; i < kTick; ++i) pcm[i] = std::clamp(pcm[i] * gain, -1.0f, 1.0f);
 
@@ -313,9 +408,10 @@ void tick_mic(Mic& k, float* pcm)
     k.floor_ = db < k.floor_ ? std::max(db, -80.0f) : std::min(k.floor_ + 0.02f, -30.0f);
     bool on;
     if (in.hold) on = hot;
+    else if (in.open) on = db > -75;  // all but silence
     else if (in.gate > 0) on = level >= in.gate;
-    else if (in.clean) on = voice > 0.6f && db > -60;
-    else on = db > -55 && db > k.floor_ + 10;
+    // A voice counts however quiet its microphone is; other sounds only when they are loud.
+    else on = (voice > 0.6f && db > -72) || (in.noise != Noise::Strong && db > -55 && db > k.floor_ + 10);
     if (on) k.hang_ = in.hold ? 1 : 25;
     else if (k.hang_ > 0) --k.hang_;
     if (k.hang_ > 0 && !muted && !to.empty()) k.wanted_ = true;
@@ -501,6 +597,54 @@ void set_loss(int percent) { loss = std::clamp(percent, 2, 30); }
 void set_latency(int64_t us) { latency = us; }
 int64_t latency_us() { return latency; }
 
+namespace {
+
+void end_try()
+{
+    std::shared_ptr<Trial> t;
+    {
+        std::lock_guard lock(m);
+        t = std::move(trial);
+    }
+    if (!t) return;
+    remove(t.get());
+    tick();
+    emit(Obj().s("on", "try").s("what", "over").b("heard", t->secs() > 0).done());
+}
+
+} // namespace
+
+void try_mic(const std::string& what)
+{
+    if (what == "hear") {
+        if (trial) remove(trial.get());
+        {
+            std::lock_guard lock(m);
+            trial = std::make_shared<Trial>();
+        }
+        tick();
+    }
+    else if (what == "play") {
+        if (!trial || !trial->hears) return;
+        trial->hears = false;
+        if (trial->secs() <= 0) return end_try();
+        {
+            std::lock_guard device(device_m);
+            out_retry = 0;
+        }
+        emit(Obj().s("on", "try").s("what", "plays").f("secs", trial->secs()).done());
+        add(trial);
+    }
+    else end_try();
+}
+
+void tend_try()
+{
+    if (!trial) return;
+    if (trial->over) end_try();
+    else if (trial->hears && now_ms() - trial->since > int64_t(Trial::kMost) * 1000 / kRate) try_mic("play");
+}
+
 void record(const std::string& path)
 {
     auto r = std::make_unique<Recording>();
@@ -614,7 +758,7 @@ void render(float* out, int frames)
         out[i + 1] *= squeeze;
     }
     std::lock_guard lock(mic_m);
-    if (!mic || !mic->apm_) {
+    if (!mic || !mic->echo_) {
         far_rest.clear();
         return;
     }
@@ -624,10 +768,20 @@ void render(float* out, int frames)
     far_rest.erase(far_rest.begin(), far_rest.begin() + long(at));
 }
 
+// Without a microphone, or speakers, there is nothing to wait for in a trial; tend_try() ends it.
+static void give_up(bool in)
+{
+    std::lock_guard lock(m);
+    if (!trial || trial->hears != in) return;
+    trial->over = true;
+    main_wake().ring();
+}
+
 bool tick()
 {
     std::lock_guard device(device_m);
     bool want_in, want_out, rec;
+    const Trial* for_trial;
     std::string in_want, out_want;
     {
         std::lock_guard lock(mic_m);
@@ -635,14 +789,17 @@ bool tick()
     }
     {
         std::lock_guard lock(m);
-        want_in = rec || (!talkers.empty() && !mute && !deaf);
-        want_out = !sources.empty();
+        // Both stay open all through a trial: headphones that sleep would swallow the first words, and those
+        // whose microphone is let go of change their ways in the middle of it.
+        for_trial = trial.get();
+        want_in = rec || for_trial || (!talkers.empty() && !mute && !deaf);
+        want_out = for_trial || !sources.empty();
         in_want = input.device;
         out_want = out_device;
     }
     int64_t now = now_ms();
 
-    if (in_open && (!want_in || in_want != in_name || (!fake_in && !pulse::in_good()))) {
+    if (in_open && (!want_in || in_want != in_name || for_trial != in_trial || (!fake_in && !pulse::in_good()))) {
         fake_in.reset();
         pulse::close_in();
         std::vector<std::shared_ptr<Talker>> to;
@@ -650,7 +807,7 @@ bool tick()
         bool was_open = false;
         {
             std::lock_guard lock(mic_m);
-            was_open = mic && mic->open_;
+            was_open = mic && mic->open_ && !mic->trial_;
             time = mic ? mic->time_ : 0;
             mic.reset();
         }
@@ -663,17 +820,21 @@ bool tick()
         emit(Obj().s("on", "level").i("to", 0).done());
         in_open = false;
     }
-    if (want_in && !in_open && now >= in_retry) {
+    // One that cannot be opened is left alone for a while, but another is tried at once.
+    if (want_in && !in_open && (now >= in_retry || in_want != in_name)) {
         {
             std::lock_guard lock(mic_m);
             mic = std::make_unique<Mic>();
+            mic->trial_ = for_trial;
         }
         in_name = in_want;
+        in_trial = for_trial;
         if (fake(in_want)) fake_in = std::make_unique<FakeIn>(in_want);
         in_open = fake_in || pulse::open_in(in_want);
         if (!in_open) {
             in_retry = now + 5000;
             trouble("The microphone could not be opened.");
+            give_up(true);
         }
     }
 
@@ -685,7 +846,7 @@ bool tick()
         out_open = false;
         rendering = false;
     }
-    if (want_out && !out_open && now >= out_retry) {
+    if (want_out && !out_open && (now >= out_retry || out_want != out_name)) {
         out_name = out_want;
         if (fake(out_want)) fake_out = std::make_unique<FakeOut>(out_want);
         out_open = fake_out || pulse::open_out(out_want);
@@ -693,6 +854,7 @@ bool tick()
         if (!out_open) {
             out_retry = now + 5000;
             trouble("The speakers could not be opened.");
+            give_up(false);
         }
     }
     if (in_open || out_open || want_in || want_out) {
@@ -710,6 +872,7 @@ void stop()
         std::lock_guard lock(m);
         sources.clear();
         talkers.clear();
+        trial = nullptr;
     }
     {
         std::lock_guard lock(mic_m);

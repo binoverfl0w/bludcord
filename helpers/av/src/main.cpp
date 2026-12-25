@@ -66,7 +66,9 @@ static void command(const Json& c)
         i.device = c.str("device");
         i.gain = std::clamp(c.num("gain", 100), 0.0, 100.0);
         i.gate = std::clamp(c.num("gate", 0), 0.0, 100.0);
-        i.clean = c.flag("clean", true);
+        auto noise = c.str("noise", "strong");
+        i.noise = noise == "off" ? sound::Noise::Off : noise == "gentle" ? sound::Noise::Gentle : sound::Noise::Strong;
+        i.open = c.flag("open");
         i.echo = c.flag("echo", true);
         i.hold = c.flag("hold");
         sound::set_input(i);
@@ -82,6 +84,7 @@ static void command(const Json& c)
     else if (what == "seek") players::seek(id, c.num("to"));
     else if (what == "loud") players::loud(id, c.num("to", 100));
     else if (what == "stop") players::stop(id);
+    else if (what == "try") sound::try_mic(c.str("what"));
     else if (what == "record") sound::record(c.str("path"));
     else if (what == "recorded") sound::recorded(c.flag("keep"));
     else if (what == "sound") players::sound(c.str("url"), c.num("gain", 100));
@@ -157,6 +160,7 @@ int main()
             }
             busy = true;
         }
+        sound::tend_try();
         if (busy && !sound::tick()) {
             busy = false;
             malloc_trim(0);
