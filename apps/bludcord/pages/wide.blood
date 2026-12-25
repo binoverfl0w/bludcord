@@ -161,15 +161,18 @@ pub fn draw_wide(a: App, s: Skin, mut v: ui.View<Msg>) {
     let wide = all.len().to_f32() * (w + 6.0) + 10.0
     let x = (a.w - wide) * 0.5
     let y = a.h - 78.0
+    let named: (str, f32) = ("", 0.0)
     put(mut v, "bar", 0, x, y, wide, 58.0, ui.Style { radius: 16.0, bg: .Some(fade(hue(NIGHT), 0.86)) }) { mut v =>
         for i in 0..all.len() {
             let (sign, off, lit, name, msg) = all[i].clone()
             let bx = 8.0 + i.to_f32() * (w + 6.0)
             let ground = if msg is .InCall(.Hang) { s.love } else if off { fade(s.love, 0.35) } else if lit { fade(white, 0.24) } else { fade(white, 0.08) }
             tap(mut v, "do", i, bx, 8.0, w, 42.0, ui.Style { radius: 12.0, bg: .Some(ground), hover_bg: .Some(if off { fade(s.love, 0.5) } else { fade(white, 0.34) }) }, move msg) { mut v => icon(mut v, "i", 0, sign, 13.0, 11.0, 20.0, white) }
-            if on(mut v, "do", i) { tip(mut v, s, name, bx + w * 0.5, -32.0) }
+            if on(mut v, "do", i) { named = (name, x + bx + w * 0.5) }
         }
     }
+    // Above the bar and all in it, which would cover it.
+    if named.0 != "" { tip(mut v, s, named.0, named.1, y - 33.0) }
 }
 
 /// Who speaks: a face and a name each, from the corner up, so that little of the picture is covered.

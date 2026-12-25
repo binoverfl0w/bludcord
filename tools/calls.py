@@ -365,6 +365,8 @@ def wide():
         until(lambda: r.p.poll() is not None, 15)
         r.check("is small at first", small(1))
         r.check("a click opens it", large(shot(2)) and large(shot(3)))
+        # The name of the button under the mouse stands above it, on a light ground, and nothing covers it.
+        r.check("names its buttons", share(shot(4), (232, 224, 218), (600, 690, 744, 712)) > 0.5)
         # In the corner a face for each who speaks, unless one wants none; the buttons go when the mouse rests.
         r.check("tells who speaks", share(shot(2), RED, (18, 698, 80, 734)) < 0.5 and share(shot(4), RED, (18, 698, 80, 734)) < 0.5)
         r.check("or shows the picture alone", share(shot(3), RED, (0, 60, 600, 740)) > 0.95 and share(shot(3), BLUE, (640, 60, 1240, 740)) > 0.8)
@@ -390,6 +392,8 @@ def wide():
         shot 3.png
         type s
         move 600 300
+        wait 300
+        move 672 750
         wait 500
         shot 4.png
         key esc
