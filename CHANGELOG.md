@@ -13,6 +13,9 @@ What people who use bludcord will notice, newest first.
 - A quiet microphone, or a quiet voice, is no longer taken for silence.
 - In a call, the arrows beside the buttons for the microphone and for hearing (or the right button of the mouse on them) change
   the microphone, the speakers, how loud they are and how your voice is treated.
+- A shared screen or a camera opens over the whole window with a click, and from there (F, or a double click) over the whole
+  screen. It is fetched as sharp as it is then shown. The buttons go away while the mouse rests; faces in the corner tell who
+  is speaking, unless you switch them off (S).
 - **Try your microphone** in **Sound and camera**: speak, then hear yourself as others would. A call hears nothing of it.
 - The bar beside a list of choices, as for how loud you hear others, can be pulled, and the list opens where the chosen one is.
 

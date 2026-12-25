@@ -242,6 +242,96 @@ test "open choices begin at the chosen one, and their bar pulls them" {
     }
 }
 
+priv fn full_wishes(a: App) -> u64 { let n: u64 = 0; for w in a.wishes { if w is .Full { n += 1 } }; n }
+/// In a call where 2 shows both their screen and themselves.
+priv fn watching() -> App {
+    let a = caller()
+    a.w = 1240.0
+    a.h = 800.0
+    a.join(300)
+    up(mut a)
+    a.store.voices.insert(1, Voice { user: 1, channel: 300 })
+    a.store.voices.insert(2, Voice { user: 2, channel: 300, live: true, camera: true })
+    a.shares.push(Share { key: "call:300:2", user: 2, up: true })
+    a
+}
+
+test "a picture of a call opens over the window, is asked for as large, and alone" {
+    let a = watching()
+    provide { Meter.Fixed } {
+        a.arrange()
+        assert a.looks.len() == 2 && a.looks[0].2 < 1280
+        // A face is no picture.
+        a.wide_do(.Open { user: 1, what: .Camera })
+        assert a.over is .None
+        a.wide_do(.Open { user: 2, what: .Screen })
+        a.arrange()
+        assert a.over is .Wide && a.looks == [("s2", 2, 1280, 960)]
+        a.wide_do(.Turn { by: 1 })
+        a.arrange()
+        assert a.wide.what is .Camera && a.looks == [("voice", 2, 1280, 960)]
+        a.wide_do(.Turn { by: 1 })
+        assert a.wide.what is .Screen
+        // It closes by itself with what it shows, and all is as before.
+        a.drop_share(2, true)
+        a.arrange()
+        assert a.over is .None && a.wide.user == 0 && a.looks.len() == 1 && a.looks[0].0 == "voice" && a.looks[0].2 < 1280
+    }
+}
+
+test "the screen is taken for a picture and given back, but not if it was taken before" {
+    let a = watching()
+    provide { Meter.Fixed } {
+        a.arrange()
+        a.wide_do(.Open { user: 2, what: .Screen })
+        a.wide_do(.Full)
+        a.full = true
+        assert full_wishes(a) == 1
+        // Escape goes back one step at a time.
+        let _ = a.update(.Close)
+        a.full = false
+        assert full_wishes(a) == 2 && a.over is .Wide
+        let _ = a.update(.Close)
+        a.arrange()
+        assert a.over is .None && full_wishes(a) == 2
+        // Whoever leaves the call from there gets the window back.
+        a.wide_do(.Open { user: 2, what: .Screen })
+        a.wide_do(.Full)
+        a.full = true
+        a.hang_up(true)
+        a.arrange()
+        assert a.over is .None && full_wishes(a) == 4
+    }
+    let b = watching()
+    b.full = true
+    provide { Meter.Fixed } {
+        b.arrange()
+        b.wide_do(.Open { user: 2, what: .Screen })
+        let _ = b.update(.Close)
+        b.arrange()
+        assert b.over is .None && full_wishes(b) == 0
+    }
+}
+
+test "over a large picture a speaker is shown a moment longer than they speak, and the buttons go with the mouse" {
+    let a = watching()
+    provide { Meter.Fixed } { a.arrange() }
+    a.wide_do(.Open { user: 2, what: .Screen })
+    let _ = a.wide_turn(10.0, 10.0)
+    let _ = a.heard_av(.Talk { user: 2, is: true })
+    assert a.wide_turn(10.0, 10.0) && a.wide.heard.len() == 1 && !a.wide_turn(10.0, 10.0)
+    let _ = a.heard_av(.Talk { user: 2, is: false })
+    a.now += 1_000
+    assert !a.wide_turn(10.0, 10.0) && a.wide.heard.len() == 1
+    a.now += 1_000
+    assert a.wide_turn(10.0, 10.0) && a.wide.heard.len() == 0 && a.wide.awake
+    a.now += 1_000
+    assert a.wide_turn(10.0, 10.0) && !a.wide.awake && !a.wide_waits()
+    assert a.wide_turn(11.0, 10.0) && a.wide.awake
+    a.wide_do(.Faces)
+    assert !prefs_of(prefs_json(a.prefs)).faces && prefs_of("{}").faces
+}
+
 test "another microphone and other speakers are taken in the middle of a call" {
     let a = caller()
     a.join(300)

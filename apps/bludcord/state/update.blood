@@ -417,6 +417,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .More { id, x, y, link } => a.menu_message(id, x, y, .None, link)
         .InCall(what) => a.call_do(what)
         .Film(what) => a.film_do(what)
+        .Wide(what) => a.wide_do(what)
         .Spoken { send } => { a.end_record(send); a.wish(.FocusBox) }
         .Do(d) => {
             // The picture is looked at again after what was done with it.
@@ -530,6 +531,7 @@ pub fn App.browse(mut a: App, url: str) { if is_web(url) { a.wish(.Browse(url.cl
 
 priv fn App.close_top(mut a: App) {
     if a.carry is .Some(_) { a.carry = .None; return }
+    if a.wide_back() { return }
     if a.under && a.over is .Menu { .. } | .Ask { .. } | .Form { a.over = .Shelf; a.wish(.FocusField); return }
     if a.over is .Menu { .. } && a.behind is .Some(p) { a.over = .View { shots: p.0.clone(), at: p.1 }; a.behind = .None; return }
     if !(a.over is .None) { a.over = .None; a.under = false; a.wish(.FocusBox); return }

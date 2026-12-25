@@ -332,6 +332,77 @@ def screens():
     """, told).go(during)
 
 
+def large(path):
+    """Whether what Ana shows, half red and half blue, reaches from side to side of the window."""
+    return share(path, RED, (0, 100, 600, 340)) > 0.9 and share(path, BLUE, (700, 100, 1240, 340)) > 0.9
+
+
+def wide():
+    """Someone's screen is looked at over the whole window, until they stop showing it."""
+    def told(r, op, d):
+        if op == 4:
+            r.let_in(d)
+        if op == 20:
+            r.event("STREAM_CREATE", stream_key=d["stream_key"], rtc_server_id="900", rtc_channel_id=ROOM, region="here", viewer_ids=[ME], paused=False)
+            r.event("STREAM_SERVER_UPDATE", stream_key=d["stream_key"], guild_id=None, token="tok-" + ME, endpoint=r.voice.endpoint)
+
+    shot = lambda n: f"{shots}/wide-{n}.png"
+    small = lambda n: not large(shot(n)) and share(shot(n), RED, (560, 220, 640, 300)) > 0.9
+    if os.path.exists(shot(6)):
+        os.remove(shot(6))                     # of an earlier run; this one waits for it
+
+    def during(r):
+        r.voice.groups["900"] = 899
+        until(lambda: r.said(2))
+        time.sleep(0.7)
+        r.place(ANA, self_stream=True)
+        a = r.ana()
+        r.ana("900", group="899", kind="stream", id="mine", own=True, who=a)
+        a.do("screen", id="mine", on=True, w=1280, h=720, fps=30, sound=False)
+        until(lambda: os.path.exists(shot(6)), 25)
+        r.event("STREAM_DELETE", stream_key=f"guild:{HALL}:{ROOM}:{ANA}", reason="stream_ended")
+        r.place(ANA)
+        until(lambda: r.p.poll() is not None, 15)
+        r.check("is small at first", small(1))
+        r.check("a click opens it", large(shot(2)) and large(shot(3)))
+        # In the corner a face for each who speaks, unless one wants none; the buttons go when the mouse rests.
+        r.check("tells who speaks", share(shot(2), RED, (18, 698, 80, 734)) < 0.5 and share(shot(4), RED, (18, 698, 80, 734)) < 0.5)
+        r.check("or shows the picture alone", share(shot(3), RED, (0, 60, 600, 740)) > 0.95 and share(shot(3), BLUE, (640, 60, 1240, 740)) > 0.8)
+        r.check("Escape goes back", small(5))
+        r.check("ends with what it shows", large(shot(6)) and share(shot(7), RED) < 0.05 and share(shot(7), BLUE) < 0.01)
+
+    return Run("wide", """
+        wait 1200
+        click 40 105
+        wait 1200
+        right 160 180
+        wait 200
+        pick Join the call
+        wait 2500
+        click 657 277
+        wait 2500
+        shot 1.png
+        click 657 250
+        wait 1000
+        shot 2.png
+        type s
+        wait 3700
+        shot 3.png
+        type s
+        move 600 300
+        wait 500
+        shot 4.png
+        key esc
+        wait 800
+        shot 5.png
+        click 657 250
+        wait 1000
+        shot 6.png
+        wait 2500
+        shot 7.png
+    """, told).go(during)
+
+
 def ring():
     """Someone calls; the call is taken from its card."""
     def told(r, op, d):
@@ -463,7 +534,7 @@ def media():
     """, media=av.MEDIA).go(during)
 
 
-runs = {"voice": voice, "screens": screens, "ring": ring, "trial": trial, "media": media}
+runs = {"voice": voice, "screens": screens, "wide": wide, "ring": ring, "trial": trial, "media": media}
 
 if __name__ == "__main__":
     av.FOLDER = work.name

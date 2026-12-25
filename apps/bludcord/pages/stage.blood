@@ -86,7 +86,10 @@ priv fn App.arrange_looks(mut a: App) {
             if t.what is .Screen { let .Some(i) = a.share_of(t.user) else { continue }; if !a.shares[i].up { continue } }
             // In steps, so that a window being drawn larger does not ask for something new each time.
             let w = ((t.w * a.scale / 160.0).to_u64() + 1) * 160
-            want.push((if t.what is .Screen { "s${t.user}" } else { "voice" }, t.user, w.to_u32(), (w * 9 / 16).to_u32()))
+            let (pw, ph) = if a.over is .Wide { a.wide_size() } else { (w.to_u32(), (w * 9 / 16).to_u32()) }
+            // Behind the one that covers the window no other is seen.
+            if a.over is .Wide && (t.user, t.what) != (a.wide.user, a.wide.what) { continue }
+            want.push((if t.what is .Screen { "s${t.user}" } else { "voice" }, t.user, pw, ph))
         }
     }
     let gone: Vec<(str, u64)> = []
@@ -94,7 +97,7 @@ priv fn App.arrange_looks(mut a: App) {
     for g in gone { a.av("look", "\"id\":\"${g.0}\",\"user\":\"${g.1}\",\"on\":false") }
     for w in want {
         let same = false
-        for l in a.looks { if l.0 == w.0 && l.1 == w.1 && l.2 == w.2 { same = true } }
+        for l in a.looks { if l.0 == w.0 && l.1 == w.1 && l.2 == w.2 && l.3 == w.3 { same = true } }
         if !same { a.av("look", "\"id\":\"${w.0}\",\"user\":\"${w.1}\",\"on\":true,\"w\":${w.2},\"h\":${w.3}") }
     }
     a.looks = move want
@@ -150,15 +153,13 @@ priv fn draw_person(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, here: bool) {
     let u = a.store.user(t.user)
     let talks = here && a.call.talking.contains(t.user) && !(t.what is .Screen)
     let tint = mix(s.raise, s.person(t.user), 0.16)
-    tap_in(mut v, "tile", i, t.x, t.y, t.w, t.h, ui.Style { radius: 12.0, bg: .Some(tint), border_w: 2.0, border: .Some(if talks { s.foam } else { ui.Color.clear() }), clip_children: true }, .Card { user: t.user, x: a.main_x() + t.x + 12.0, y: HEAD + t.y + 20.0 }, { move ev => menu_reply(a, .Log, .User(t.user), move ev) }) { mut v =>
-        let name = if me { "You" } else { a.store.name_in(a.guild(), t.user) }
+    tap_in(mut v, "tile", i, t.x, t.y, t.w, t.h, ui.Style { radius: 12.0, bg: .Some(tint), border_w: 2.0, border: .Some(if talks { s.foam } else { ui.Color.clear() }), clip_children: true }, if here && a.has_picture(t.user, t.what) { .Wide(.Open { user: t.user, what: t.what }) } else { .Card { user: t.user, x: a.main_x() + t.x + 12.0, y: HEAD + t.y + 20.0 } }, { move ev => menu_reply(a, .Log, .User(t.user), move ev) }) { mut v =>
+        let name = shown_name(a, t.user, t.what)
         let shown = match t.what {
             .Face => false
-            .Camera => here && moving_picture(mut v, a, "call:voice:${t.user}", 0.0, 0.0, t.w, t.h, 0.0)
-            .Screen => here && moving_picture(mut v, a, "call:s${t.user}:${t.user}", 0.0, 0.0, t.w, t.h, 0.0)
+            _ => here && moving_picture(mut v, a, picture_key(t.user, t.what), 0.0, 0.0, t.w, t.h, 0.0)
         }
         if t.what is .Screen {
-            name = if me { "Your screen" } else { "$name’s screen" }
             if !shown {
                 icon(mut v, "scr", 0, .Screen, t.w * 0.5 - 15.0, t.h * 0.5 - if here && t.h > 90.0 { 46.0 } else { 15.0 }, 30.0, s.dim)
                 let on = a.share_of(t.user) is .Some(_)
@@ -166,7 +167,10 @@ priv fn draw_person(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, here: bool) {
                     let label = if me { "Stop showing" } else if on { "Fetching…" } else { "Watch" }
                     word_button(mut v, s, "watch", 0, label, t.w * 0.5 - 56.0, t.h * 0.5 - 10.0, 112.0, 32.0, if me { s.fade(s.love, 0.9) } else { s.iris }, s.back, .InCall(if me { .Screen } else if on { .Unwatch(t.user) } else { .Watch(t.user) }))
                 }
-            } else if !me || t.h > 90.0 { knob(mut v, s, "shut", .Cross, t.w - 38.0, 6.0, 30.0, false, "", .InCall(if me { .Screen } else { .Unwatch(t.user) })) }
+            } else if !me || t.h > 90.0 {
+                dark_knob(mut v, "shut", .Cross, t.w - 38.0, 6.0, 30.0, .InCall(if me { .Screen } else { .Unwatch(t.user) }))
+                if t.w > 160.0 { dark_knob(mut v, "large", .Expand, t.w - 72.0, 6.0, 30.0, .Wide(.Open { user: t.user, what: t.what })) }
+            }
         } else if !shown {
             let k = std.num.min(std.num.min(t.h * 0.56, 96.0), t.w * 0.5)
             face(mut v, a, s, "f", 0, u, (t.w - k) * 0.5, (t.h - k) * 0.5 - if t.h < 130.0 { 7.0 } else { 0.0 }, k, AVATAR)

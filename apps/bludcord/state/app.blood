@@ -4,6 +4,8 @@ namespace bludcord
 /// What the window asks of the world. Collected during an update and carried out after it, so an
 /// update can be tested by looking at what it asked for.
 pub enum Wish {
+    /// The window fills the screen, or no longer.
+    Full
     /// What was kept of the last page is to go.
     NoPast
     Say(str)
@@ -157,6 +159,8 @@ pub enum Over {
     Shelf
     /// The film of `App.reel`.
     Film
+    /// The picture of a call in `App.wide`.
+    Wide
 }
 
 pub enum Msg {
@@ -260,6 +264,7 @@ pub enum Msg {
     Narrow(str)
     InCall(CallDo)
     Film(FilmDo)
+    Wide(WideDo)
     /// Ends a voice message, to send it or not.
     Spoken { send: bool }
 }
@@ -353,6 +358,8 @@ pub struct Prefs {
     pub handy_stickers: Vec<Sticker> = []
     pub place: u64 = 0
     pub ears: Ears = Ears {}
+    /// Over a large picture of a call: who speaks.
+    pub faces: bool = true
 }
 
 pub enum Quest { Channel(u64), Guild(u64), User(u64) }
@@ -505,6 +512,9 @@ pub struct App {
     pub tiles: Vec<Tile> = []
     pub stage_h: f32 = 0.0
     pub stage_big: bool = false
+    /// One of them over the whole window, and whether the window fills the screen.
+    pub wide: Wide = Wide {}
+    pub full: bool = false
     pub offer_key: str = ""
     pub offer_nonce: str = ""
     /// The commands of bots, by server or conversation.
@@ -658,7 +668,7 @@ pub fn App.side_w(a: App) -> f32 { if a.office() { std.num.min(std.num.max(std.f
 /// How far down in the rail the first face is, and the first server.
 pub fn App.face_first(a: App) -> f32 { 66.0 }
 pub fn App.rail_first(a: App) -> f32 { (if a.office() { 66.0 } else { 78.0 }) + a.faces.len().to_f32() * RUNG }
-pub fn App.bar(a: App) -> f32 { if a.office() && a.signed { OFFICE_BAR } else { 0.0 } }
+pub fn App.bar(a: App) -> f32 { if a.office() && a.signed && !(a.over is .Wide) { OFFICE_BAR } else { 0.0 } }
 
 pub const COMPOSE: f32 = 14.5
 
@@ -672,6 +682,7 @@ pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 {
 /// Works out what stands where. Runs after every change and before anything is drawn.
 pub fn App.arrange(mut a: App) needs { Meter } {
     a.turns += 1
+    a.mind_wide()
     let bar = a.bar()
     if a.barred != bar { a.h += a.barred - bar; a.barred = bar }
     a.log_w = if a.is_narrow() { a.main_w() } else { a.main_w() - a.panel_w() }
