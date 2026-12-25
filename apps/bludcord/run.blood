@@ -599,7 +599,7 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
                 if f.open == .Some(i) || a.offers_shown(i) {
                     let all = a.picks(e, f.query)
                     let more: f32 = if a.picks(e, "").len() > MANY { 44.0 } else { 0.0 }
-                    for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 80.0, at + 67.0 + more + k.to_f32() * PICK + 15.0)) } }
+                    for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 80.0, at + 67.0 + more + k.to_f32() * PICK + 15.0 - if f.open == .Some(i) { a.slides[Pane.Picks.ix()] } else { 0.0 })) } }
                 }
             }
         }

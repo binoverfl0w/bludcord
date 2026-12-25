@@ -90,8 +90,6 @@ pub struct Form {
     /// Where the entries stand: which, how high up, how tall; and how tall they are together.
     pub view: Vec<(u64, f32, f32)> = []
     pub tall: f32 = 0.0
-    /// The first open choice in sight.
-    pub from: u64 = 0
     /// The field of several lines the keyboard is in, and whether the mouse marks in it.
     pub hold: Option<u64> = .None
     pub drag: bool = false

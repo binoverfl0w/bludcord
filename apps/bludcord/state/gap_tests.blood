@@ -186,6 +186,32 @@ test "the choice of devices survives a round trip" {
     assert prefs_of("{\"ears\":{\"input\":\"x\"}}").ears.in_gain == 100
 }
 
+test "open choices begin at the chosen one, and their bar pulls them" {
+    let a = App { signed: true, w: 1240.0, h: 800.0 }
+    let p = Pane.Picks.ix()
+    a.open_form(.Sound)
+    // Eight steps, of which the last is chosen, and room for six.
+    let n: u64 = 0
+    for i in 0..a.form.entries.len() { if a.form.entries[i].key == "out_gain" { n = i } }
+    provide { Meter.Fixed } {
+        a.unfold(n)
+        a.arrange_form()
+        assert a.slide_most[p] == PICK * 2.0 && a.slides[p] == a.slide_most[p]
+        let h = PICK * 6.0
+        a.pull_bar(.Picks, .Down, h - 5.0, h)
+        a.pull_bar(.Picks, .Move, -50.0, h)
+        assert a.slides[p] == 0.0
+        a.pull_bar(.Picks, .Move, h * 2.0, h)
+        a.pull_bar(.Picks, .Up, h * 2.0, h)
+        assert a.slides[p] == a.slide_most[p] && a.grip is .None
+        // Pulling chooses nothing, and what is found by typing fits.
+        assert a.form.entries[n].chosen == ["100"]
+        a.form.query = "100"
+        a.arrange_form()
+        assert a.slide_most[p] == 0.0 && a.slides[p] == 0.0
+    }
+}
+
 test "the look of a voice message" {
     let l = loudness("AP8A/w==", 4)
     assert l.len() == 4 && l[0] == 0.0 && l[1] == 1.0

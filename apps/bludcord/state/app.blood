@@ -52,10 +52,10 @@ pub enum Rung { Guild { id: u64, inside: bool }, Folder { id: u64, open: bool } 
 
 /// The lists that scroll by themselves, each with its place.
 @derive(Copy, Eq, Show)
-pub enum Pane { Rail, Side, Side2, Forum, Emoji, Friends, Quick, Settings, Form, Shelf, Log }
+pub enum Pane { Rail, Side, Side2, Forum, Emoji, Friends, Quick, Settings, Form, Shelf, Log, Picks }
 
-pub const PANES: u64 = 11
-pub fn Pane.ix(p: Pane) -> u64 { match p { .Rail => 0, .Side => 1, .Side2 => 2, .Forum => 3, .Emoji => 4, .Friends => 5, .Quick => 6, .Settings => 7, .Form => 8, .Shelf => 9, .Log => 10 } }
+pub const PANES: u64 = 12
+pub fn Pane.ix(p: Pane) -> u64 { match p { .Rail => 0, .Side => 1, .Side2 => 2, .Forum => 3, .Emoji => 4, .Friends => 5, .Quick => 6, .Settings => 7, .Form => 8, .Shelf => 9, .Log => 10, .Picks => 11 } }
 
 @derive(Copy, Eq, Show)
 pub enum Aim { Compose, React { channel: u64, message: u64 } }
@@ -237,7 +237,6 @@ pub enum Msg {
     Unfold { n: u64 }
     Pick { n: u64, value: str }
     PickQuery(str)
-    PickFrom(u64)
     Offer { n: u64, k: u64 }
     PickFile { n: u64 }
     Tall { n: u64, ev: ui.InputEvent }
@@ -557,8 +556,8 @@ pub struct App {
     pub emoji_locks: Vec<Lock> = []
     /// Where each group starts, its name, and whether it is locked.
     pub emoji_heads: Vec<(u64, str, bool)> = []
-    pub slides: [f32; 11] = [0.0; 11]
-    pub slide_most: [f32; 11] = [0.0; 11]
+    pub slides: [f32; 12] = [0.0; 12]
+    pub slide_most: [f32; 12] = [0.0; 12]
     pub list: Vec<Line> = []
     pub tab: Tab = .Online
     pub friend_name: str = ""

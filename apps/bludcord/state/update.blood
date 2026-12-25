@@ -435,8 +435,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .FieldOn { n } => if n < a.form.entries.len() { a.form.entries[n].on = !a.form.entries[n].on }
         .Unfold { n } => { a.unfold(n); if a.form.open is .Some(_) { a.wish(.FocusField) } }
         .Pick { n, value } => a.choose(n, value)
-        .PickQuery(t) => { a.form.query = t.clone(); a.form.from = 0 }
-        .PickFrom(n) => a.form.from = n
+        .PickQuery(t) => { a.form.query = t.clone(); a.slides[Pane.Picks.ix()] = 0.0 }
         .Offer { n, k } => a.take_offer(n, k)
         .PickFile { n } => { a.form.picking = n; a.wish(.PickFiles) }
         .Tall { n, ev } => a.tall_input(n, ev)

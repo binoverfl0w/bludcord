@@ -6,6 +6,7 @@ What people who use bludcord will notice, newest first.
 
 - The others in a call are heard. bludcord told Discord that it wanted no pictures nobody looks at, and Discord took that
   for the voices as well and sent none.
+- The bar beside a list of choices, as for how loud you hear others, can be pulled, and the list opens where the chosen one is.
 
 ## 0.2.2
 
