@@ -199,6 +199,34 @@ def recording():
     h.do("record", path="/nowhere/x.ogg"); h.wait(on="trouble")
     h.close()
 
+@test
+def try_mic():
+    """What is said comes back once, and then the microphone is let go of."""
+    h = Helper(BINARY, FOLDER, mic="tone:440")
+    h.do("mute", on=True); h.do("deaf", on=True)
+    h.do("try", what="hear"); h.wait(on="level", to=lambda v: v > 40)
+    time.sleep(1.5); ok(tone(h.heard(0), 1)[1] < 1e-4, "heard while speaking")
+    s = h.heard_from(); h.do("try", what="play")
+    near(h.wait(on="try", what="plays")["secs"], 2.1, 0.5)
+    ok(h.wait(on="try", what="over")["heard"])
+    got = h.heard(s); loud = [i for i in range(0, len(got) - 480, 480) if max(map(abs, got[i:i + 480])) > 0.05]
+    near(len(loud) / 100, 1.6, 0.5, "how long it is"); ok(tone(got[loud[5]:loud[-5]], 440)[0] > 0.95, "it is something else")
+    n = len(h.events); time.sleep(0.5); ok(not h.all(since=n, on="level"), "level afterwards")
+    # Nothing gets through a gate that stays shut; and one may think better of it.
+    h.do("input", device="tone:440", gain=100, gate=99, noise="off", echo=False, hold=False)
+    h.mark(); h.do("try", what="hear"); time.sleep(0.5); h.do("try", what="play"); ok(not h.wait(on="try")["heard"])
+    h.mark(); h.do("try", what="hear"); time.sleep(0.2); h.do("try", what="stop"); h.wait(on="try", what="over")
+    h.do("try", what="stop"); h.do("try", what="play"); h.none(0.3, on="try")
+    # A microphone that is not there ends it at once
+    h.do("input", device="gone", gain=100, gate=1, noise="off", echo=False, hold=False)
+    h.mark(); h.do("try", what="hear"); h.wait(on="trouble"); ok(not h.wait(on="try", what="over", timeout=2)["heard"])
+    # By itself after a while; another microphone meanwhile does no harm
+    h.do("input", device="beep:440", gain=100, gate=1, noise="off", echo=False, hold=False)
+    h.mark(); h.do("try", what="hear"); time.sleep(3)
+    h.do("input", device="tone:440", gain=100, gate=1, noise="off", echo=False, hold=False)
+    ok(8 < h.wait(on="try", what="plays", timeout=13)["secs"] <= 10); h.do("try", what="stop"); ok(h.wait(on="try", what="over")["heard"])
+    h.close()
+
 # ---- calls
 
 def server(**f):
@@ -252,7 +280,7 @@ def call_plain():
     a.do("mute", on=False); hears(b, 440)
     a.do("deaf", on=True); time.sleep(0.4); hears(a); hears(b)
     a.do("deaf", on=False); hears(a, 1000)
-    b.do("input", device="tone:1000", gain=100, gate=1, clean=False, echo=False, hold=True); time.sleep(0.5); hears(a)
+    b.do("input", device="tone:1000", gain=100, gate=1, noise="off", echo=False, hold=True); time.sleep(0.5); hears(a)
     b.do("talk", on=True); hears(a, 1000)
     b.do("talk", on=False); time.sleep(0.4); hears(a)
     a.mark(); b.do("hang", id="c")
@@ -376,7 +404,7 @@ def call_nobody_there():
     ok(a.cpu() < 1 * SLOW)
     a.close(); b.close()
 
-def speech():
+def speech(noise=0.002):
     """Somebody who says a few words between pauses, in a room with a little noise; and the noise alone."""
     import glob, random
     paths = [FOLDER + "/speech.f32", FOLDER + "/noise.f32"]
@@ -386,17 +414,73 @@ def speech():
     for f in files[:5]:
         a = array.array("f"); a.frombytes(subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-f", "f32le", "-ac", "1", "-ar", "48000", "-"], capture_output=True, check=True).stdout)
         said.extend(a); said.extend([0.0] * 48000)
-    hiss = array.array("f", [r.gauss(0, 0.002) for _ in range(len(said))])
+    hiss = array.array("f", [r.gauss(0, noise) for _ in range(len(said))])
     array.array("f", [x + y for x, y in zip(said, hiss)]).tofile(open(paths[0], "wb"))
     array.array("f", [4 * x for x in hiss]).tofile(open(paths[1], "wb"))
     return ["wave:" + p for p in paths]
+
+@test
+def try_quiet_mic():
+    """A microphone that is turned far down still lets the words through, and not the room."""
+    mics = speech()
+    if not mics: return print("no speech on this computer to try with")
+    said, got = array.array("f"), {}
+    said.frombytes(open(mics[0][5:], "rb").read())
+    said = said[:48000 * 5]
+    def go(name, by, **how):
+        path = f"{FOLDER}/{name}.in"; array.array("f", [x * by for x in said]).tofile(open(path, "wb"))
+        h = Helper(BINARY, FOLDER, name=name); h.do("input", device="wave:" + path, gain=100, gate=0, echo=True, hold=False, **how)
+        h.do("try", what="hear"); time.sleep(5); s = h.heard_from(); h.do("try", what="play")
+        h.wait(on="try", what="plays"); h.wait(on="try", what="over", timeout=12); x = h.heard(s); h.close()
+        got[name] = sum(any(x[i:i + 960:7]) for i in range(0, len(x), 960)) / 50
+    ts = [threading.Thread(target=go, args=x, kwargs=dict(noise=n)) for *x, n in (("loud", 0.5, "gentle"), ("quiet", 0.007, "gentle"), ("strong", 0.5, "strong"), ("strong_quiet", 0.007, "strong"), ("off", 0.5, "off"), ("off_quiet", 0.007, "off"))]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    if len(got) < 6: raise Fail("one of them ended early", got)
+    for a, b in (("loud", "quiet"), ("strong", "strong_quiet"), ("off", "off_quiet")): ok(got[a] > 1.5 and got[b] > 0.7 * got[a], "words are lost", got)
+
+@test
+def try_mic_desk():
+    """With a real sound server both devices are open from beginning to end, and all of it is played."""
+    from desk import Desk
+    d = Desk(sinks=("speakers", "mic"))
+    try:
+        h = Helper(BINARY, FOLDER, desk=d); tones = []
+        h.do("input", device="mic.monitor", gain=100, gate=1, noise="off", echo=False, hold=False); h.do("output", device="speakers", gain=100)
+        array.array("f", [0.3 * math.sin(i * 440 * 2 * math.pi / 48000) for i in range(48000 * 8)]).tofile(open(FOLDER + "/tone.f32", "wb"))
+        pcm = ["--format=float32le", "--rate=48000", "--channels=1", "--raw", "--latency-msec=20"]
+        tones.append(subprocess.Popen(["pacat", "-d", "mic", *pcm, FOLDER + "/tone.f32"], env=d.env))
+        tones.append(subprocess.Popen(["parec", "-d", "speakers.monitor", *pcm, FOLDER + "/out.f32"], env=d.env)); time.sleep(0.5)
+        def both(when):
+            ok(all('"bludcord"' in d.ctl("list", x) for x in ("sink-inputs", "source-outputs")), "a device is closed", when)
+        h.do("try", what="hear"); h.wait(on="level", to=lambda v: v > 40); time.sleep(1); both("while speaking"); time.sleep(1)
+        h.do("try", what="play"); secs = h.wait(on="try", what="plays")["secs"]; time.sleep(1); both("while hearing")
+        h.wait(on="try", what="over"); time.sleep(0.5)
+        [t.terminate() for t in tones]; [t.wait() for t in tones]; h.close()
+        x = array.array("f"); x.frombytes(open(FOLDER + "/out.f32", "rb").read())
+        loud = [i for i in range(0, len(x) - 960, 960) if max(x[i:i + 960]) > 0.05]
+        near(len(loud) / 50, secs - 0.5, 0.2, "how much is played")
+    finally: d.close()
+
+@test
+def try_mic_in_call():
+    s = server(dave=0); a, b = person("1", "tone:440"), person("2", "tone:700")
+    join(a, s); join(b, s); hears(b, 440); hears(a, 700)
+    b.mark(); a.do("try", what="hear"); ok(not b.wait(on="talk", user="1", **{"is": False})["is"])
+    time.sleep(0.3); hears(b); hears(a, 700)
+    b.mark(); a.do("try", what="play"); a.wait(on="try", what="plays"); hears(a, 440, 700, seconds=0.5)
+    ok(not b.all(on="talk", user="1", **{"is": True}), "the call hears it too")
+    a.wait(on="try", what="over"); b.wait(on="talk", user="1", **{"is": True}); hears(b, 440); hears(a, 700)
+    # Muted stays muted afterwards
+    a.do("mute", on=True); a.mark(); a.do("try", what="hear"); time.sleep(0.6); a.do("try", what="play")
+    ok(a.wait(on="try", what="over")["heard"]); b.mark(); b.none(0.6, on="talk", user="1", **{"is": True})
+    a.close(); b.close()
 
 @test
 def voice_gate():
     mics = speech()
     if not mics: return print("no speech on this computer to try with")
     s = server(dave=0); a, b, c = person("1", mics[0]), person("2"), person("3", mics[1])
-    for x in (a, c): x.do("input", device=mics[x is c], gain=100, gate=0, clean=True, echo=False, hold=False)
+    for x in (a, c): x.do("input", device=mics[x is c], gain=100, gate=0, noise="strong", echo=False, hold=False)
     [join(x, s) for x in (a, b, c)]
     time.sleep(8)
     turns = [e["is"] for e in b.all(on="talk", user="1")]
@@ -405,9 +489,35 @@ def voice_gate():
     got = b.heard(b.heard_from() - 48000 * 8 * 6)
     loud = [max(map(abs, got[i:i + 480])) for i in range(0, len(got) - 480, 480)]
     ok(max(loud) > 0.1 and sum(v < 1e-4 for v in loud) > len(loud) // 8, "no words or no pauses", max(loud))
-    c.do("input", device=mics[1], gain=100, gate=0, clean=False, echo=False, hold=False)      # the plain gate gets used to a noise
+    c.do("input", device=mics[1], gain=100, gate=0, noise="off", echo=False, hold=False)      # the plain gate gets used to a noise
     time.sleep(1); b.mark(); b.none(1, on="talk", user="3", **{"is": True})
     [x.close() for x in (a, b, c)]
+
+@test
+def voice_treated():
+    """A voice in a loud hiss: how much of its high tones is left, and how much hiss between the words."""
+    mics = speech(0.012)
+    if not mics: return print("no speech on this computer to try with")
+    def high(x):      # what is above about 4 kHz: each sample less the mean of its neighbours
+        return math.sqrt(sum((x[i] - (x[i - 2] + x[i - 1] + x[i + 1] + x[i + 2]) / 4) ** 2 for i in range(2, len(x) - 2, 3)) / max(1, len(x) // 3))
+    def level(x): return math.sqrt(sum(v * v for v in x) / len(x)) if len(x) else 0
+    got = {}
+    def way(name, n, **how):
+        s = server(dave=0); a, b = person(str(n), mics[0]), person(str(n + 1), "quiet:")
+        a.do("input", device=mics[0], gain=100, gate=0, echo=False, hold=False, **how)
+        join(a, s, room="7%d" % n); join(b, s, room="7%d" % n); time.sleep(9)
+        x = b.heard(b.heard_from() - 48000 * 8 * 7); a.close(); b.close()
+        parts = [x[i:i + 4800] for i in range(0, len(x) - 4800, 4800)]
+        loud = sorted(parts, key=level)
+        got[name] = (level(loud[-5]), sum(high(p) for p in loud[-10:]) / 10, level(loud[len(loud) // 10]), len([p for p in parts if level(p) < 1e-4]) / len(parts))
+    ts = [threading.Thread(target=way, args=x, kwargs=k) for x, k in ((("strong", 1), dict(noise="strong")), (("gentle", 3), dict(noise="gentle")), (("off", 5), dict(noise="off")), (("open", 7), dict(noise="off", open=True)))]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    if len(got) < 4: raise Fail("one of them ended early")
+    ok(all(g[0] > 0.02 for g in got.values()), "no voice", got)
+    ok(got["strong"][3] > 0.1, "hiss between the words", got)
+    ok(got["open"][3] == 0 and got["open"][2] > 0.005, "an open microphone fell silent", got)
+    ok(got["strong"][1] > 0.35 * got["off"][1], "the voice is dull", got)
+    ok(got["gentle"][1] > 0.35 * got["off"][1], "the voice is dull, gently", got)
 
 @test
 def echo_removal():
@@ -415,7 +525,7 @@ def echo_removal():
     if not mics: return print("no speech on this computer to try with")
     def back(echo):
         s = server(dave=0); a, b = person("1" if echo else "3", mics[0]), person("2" if echo else "4", "loop:")
-        b.do("input", device="loop:", gain=100, gate=1, clean=False, echo=echo, hold=False)
+        b.do("input", device="loop:", gain=100, gate=1, noise="off", echo=echo, hold=False)
         join(a, s); join(b, s); time.sleep(8)
         got = a.heard(a.heard_from() - 48000 * 8 * 5); a.close(); b.close()
         return tone(got, 1)[1]
@@ -464,13 +574,14 @@ def camera_checks(dave):
     a.do("camera", id="c", on=True, device="", w=640, h=360, fps=30)
     ok(b.wait(on="video", user="1")["is"])
     ok(not b.films, "pictures nobody asked for")
+    time.sleep(0.3); ok(s.conn("500", "2").wants[str(s.conn("500", "1").ssrc + 1)] == 0, "wants pictures nobody looks at", s.conn("500", "2").wants)
     b.do("look", id="c", user="1", on=True, w=320, h=320)
     b.wait(on="film", key="call:c:1"); b.wait(on="frame", w=320, h=180)
     ok(a.wait(on="sharing", what="camera")["is"])
     sees(b, "call:c:1")
     b.mark(); n = len(b.events); time.sleep(1); n = len(b.all(since=n, on="frame"))
     ok(n >= 20 / SLOW, "pictures a second", n)
-    ok(s.conn("500", "2").wants.get(str(s.conn("500", "1").ssrc + 1), 0) > 0 and s.conn("500", "2").wants["any"] == 0)
+    ok(s.conn("500", "2").wants.get(str(s.conn("500", "1").ssrc + 1), 0) > 0)
     b.do("look", id="c", user="1", on=True, w=160, h=160); b.wait(on="frame", w=160, h=90); sees(b, "call:c:1")
     # Nobody looks: nothing is sent
     b.do("look", id="c", user="1", on=False); b.wait(on="dark", key="call:c:1"); time.sleep(0.5)
@@ -579,7 +690,7 @@ def sound_server():
         tone_file = FOLDER + "/say.f32"
         array.array("f", [0.3 * math.sin(2 * math.pi * 600 * i / 48000) for i in range(48000 * 6)]).tofile(open(tone_file, "wb"))
         d.run("pacat", "-d", "mic", "--format=float32le", "--channels=1", "--rate=48000", tone_file); time.sleep(0.5)
-        h.do("input", device="mic.monitor", gain=100, gate=1, clean=False, echo=False, hold=False)
+        h.do("input", device="mic.monitor", gain=100, gate=1, noise="off", echo=False, hold=False)
         h.do("record", path=d.dir + "/say.ogg"); time.sleep(2); h.do("recorded", keep=True); h.wait(on="recorded")
         raw = subprocess.run(["ffmpeg", "-v", "error", "-i", d.dir + "/say.ogg", "-f", "f32le", "-ac", "1", "-ar", "48000", "-"], capture_output=True, check=True)
         a = array.array("f"); a.frombytes(raw.stdout); ok(len(a) > 60000 and tone(a[24000:-4800], 600)[0] > 0.97, "microphone", len(a), tone(a[24000:-4800], 600))
