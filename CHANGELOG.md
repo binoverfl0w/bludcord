@@ -2,7 +2,7 @@
 
 What people who use bludcord will notice, newest first.
 
-## Not released yet
+## 0.2.3
 
 - The others in a call are heard. bludcord told Discord that it wanted no pictures nobody looks at, and Discord took that
   for the voices as well and sent none.
