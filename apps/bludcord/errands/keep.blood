@@ -28,13 +28,24 @@ pub fn prefs_json(p: Prefs) -> str {
 priv fn ears_json(e: Ears) -> str {
     let loud = ""
     e.loud.for_each { k, x => loud.push("${if loud == "" { "" } else { "," }}\"$k\":$x") }
-    "{\"input\":${quoted(e.input)},\"output\":${quoted(e.output)},\"camera\":${quoted(e.camera)},\"in_gain\":${e.in_gain},\"out_gain\":${e.out_gain},\"gate\":${e.gate},\"clean\":${e.clean},\"echo\":${e.echo},\"muted\":${e.muted},\"deaf\":${e.deaf},\"loud\":{$loud}}"
+    "{\"input\":${quoted(e.input)},\"output\":${quoted(e.output)},\"camera\":${quoted(e.camera)},\"in_gain\":${e.in_gain},\"out_gain\":${e.out_gain},\"gate\":${e.gate},\"treated\":\"${e.treated.word()}\",\"noise\":\"${e.noise}\",\"echo\":${e.echo},\"muted\":${e.muted},\"deaf\":${e.deaf},\"loud\":{$loud}}"
 }
 
 priv fn gain_of(n: std.json.DocNode, key: str) -> u64 { if jget(n, key) is .Some(_) { std.num.min(jnum(n, key), 100) } else { 100 } }
 
+priv fn noise_of(n: std.json.DocNode) -> str {
+    match jstr(n, "noise") {
+        "strong" => "strong"
+        "gentle" => "gentle"
+        "off" => "off"
+        _ => if jget(n, "clean") is .Some(_) && !jbool(n, "clean") { "off" } else { "strong" }
+    }
+}
+
 priv fn ears_of(n: std.json.DocNode) -> Ears {
-    let e = Ears { input: jstr(n, "input"), output: jstr(n, "output"), camera: jstr(n, "camera"), in_gain: gain_of(n, "in_gain"), out_gain: gain_of(n, "out_gain"), gate: std.num.min(jnum(n, "gate"), 100), clean: jbool(n, "clean"), echo: jbool(n, "echo"), muted: jbool(n, "muted"), deaf: jbool(n, "deaf") }
+    let e = Ears { input: jstr(n, "input"), output: jstr(n, "output"), camera: jstr(n, "camera"), in_gain: gain_of(n, "in_gain"), out_gain: gain_of(n, "out_gain"), gate: std.num.min(jnum(n, "gate"), 100), noise: noise_of(n), echo: if jget(n, "echo") is .Some(_) { jbool(n, "echo") } else { true }, muted: jbool(n, "muted"), deaf: jbool(n, "deaf") }
+    // Before 0.2.3 there was a switch for the noise and no name for the whole.
+    e.treated = if jget(n, "treated") is .Some(_) { Treated.of(jstr(n, "treated")) } else if e.noise == "strong" && e.echo && e.gate == 0 { .Alone } else { .Own }
     if jget(n, "loud") is .Some(m) {
         let it = m.fields()
         while it.next(m) is .Some(f) { e.loud.insert(std.num.parse_u64(f.key_str()) ?? 0, std.num.min((f.value.as_i64() ?? 100).to_u64(), 200)) }

@@ -39,7 +39,7 @@ pub enum Duty {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Field { Line, Tall, Pick, Flag, Tri, File, Swatch, Note, Head }
+pub enum Field { Line, Tall, Pick, Flag, Tri, File, Swatch, Note, Head, Try }
 
 /// Where the choices of an entry come from.
 @derive(Copy, Eq, Show)
@@ -61,7 +61,7 @@ pub struct Entry {
     pub needed: bool = false
     /// The most characters, 0 for as many as one likes.
     pub long: u64 = 0
-    /// Shown only once the entry of this name holds something.
+    /// Shown only once the entry of this name holds something, or with `name=value` once it holds that.
     pub after: str = ""
     /// The bot suggests what to write as it is written.
     pub offers: bool = false
@@ -117,6 +117,8 @@ pub fn Form.first_field(f: Form) -> Option<u64> {
 pub fn Form.shows(f: Form, i: u64) -> bool {
     let e = f.entries[i]
     if e.after == "" { return true }
+    let on = e.after.split("=")
+    if on.len() == 2 { return f.pick(on[0]) == on[1] }
     for x in f.entries { if x.key == e.after { return std.text.trim(x.text) != "" || x.chosen.len() > 0 || x.on } }
     true
 }
@@ -198,6 +200,8 @@ priv fn line(key: str, label: str, text: str, hint: str, needed: bool, long: u64
 priv fn tall(key: str, label: str, text: str, long: u64) -> Entry { Entry { key: key.clone(), label: label.clone(), kind: .Tall, edit: Edit.of(text), long } }
 priv fn flag(key: str, label: str, hint: str, on: bool) -> Entry { Entry { key: key.clone(), label: label.clone(), kind: .Flag, hint: hint.clone(), on } }
 priv fn pick(key: str, label: str, picks: Vec<(str, str)>, now: str) -> Entry { Entry { key: key.clone(), label: label.clone(), kind: .Pick, picks: [Choice { label: p.0.clone(), value: p.1.clone() } for p in picks], chosen: [now.clone()] } }
+/// The choices of an entry with a few words beside each.
+priv fn noted(move e: Entry, notes: [str]) -> Entry { for i in 0..std.num.min(notes.len(), e.picks.len()) { e.picks[i].note = notes[i].clone() }; e }
 priv fn art(key: str, label: str, hint: str, needed: bool) -> Entry { Entry { key: key.clone(), label: label.clone(), kind: .File, hint: hint.clone(), needed } }
 priv fn heading(label: str) -> Entry { Entry { label: label.clone(), kind: .Head } }
 
@@ -206,13 +210,20 @@ const SLOW: [(str, str); 13] = [("Off", "0"), ("5 seconds", "5"), ("10 seconds",
 priv fn listed(all: [(str, str)]) -> Vec<(str, str)> { [(p.0.clone(), p.1.clone()) for p in all] }
 
 /// The devices there are, after the one the system uses by itself.
-priv fn device_picks(all: Vec<Choice>, now: str) -> Vec<(str, str)> {
+pub fn device_picks(all: Vec<Choice>, now: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = [("As the system has it", "")]
     for c in all { if c.value != "" { out.push((c.label.clone(), c.value.clone())) } }
     let known = now == ""
     for c in all { if c.value == now { known = true } }
     if !known { out.push(("$now (not there now)", now.clone())) }
     out
+}
+
+/// How the open form says the user wants to hear and be heard.
+pub fn App.ears_asked(a: App) -> Ears {
+    let f = a.form
+    let e = a.prefs.ears
+    Ears { input: f.pick("input"), output: f.pick("output"), camera: f.pick("camera"), in_gain: std.num.parse_u64(f.pick("in_gain")) ?? 100, out_gain: std.num.parse_u64(f.pick("out_gain")) ?? 100, gate: std.num.parse_u64(f.pick("gate")) ?? 0, treated: Treated.of(f.pick("treated")), noise: f.pick("noise"), echo: f.on("echo"), muted: e.muted, deaf: e.deaf, loud: e.loud.clone() }
 }
 
 /// The helper has named the devices: an open form offers them.
@@ -286,16 +297,18 @@ priv fn App.form_for(a: App, duty: Duty) -> Form {
         .Note { user } => Form { title: "Note about ${a.store.name_in(a.guild(), user)}", note: "Only you can see this.", said: "Noted", entries: [tall("note", "Note", a.notes.get_cloned(user) ?? "", 256)] }
         .Sound => {
             let e = a.prefs.ears
-            let steps: Vec<(str, str)> = [("$x %", "$x") for x in [10u64, 25, 40, 50, 60, 75, 90, 100]]
+            let steps: Vec<(str, str)> = [("$x %", "$x") for x in GAINS]
             let f = Form { title: "Sound and camera", note: "For calls and voice messages", yes: "Save", entries: [
                 pick("input", "Microphone", device_picks(a.devices.inputs, e.input), e.input)
                 pick("in_gain", "How loud others hear you", steps, "${e.in_gain}")
-                pick("gate", "Heard from", [("By itself", "0"), ("A whisper on", "15"), ("Quiet speech on", "35"), ("Normal speech on", "55"), ("Loud speech on", "75")], "${e.gate}")
+                noted(pick("treated", "Your voice", [("Voice isolation", "alone"), ("Studio", "bare"), ("Custom", "own")], e.treated.word()), ["only your voice", "all, untouched", "your own mix"])
+                Entry { after: "treated=own", ..noted(pick("noise", "Take the noise out", [("Strongly", "strong"), ("Gently", "gentle"), ("Not at all", "off")], e.noise), ["silent pauses", "some hiss stays", ""]) }
+                Entry { after: "treated=own", ..pick("gate", "Heard from", [("By itself", "0"), ("A whisper on", "15"), ("Quiet speech on", "35"), ("Normal speech on", "55"), ("Loud speech on", "75")], "${e.gate}") }
+                Entry { after: "treated=own", ..flag("echo", "Take the echo out", "What your speakers play is kept from going back", e.echo) }
+                Entry { key: "try", label: if a.call.state is .Off { "Try your microphone" } else { "Try your microphone  ·  the call does not hear it" }, kind: .Try }
                 pick("output", "Speakers", device_picks(a.devices.outputs, e.output), e.output)
                 pick("out_gain", "How loud you hear others", steps, "${e.out_gain}")
                 pick("camera", "Camera", device_picks(a.devices.cameras, e.camera), e.camera)
-                flag("clean", "Take the noise out", "Fans, keys and the street", e.clean)
-                flag("echo", "Take the echo out", "What your speakers play is kept from going back", e.echo)
             ] }
             f
         }
@@ -580,8 +593,7 @@ priv fn App.carry_out(mut a: App) -> str {
         .Nick { guild, user } => { b.str("nick", f.text("nick")); a.form_job(.Patch, "/guilds/$guild/members/${if user == a.store.me.id { "@me" } else { "$user" }}", b.done()) }
         .Note { user } => { a.notes.insert(user, f.text("note")); b.str("note", f.text("note")); a.form_job(.Put, "/users/@me/notes/$user", b.done()) }
         .Sound => {
-            let e = a.prefs.ears
-            a.prefs.ears = Ears { input: f.pick("input"), output: f.pick("output"), camera: f.pick("camera"), in_gain: std.num.parse_u64(f.pick("in_gain")) ?? 100, out_gain: std.num.parse_u64(f.pick("out_gain")) ?? 100, gate: std.num.parse_u64(f.pick("gate")) ?? 0, clean: f.on("clean"), echo: f.on("echo"), muted: e.muted, deaf: e.deaf, loud: e.loud.clone() }
+            a.prefs.ears = a.ears_asked()
             a.over = .None
             a.wish(.Save)
             a.gear_changed()

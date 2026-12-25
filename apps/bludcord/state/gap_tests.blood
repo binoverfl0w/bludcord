@@ -177,13 +177,43 @@ test "pictures fill the room they have" {
 
 test "the choice of devices survives a round trip" {
     let p = Prefs {}
-    p.ears = Ears { input: "a \"mic\"", camera: "/dev/video0", in_gain: 70, gate: 12, clean: false, muted: true }
+    p.ears = Ears { input: "a \"mic\"", camera: "/dev/video0", in_gain: 70, treated: .Own, gate: 12, noise: "gentle", muted: true }
     p.ears.loud.insert(42, 150)
     let q = prefs_of(prefs_json(p)).ears
-    assert q.input == "a \"mic\"" && q.camera == "/dev/video0" && q.in_gain == 70 && q.out_gain == 100 && q.gate == 12 && !q.clean && q.echo && q.muted && !q.deaf
+    assert q.input == "a \"mic\"" && q.camera == "/dev/video0" && q.in_gain == 70 && q.out_gain == 100 && q.treated is .Own && q.gate == 12 && q.noise == "gentle" && q.echo && q.muted && !q.deaf
     assert q.loud.get_cloned(42) == .Some(150)
     // Settings that name no loudness do not make one silent.
     assert prefs_of("{\"ears\":{\"input\":\"x\"}}").ears.in_gain == 100
+}
+
+priv fn ears_before(gate: u64, clean: bool, echo: bool) -> Ears { prefs_of("{\"ears\":{\"gate\":$gate,\"clean\":$clean,\"echo\":$echo}}").ears }
+
+test "how the voice is treated comes over from before there were names for it" {
+    assert ears_before(0, true, true).treated is .Alone
+    let bare = ears_before(0, false, true)
+    assert bare.treated is .Own && bare.noise == "off" && bare.echo
+    assert ears_before(35, true, true).treated is .Own && ears_before(0, true, false).treated is .Own
+    assert prefs_of("{}").ears.treated is .Alone && prefs_of("{\"ears\":{}}").ears.treated is .Alone
+}
+
+test "the helper is told what each way of treating the voice means" {
+    // What was chosen for one's own way does not count in the others.
+    let e = Ears { gate: 35, noise: "gentle", echo: false }
+    assert e.treatment() == "\"gate\":0,\"noise\":\"strong\",\"echo\":true,\"open\":false"
+    e.treated = .Bare
+    assert e.treatment() == "\"gate\":0,\"noise\":\"off\",\"echo\":false,\"open\":true"
+    e.treated = .Own
+    assert e.treatment() == "\"gate\":35,\"noise\":\"gentle\",\"echo\":false,\"open\":false"
+}
+
+priv fn seen(f: Form, key: str) -> bool { for i in 0..f.entries.len() { if f.entries[i].key == key { return f.shows(i) } }; false }
+
+test "how one's own way works is asked only of those who choose it" {
+    let a = App { signed: true, w: 1240.0, h: 800.0 }
+    a.open_form(.Sound)
+    assert seen(a.form, "treated") && !seen(a.form, "noise") && !seen(a.form, "gate") && !seen(a.form, "echo")
+    for i in 0..a.form.entries.len() { if a.form.entries[i].key == "treated" { a.form.entries[i].chosen = ["own"] } }
+    assert seen(a.form, "noise") && seen(a.form, "gate") && seen(a.form, "echo")
 }
 
 test "open choices begin at the chosen one, and their bar pulls them" {
@@ -210,6 +240,61 @@ test "open choices begin at the chosen one, and their bar pulls them" {
         a.arrange_form()
         assert a.slide_most[p] == 0.0 && a.slides[p] == 0.0
     }
+}
+
+test "another microphone and other speakers are taken in the middle of a call" {
+    let a = caller()
+    a.join(300)
+    up(mut a)
+    a.open_gear(false, 80.0, 700.0)
+    assert av_lines(a, "devices").len() == 1
+    let _ = a.heard_av(.Devices(Devices { inputs: [Choice { label: "Desk", value: "a" }, Choice { label: "Headset", value: "b" }], outputs: [Choice { label: "Headphones", value: "c" }] }))
+    // The open menu has them now, with what is used marked.
+    let .Menu { items, .. } = a.over else { assert false; return }
+    assert [i.label.clone() for i in items] == ["As the system has it", "Desk", "Headset", "Your voice", "How loud you are", "Sound and camera"]
+    assert items[0].icon is .Check && !(items[1].icon is .Check)
+    a.take_gear(.Device { out: false, id: "b" })
+    a.take_gear(.Device { out: true, id: "c" })
+    a.take_gear(.Treat(.Bare))
+    let l = av_lines(a, "input")
+    assert l[l.len() - 1].contains("\"device\":\"b\"") && l[l.len() - 1].contains("\"open\":true")
+    let o = av_lines(a, "output")
+    assert o[o.len() - 1].contains("\"device\":\"c\"")
+    // Another menu is left alone when the devices are named.
+    a.menu(10.0, 10.0, [Item { label: "Copy", icon: .Copy, deed: .Copy("x") }])
+    let _ = a.heard_av(.Devices(Devices {}))
+    let .Menu { items: same, .. } = a.over else { assert false; return }
+    assert same.len() == 1
+}
+
+test "the microphone is tried as the form says, and nothing of it stays" {
+    let a = caller()
+    a.open_form(.Sound)
+    for i in 0..a.form.entries.len() { if a.form.entries[i].key == "treated" { a.form.entries[i].chosen = ["bare"] } }
+    a.try_mic()
+    assert a.trial.at is .Speaks && a.heard_av(.Level(50.0)) && a.trial.loud == [0.5f32]
+    let l = av_lines(a, "input")
+    assert l[l.len() - 1].contains("\"noise\":\"off\"") && a.prefs.ears.treated is .Alone
+    a.try_mic()
+    let _ = a.heard_av(.Tried { over: false, heard: false })
+    assert a.trial.at is .Hears
+    // Once it is over, all is as it was kept.
+    let _ = a.heard_av(.Tried { over: true, heard: true })
+    let k = av_lines(a, "input")
+    assert a.trial.at is .None && !a.trial.mute && k[k.len() - 1].contains("\"noise\":\"strong\"")
+    // It ends with the form, and says when nothing was heard.
+    a.try_mic()
+    a.mind_trial()
+    assert a.trial.at is .Speaks
+    a.over = .None
+    a.mind_trial()
+    let t = av_lines(a, "try")
+    assert a.trial.at is .None && t[t.len() - 1].contains("stop")
+    assert !a.heard_av(.Tried { over: true, heard: true })
+    a.open_form(.Sound)
+    a.try_mic()
+    let _ = a.heard_av(.Tried { over: true, heard: false })
+    assert a.trial.mute
 }
 
 test "the look of a voice message" {

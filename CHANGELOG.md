@@ -6,6 +6,14 @@ What people who use bludcord will notice, newest first.
 
 - The others in a call are heard. bludcord told Discord that it wanted no pictures nobody looks at, and Discord took that
   for the voices as well and sent none.
+- How your voice is treated can be chosen, in **Sound and camera**: **Voice isolation** takes noise and echo out and is what
+  you have unless you say otherwise; **Studio** sends all as the microphone hears it; **Custom** lets you set each on your
+  own, and the noise can now be taken out gently too.
+- Taking the noise out makes a voice much less dull.
+- A quiet microphone, or a quiet voice, is no longer taken for silence.
+- In a call, the arrows beside the buttons for the microphone and for hearing (or the right button of the mouse on them) change
+  the microphone, the speakers, how loud they are and how your voice is treated.
+- **Try your microphone** in **Sound and camera**: speak, then hear yourself as others would. A call hears nothing of it.
 - The bar beside a list of choices, as for how loud you hear others, can be pulled, and the list opens where the chosen one is.
 
 ## 0.2.2

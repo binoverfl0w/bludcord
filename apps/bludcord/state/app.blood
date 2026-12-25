@@ -133,6 +133,10 @@ pub enum Deed {
     InCall(CallDo)
     /// How loud someone is, in percent.
     Loud { user: u64, to: u64 }
+    /// Another microphone, or other speakers where `out` is true, and how loud they are.
+    Device { out: bool, id: str }
+    Gain { out: bool, to: u64 }
+    Treat(Treated)
     /// Starts a voice message.
     Record { channel: u64 }
 }
@@ -237,6 +241,8 @@ pub enum Msg {
     Unfold { n: u64 }
     Pick { n: u64, value: str }
     PickQuery(str)
+    /// Begins to try the microphone, plays back what was said, or ends that.
+    TryMic
     Offer { n: u64, k: u64 }
     PickFile { n: u64 }
     Tall { n: u64, ev: ui.InputEvent }
@@ -259,7 +265,7 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Target { Channel(u64), Guild(u64), User(u64), Folder(u64), Add }
+pub enum Target { Channel(u64), Guild(u64), User(u64), Folder(u64), Add, Gear { out: bool } }
 
 /// Where a channel's list stands: at the newest message, or with the top of one message at a
 /// height, so nothing jumps when others are loaded above or grow.
@@ -484,6 +490,7 @@ pub struct App {
     pub tune: Tune = Tune {}
     pub reel: Reel = Reel {}
     pub rec: Recorder = Recorder {}
+    pub trial: Trial = Trial {}
     pub canvases: Vec<Canvas> = []
     pub clips: Vec<Clip> = []
     /// When the window was left.
@@ -685,6 +692,7 @@ pub fn App.arrange(mut a: App) needs { Meter } {
         a.caret_spot = .Some((a.main_x() + a.box_x() + a.box_in() + a.widths.of(before, COMPOSE, 0), 8.0 + a.log_top() + a.log_h + extra + 12.0 + (row - std.num.min(a.first_line(), row)).to_f32() * LINE))
     }
     if a.side_caret() is .Some(at) { a.caret_spot = .Some(at) }
+    a.mind_trial()
     a.arrange_form()
     a.rail = a.rail_marks()
     a.faces = a.faces_now()

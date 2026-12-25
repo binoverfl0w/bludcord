@@ -87,7 +87,8 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
   you may not use (they need Nitro, or a role) are shown faded, with the reason
 - stickers of every kind that move, Discord's own vector ones among them
 - calls: voice channels, stages, private and group calls, with camera, screen sharing (with its sound) both ways,
-  end-to-end encryption, the soundboard, noise and echo removal, and a loudness for each person
+  end-to-end encryption, the soundboard, a loudness for each person, and voice isolation, studio
+  sound or your own mix of noise and echo removal for your voice, which you can try out first
 - GIFs play by themselves while they are in sight; a picture is copied, saved or opened from the menu of its message
   or, once it is large, with a right click
 - videos, sounds and voice messages play in the window

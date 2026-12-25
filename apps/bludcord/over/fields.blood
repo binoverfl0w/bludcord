@@ -25,6 +25,7 @@ pub fn App.arrange_form(mut a: App) needs { Meter } {
         if kind is .Note { a.form.entries[i].lines = rows_of(mut a.widths, a.form.entries[i].label, 13.0, FIELD_W) }
         let h = match kind {
             .Line | .Swatch | .File => 22.0 + FIELD + 12.0 + if a.offers_shown(i) { std.num.min(a.form.entries[i].picks.len(), PICKS).to_f32() * PICK + 6.0 } else { 0.0 }
+            .Try => 22.0 + FIELD + 12.0
             .Tall => 22.0 + tall_h(a.form.entries[i]) + 12.0
             .Pick => 22.0 + FIELD + 12.0 + if a.form.open == .Some(i) { a.open_h(i) } else { 0.0 }
             .Flag => if a.form.entries[i].hint != "" { 52.0 } else { 40.0 }
@@ -228,6 +229,19 @@ priv fn draw_entry(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, y: f32) {
                 icon(mut v, "i", 0, if has { .File } else { .Plus }, 11.0, 11.0, 18.0, if has { s.foam } else { s.faint })
                 let t = cut(mut v, if has { file_name(e.text) } else { e.hint }, 13.5, 0, FIELD_W - 60.0)
                 tell_line(mut v, a, t, 38.0, 0.0, FIELD_W - 50.0, FIELD, Pen { size: 13.5, color: if has { s.text } else { s.faint } })
+            }
+        }
+        .Try => {
+            let t = a.trial
+            put(mut v, "try", i, x, fy, FIELD_W, FIELD, s.well(t.at is .Speaks)) { mut v =>
+                let room = FIELD_W - 118.0
+                if t.at is .Speaks && t.loud.len() > 0 { loud_bars(mut v, s, t.loud, 12.0, FIELD * 0.5, room - 12.0, 24.0) }
+                else {
+                    let line = match t.at { .Speaks => "Say something…", .Hears => "This is how others hear you", .None => if t.mute { "Nothing came through" } else { "Speak, then hear yourself" } }
+                    let shown = cut(mut v, line, 13.0, 0, room - 16.0)
+                    tell_line(mut v, a, shown, 12.0, 0.0, room - 12.0, FIELD, Pen { size: 13.0, color: if t.mute { s.gold } else if t.at is .None { s.faint } else { s.text } })
+                }
+                word_button(mut v, s, "go", 0, match t.at { .None => "Try it", .Speaks => "Hear it", .Hears => "Stop" }, FIELD_W - 106.0, 4.0, 102.0, FIELD - 8.0, if t.at is .None { s.raise } else { s.iris }, if t.at is .None { s.text } else { s.back }, .TryMic)
             }
         }
         .Tall => draw_tall(a, s, mut v, i, e, x, fy)

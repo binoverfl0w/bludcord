@@ -365,6 +365,64 @@ def ring():
     """, told).go(during)
 
 
+def trial():
+    """The microphone is tried in the middle of a call, and then another one is taken from the card of the call."""
+    def told(r, op, d):
+        if op == 4:
+            r.let_in(d)
+
+    def during(r):
+        until(lambda: r.said(2))
+        time.sleep(0.7)
+        r.place(ANA)
+        a = r.ana()
+        g = good(lambda: av.hears(a, 440))
+        r.check("is heard", g is True, g)
+        a.mark()
+        r.check("the call does not hear the trial", until(lambda: a.all(on="talk", user=ME, **{"is": False}), 12))
+        g = good(lambda: av.hears(a, seconds=0.5))
+        r.check("nothing of it", g is True, g)
+        back = lambda: tone(r.own_sound(24000), 440)[0]
+        r.check("is played back", until(lambda: back() > 0.3, 10), back())
+        r.check("not to the call", not a.all(on="talk", user=ME, **{"is": True}), a.all(on="talk"))
+        r.check("the call hears one again afterwards", until(lambda: a.all(on="talk", user=ME, **{"is": True}), 10))
+        g = good(lambda: av.hears(a, 440, seconds=0.5))
+        r.check("as before", g is True, g)
+        a.mark()
+        r.check("another microphone is taken at once", until(lambda: a.all(on="talk", user=ME, **{"is": False}), 12))
+        r.check("and kept", until(lambda: json.load(open(f"{r.home}/config/bludcord/prefs.json"))["ears"]["input"] == "", 3))
+
+    return Run("trial", """
+        wait 1200
+        click 40 105
+        wait 1200
+        right 160 180
+        wait 200
+        pick Join the call
+        wait 4500
+        click 125 705
+        wait 400
+        shot 1.png
+        pick Sound and camera
+        wait 400
+        click 770 402
+        wait 2500
+        shot 2.png
+        click 770 402
+        wait 1200
+        shot 3.png
+        wait 5000
+        shot 4.png
+        key esc
+        wait 1500
+        click 125 705
+        wait 400
+        pick As the system
+        wait 2500
+        shot 5.png
+    """, told, ears={"treated": "bare"}).go(during)
+
+
 def media():
     """A voice message and a film play in the window; one's own voice message is recorded and sent."""
     def during(r):
@@ -405,7 +463,7 @@ def media():
     """, media=av.MEDIA).go(during)
 
 
-runs = {"voice": voice, "screens": screens, "ring": ring, "media": media}
+runs = {"voice": voice, "screens": screens, "ring": ring, "trial": trial, "media": media}
 
 if __name__ == "__main__":
     av.FOLDER = work.name
