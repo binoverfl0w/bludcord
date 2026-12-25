@@ -2454,6 +2454,11 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
     return s ? toggle_fullscreen_shell(s) : 0uLL;
 }
 
+uint64_t blood_ui_is_fullscreen(uint64_t host) {
+    BORROW_SHELL(s, host);
+    return s && s->fullscreen ? 1uLL : 0uLL;
+}
+
 // 9. blood_ui_post_event
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
     BORROW_SHELL(s, host);

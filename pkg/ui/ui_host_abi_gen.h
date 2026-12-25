@@ -126,6 +126,7 @@ extern uint64_t blood_ui_set_min_size(uint64_t host, float min_w_pt, float min_h
 extern uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind);
 extern uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects_ptr, uint64_t rects_len, uint64_t blocking_len);
 extern uint64_t blood_ui_toggle_fullscreen(uint64_t host);
+extern uint64_t blood_ui_is_fullscreen(uint64_t host);
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 extern uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_ptr, uint64_t ev_len);
 extern uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait_ms, HostEvent *ev_ptr, uint64_t ev_len, UiLiveEventFn on_live, uint64_t ctx);
