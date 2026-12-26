@@ -139,7 +139,7 @@ else speaks meanwhile. The bell says whether they are pinged. Escape closes the 
 | Ctrl+K | go to a server, channel or person |
 | Ctrl+F | search |
 | Ctrl+G, Ctrl+S, Ctrl+E | GIFs, stickers, emoji; what you looked for in one goes along to the next |
-| Shift+click | in there: take one and keep it open for more; Enter then sends |
+| Shift+click | in there: take one and keep it open for more; Enter then sends (a GIF or a sticker goes at once) |
 | Ctrl+L | put the list of channels away, or back |
 | Alt+Up, Alt+Down | next channel; with Shift, the next unread one |
 | Up | edit your last message |

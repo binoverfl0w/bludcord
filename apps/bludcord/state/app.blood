@@ -115,7 +115,7 @@ pub enum Deed {
     Files
     Slash
     SendSticker(Sticker)
-    SendGif { channel: u64, url: str, q: str }
+    TakeGif { channel: u64, gif: Gif, q: str }
     FindGif(str)
     Tray(Tray)
     Sound { channel: u64, id: u64, guild: u64 }
@@ -215,6 +215,7 @@ pub enum Msg {
     Knock(Knock)
     Attach
     Detach { n: u64 }
+    Ungif
     Unreply
     TogglePing
     Send
@@ -324,6 +325,10 @@ pub struct Slot {
 
 /// What was being written in a channel, and what the names in it stand for.
 pub struct Draft { pub text: str = "", pub stands: Vec<(str, str)> = [] }
+
+/// A GIF of the search that goes along with what is being written; `tall` for each point of its width.
+@derive(Eq, Show)
+pub struct Gif { pub url: str, pub name: str = "", pub pic: Option<Pic> = .None, pub tall: f32 = 1.0 }
 
 /// A message as it was sent, to send it again as it was if it does not arrive.
 pub struct Outgoing { channel: u64, wire: str, reply: Option<Quote> = .None, files: Vec<str> = [], ping: bool = true, veils: Vec<str> = [], sticker: Option<Sticker> = .None, spoken: Option<(str, f32, str)> = .None }
@@ -465,6 +470,7 @@ pub struct App {
     pub reply_ping: bool = true
     pub editing: u64 = 0
     pub files: Vec<str> = []
+    pub gif: Option<Gif> = .None
     /// What stands in the box for a mention or an emoji, and what is sent for it.
     pub stands: Vec<(str, str)> = []
     pub hints: Vec<Hint> = []
@@ -682,8 +688,8 @@ pub const COMPOSE: f32 = 14.5
 
 pub fn App.box_w(a: App) -> f32 { a.log_w - a.box_x() * 2.0 - a.box_in() - a.tools_w() }
 
-/// What stands above the text in the box for writing: what is answered, and files.
-pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 { 34.0 } else { 0.0 }) + if a.files.len() > 0 { 50.0 } else { 0.0 } }
+/// What stands above the text in the box for writing: what is answered, files, and a GIF.
+pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 { 34.0 } else { 0.0 }) + (if a.files.len() > 0 { 50.0 } else { 0.0 }) + if a.gif is .Some(_) { GIF_H } else { 0.0 } }
 
 // ---- arranging ----
 
@@ -1117,6 +1123,7 @@ pub fn App.enter(mut a: App, channel: u64) {
         a.shown.clear()
         a.reply_to = 0
         a.files.clear()
+        a.gif = .None
         a.veils.clear()
         a.hints.clear()
     }

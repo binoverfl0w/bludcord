@@ -77,6 +77,8 @@ pub fn App.want_around(mut a: App) {
 
 priv fn gather(a: App, mut n: Needs) {
     n.user(a, a.store.me.id)
+    if a.gif is .Some(r) { if r.pic is .Some(p) { n.pics.push(p.clone()) } }
+    if a.chain.desk.gif is .Some(r) { if r.pic is .Some(p) { n.pics.push(p.clone()) } }
     if a.on_react.message != 0 {
         n.pics.push(emoji_pic(a.on_react.emoji, REACT_PIC, n.g))
         if a.reactors.get_view(react_key(a.on_react.message, a.on_react.emoji)) is .Some(r) { for id in r.ids { n.text(a.store.name_in(a.place, id)) } }

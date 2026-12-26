@@ -400,13 +400,23 @@ def main():
             pick Send
             wait 700
             shot 2.png
+            more message number 119
+            wait 300
+            pick Reply
+            wait 300
             click 850 748
             wait 500
             type cat
             wait 900
             shot 3.png
             pick a cat
+            wait 400
+            type look at this
+            wait 200
+            shot 3b.png
+            key enter
             wait 700
+            shot 3c.png
             click 886 748
             wait 600
             pick Wave
@@ -837,7 +847,7 @@ def main():
         sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages")]
         polls = [b["poll"] for b in sent if b.get("poll")]
         check("plays: asks a poll", len(polls) == 1 and polls[0]["question"]["text"] == "Tea or coffee?" and [a["poll_media"]["text"] for a in polls[0]["answers"]] == ["Tea", "Coffee"], sent)
-        check("plays: finds and sends a GIF", any(b.get("content") == "https://tenor.com/view/a-cat-1" for b in sent) and any("q=cat" in l["query"] for l in c.rest("GET", "/gifs/search")), sent)
+        check("plays: finds a GIF and sends it with words, as an answer", any(b.get("content") == "look at this\nhttps://tenor.com/view/a-cat-1" and b.get("message_reference") for b in sent) and any("q=cat" in l["query"] for l in c.rest("GET", "/gifs/search")), sent)
         check("plays: sends a sticker", any(b.get("sticker_ids") == ["801"] for b in sent), sent)
         on = [l["body"] for l in c.rest("POST", "/channels/3001/messages")]
         check("plays: forwards", len(on) == 1 and on[0]["message_reference"]["type"] == 1 and on[0]["message_reference"]["channel_id"] == "2001", on)

@@ -163,3 +163,98 @@ test "suggestions while typing offer only what can be used" {
         assert names.contains(":own:") && !names.contains(":own_shut:") && !names.contains(":own_moves:")
     }
 }
+
+/// The GIFs as if the search had just found one, and Ana's message to answer.
+priv fn gif_user() -> App needs { Meter } {
+    let a = tray_user()
+    a.store.fill(201, .Latest, [Message { id: id_at(NOW) - 9, channel: 201, guild: 100, author: User { id: 2, name: "ana" }, text: "well?", at: NOW }], 50)
+    let _ = a.update(.Tray(.Gifs))
+    found_cat(mut a)
+    a
+}
+priv fn found_cat(mut a: App) {
+    a.shelf.rows = [Slip { label: "a cat", deed: .Some(.TakeGif { channel: 201, gif: Gif { url: "https://tenor.com/view/a-cat-1", name: "a cat" }, q: "cat" }) }]
+}
+priv fn posted(a: App) -> Vec<str> { let out: Vec<str> = []; for w in a.wishes { if w is .Mail(j) { if j.path == "/channels/201/messages" { out.push(j.body.clone()) } } }; out }
+
+test "a GIF waits for words, and goes with them as the answer" {
+    provide { Meter.Fixed } {
+        let a = gif_user()
+        let to = id_at(NOW) - 9
+        a.reply_to = to
+        let low = a.compose_more()
+        let _ = a.update(.Slip { n: 0 })
+        assert a.over is .None && a.gif is .Some(_) && a.reply_to == to && posted(a).len() == 0
+        assert a.compose_more() == low + GIF_H
+        a.edit = Edit.of("look")
+        let _ = a.update(.Send)
+        let sent = posted(a)
+        assert sent.len() == 1 && sent[0].contains("\"content\":\"look\\nhttps://tenor.com/view/a-cat-1\"")
+        assert sent[0].contains("\"message_reference\":{\"message_id\":\"$to\"}") && sent[0].contains("\"replied_user\":true")
+        assert a.gif is .None && a.reply_to == 0 && a.edit.text == ""
+        // Without any words it is only the GIF.
+        let _ = a.update(.Tray(.Gifs))
+        found_cat(mut a)
+        let _ = a.update(.Slip { n: 0 })
+        let _ = a.update(.Send)
+        assert posted(a).len() == 2 && posted(a)[1].contains("\"content\":\"https://tenor.com/view/a-cat-1\"") && !posted(a)[1].contains("message_reference")
+    }
+}
+
+test "a GIF that waits can be put away, and does not follow into another channel" {
+    provide { Meter.Fixed } {
+        let a = gif_user()
+        a.reply_to = id_at(NOW) - 9
+        let _ = a.update(.Slip { n: 0 })
+        // Escape takes back the last step first.
+        let _ = a.update(.Close)
+        assert a.gif is .None && a.reply_to != 0
+        let _ = a.update(.Send)
+        assert posted(a).len() == 0
+        let _ = a.update(.Tray(.Gifs))
+        found_cat(mut a)
+        let _ = a.update(.Slip { n: 0 })
+        a.enter(300)
+        assert a.gif is .None && posted(a).len() == 0
+    }
+}
+
+test "with Shift a GIF goes at once, with what is written, and the tray stays" {
+    provide { Meter.Fixed } {
+        let a = gif_user()
+        a.edit = Edit.of("this")
+        let _ = a.update(.SlipMore { n: 0 })
+        assert a.tray_now() == .Some(.Gifs) && a.gif is .None && a.edit.text == ""
+        assert posted(a).len() == 1 && posted(a)[0].contains("this\\nhttps://tenor.com/view/a-cat-1")
+    }
+}
+
+test "words, a GIF and Discord's limit" {
+    let g: Option<Gif> = .Some(Gif { url: "u" })
+    assert with_gif("a", g) == "a\nu" && with_gif("", g) == "u" && with_gif("a", .None) == "a" && with_gif("@silent", g) == "@silent u"
+    provide { Meter.Fixed } {
+        let a = gif_user()
+        let _ = a.update(.Slip { n: 0 })
+        a.edit = Edit.of("a".repeat(1_990))
+        let _ = a.update(.Send)
+        // Nothing of it is lost.
+        assert posted(a).len() == 0 && a.gif is .Some(_) && a.edit.text.len() == 1_990
+    }
+}
+
+test "a sticker answers too, and so does its second try" {
+    provide { Meter.Fixed } {
+        let a = tray_user()
+        let to = id_at(NOW) - 9
+        a.store.fill(201, .Latest, [Message { id: to, channel: 201, guild: 100, author: User { id: 2, name: "ana" }, text: "well?", at: NOW }], 50)
+        a.reply_to = to
+        a.reply_ping = false
+        a.deed(.SendSticker(Sticker { id: 11, name: "own sticker", format: 1 }))
+        assert posted(a).len() == 1 && posted(a)[0].contains("\"message_reference\":{\"message_id\":\"$to\"}") && posted(a)[0].contains("\"replied_user\":false")
+        assert a.reply_to == 0 && a.reply_ping
+        let id: u64 = 0
+        a.unsent.for_each { k, _ => id = k }
+        let _ = a.update(.Act { id, act: .Retry })
+        assert posted(a).len() == 2 && posted(a)[1].contains("\"message_id\":\"$to\"") && posted(a)[1].contains("\"replied_user\":false")
+    }
+}

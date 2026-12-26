@@ -224,3 +224,24 @@ test "the banner scrolls away with the channels, and a low window does without" 
         assert a.banner() is .None
     }
 }
+
+test "a GIF taken beside the messages waits there and answers there" {
+    provide { Meter.Fixed } {
+        let a = in_vein()
+        a.open_chain(vein(a, 1).id)
+        a.arrange()
+        let to = a.chain_target()
+        let room = a.chain_room()
+        a.deed(.TakeGif { channel: a.open, gif: Gif { url: "https://tenor.com/view/a-cat-1", name: "a cat" }, q: "" })
+        assert a.gif is .None && a.chain.desk.gif is .Some(_) && a.chain.answer == to && a.chain.kept && a.chain_room() < room
+        a.pasted("this")
+        let _ = a.side_do(.Send)
+        let sent = mails(a)
+        assert sent.len() == 1 && sent[0].contains("this\\nhttps://tenor.com/view/a-cat-1") && sent[0].contains("\"message_id\":\"$to\"")
+        assert a.chain.desk.gif is .None && a.chain.answer == 0 && !a.side
+        // Put away, it leaves nothing behind.
+        a.deed(.TakeGif { channel: a.open, gif: Gif { url: "https://tenor.com/view/a-cat-1" }, q: "" })
+        let _ = a.side_do(.Ungif)
+        assert a.chain.desk.gif is .None && a.chain.answer == 0
+    }
+}
