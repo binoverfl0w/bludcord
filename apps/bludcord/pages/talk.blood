@@ -263,16 +263,17 @@ pub fn draw_compose(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
         let top: f32 = 0.0
         if a.reply_to != 0 || a.editing != 0 { draw_answer(a, s, mut v, w); top += 34.0 }
         if a.files.len() > 0 { draw_files(a, s, mut v, a.files, a.veils, false, top, w); top += 50.0 }
+        if a.gif is .Some(g) { draw_gif(a, s, mut v, g, false, top, w); top += GIF_H }
         let low = top + a.box_h - 41.0
         knob(mut v, s, "attach", .Plus, if s.office { w - 90.0 } else { 7.0 }, low, 36.0, false, "", .Plus)
         if s.office {
             plate(mut v, w - 49.0, low + 8.0, 1.0, 20.0, 0.0, hue(0xd1d1d1))
             if a.box_on { plate(mut v, 0.0, a.box_h + extra - 2.0, w, 2.0, 0.0, s.iris) }
         }
-        let hint = if c.kind is .Forum { if a.posting { "Posting…" } else { "New post: its title, then Shift+Enter and the rest" } } else if s.office { "Type a message" } else if a.guild() == 0 || c.kind is .Thread { "Message ${a.store.title(a.open)}" } else { "Message #${a.store.title(a.open)}" }
+        let hint = if a.gif is .Some(_) && a.editing == 0 { WITH_GIF } else if c.kind is .Forum { if a.posting { "Posting…" } else { "New post: its title, then Shift+Enter and the rest" } } else if s.office { "Type a message" } else if a.guild() == 0 || c.kind is .Thread { "Message ${a.store.title(a.open)}" } else { "Message #${a.store.title(a.open)}" }
         draw_box(a, s, mut v, a.edit, a.lines, a.stands, a.box_on, false, a.box_in(), top, a.box_w() + 8.0, a.box_h, hint)
         draw_tools(a, s, mut v, w, low)
-        let ready = std.text.trim(a.edit.text) != "" || a.files.len() > 0
+        let ready = std.text.trim(a.edit.text) != "" || a.laden()
         tap(mut v, "send", 0, w - 43.0, low, 36.0, 36.0, ui.Style { radius: 11.0, bg: .Some(if ready && !s.office { s.iris } else { ui.Color.clear() }), hover_bg: .Some(if s.office { s.fade(s.text, 0.05) } else if ready { mix(s.iris, s.text, 0.2) } else { ui.Color.clear() }) }, .Send) { mut v => icon(mut v, "i", 0, if a.editing != 0 { .Check } else { .Send }, 8.5, 8.0, 20.0, if s.office { if ready { s.iris } else { s.faint } } else if ready { s.back } else { s.fade(s.faint, 0.6) }) }
     }
 }
@@ -402,6 +403,20 @@ pub fn draw_files(a: App, s: Skin, mut v: ui.View<Msg>, files: Vec<str>, veils: 
         }
         x += k + 8.0
     }
+}
+
+/// How much room the GIF that goes along takes above the text.
+pub const GIF_H: f32 = 88.0
+pub const WITH_GIF: str = "Say something with it, or just send it"
+
+pub fn draw_gif(a: App, s: Skin, mut v: ui.View<Msg>, g: Gif, side: bool, y: f32, w: f32) {
+    let h: f32 = 70.0
+    let gw = std.num.min(std.num.max(h / std.num.max(g.tall, 0.1), 36.0), 190.0)
+    put(mut v, "gif", 0, 12.0, y + 11.0, gw, h, ui.Style { radius: 8.0, bg: .Some(s.raise), clip_children: true }) { mut v => if g.pic is .Some(p) { let _ = picture(mut v, a, "p", 0, p, 0.0, 0.0, gw, h, 8.0) } }
+    let x = gw + 24.0
+    let name = cut(mut v, if g.name != "" { g.name.clone() } else { "GIF" }, 13.0, ui.FACE_MEDIUM, w - x - 52.0)
+    tell_line(mut v, a, name, x, y + 11.0, w - x - 44.0, h, Pen { size: 13.0, face: ui.FACE_MEDIUM, color: s.dim })
+    knob(mut v, s, "ungif", .Cross, w - 40.0, y + 7.0, 28.0, false, "", if side { .Side(.Ungif) } else { .Ungif })
 }
 
 priv fn draw_typists(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {

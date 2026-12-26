@@ -310,6 +310,7 @@ priv fn draw_channels(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
     let y = 8.0 + a.side_lead()
     let n: u64 = 0
     draw_banner(a, s, mut v)
+    draw_versions(a, s, mut v, y - a.versions_h())
     for l in a.list {
         let lh = line_h(l)
         if y + lh > up && y < up + h {

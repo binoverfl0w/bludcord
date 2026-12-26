@@ -65,6 +65,7 @@ pub fn App.hear(mut a: App, move n: News) {
         .Renewed { old, new } => if a.signed && a.token == old { a.token = new.clone(); a.wish(.Renew(new)) }
         .Note { text, bad } => a.say(text, bad)
         .Release(version) => a.heard_release(version)
+        .Versions(all) => a.heard_versions(all)
         .Av(x) => { let _ = a.heard_av(x) }
         .Dropped { paths } => {
             a.dragging = false
@@ -140,6 +141,7 @@ pub fn App.sign_out(mut a: App, forget: bool) {
     a.emoji_locks.clear()
     a.posts.clear()
     a.files.clear()
+    a.gif = .None
     a.veils.clear()
     a.form = Form {}
     a.shelf = Shelf {}
@@ -397,6 +399,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             if a.over is .Shelf && a.shelf.due != 0 && now >= a.shelf.due { a.ask_stock() }
             a.call_tick()
             a.seek_release()
+            a.seek_versions()
             a.toasts.retain { t => t.until > now }; a.shed(); a.store.tidy(a.open)
         }
         .Pet(what) => a.pet.touch(what)
@@ -496,6 +499,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Knock(on) => { a.door = match on { .Phone => DoorState.Opening, .Page => DoorState.Page(""), .Leave => DoorState.Closed }; a.wish(.Knock(on)) }
         .Attach => a.wish(.PickFiles)
         .Detach { n } => { let _ = (try a.files.remove(n)).ok() }
+        .Ungif => { a.gif = .None; a.wish(.FocusBox) }
         .Unreply => { a.chain.last = false; if a.editing != 0 { a.stop_edit() }; a.reply_to = 0; a.wish(.FocusBox) }
         .TogglePing => a.reply_ping = !a.reply_ping
         .Send => { a.chain.last = false; if a.tray_now() is .Some(_) { a.over = .None }; a.send(); a.wish(.FocusBox) }
@@ -520,6 +524,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Accept { user } => a.wish(.Ask(Job { tag: .Do("The request could not be accepted"), verb: .Put, path: "/users/@me/relationships/$user" }))
         .Browse(url) => a.browse(url)
         .PassRelease { look } => a.pass_release(look)
+        .Versions { x, y } => a.show_versions(x, y)
         .Toastless { n } => { let _ = (try a.toasts.remove(n)).ok() }
         .Stop => quit = true
     }
@@ -538,6 +543,7 @@ priv fn App.close_top(mut a: App) {
     if a.hints.len() > 0 { if a.edit.hint() is .Some(h) { a.hint_off = "${h.1}" }; a.hints.clear(); return }
     if a.grab is .Some(_) { a.grab = .None; return }
     if a.editing != 0 { a.stop_edit(); return }
+    if a.gif is .Some(_) { a.gif = .None; return }
     if a.reply_to != 0 { a.reply_to = 0; return }
     if a.panel is .Pins | .Find { a.panel = .People; a.wish(.FocusBox); return }
     if a.panel is .Chain { a.close_from_keys(); return }
@@ -752,7 +758,7 @@ pub fn App.act(mut a: App, id: u64, act: Act) {
             a.chain_drop(id)
             a.chain.apart = apart
             a.veils = was.veils.clone()
-            if was.sticker is .Some(k) { a.post_sticker(k) } else if was.spoken is .Some(x) { a.post_voice(was.channel, x.0, x.1, x.2) } else { a.post(was.wire, was.reply, was.files, was.ping) }
+            if was.sticker is .Some(k) { a.post_sticker(k, was.reply, was.ping) } else if was.spoken is .Some(x) { a.post_voice(was.channel, x.0, x.1, x.2) } else { a.post(was.wire, was.reply, was.files, was.ping) }
             a.veils.clear()
             a.chain.apart = false
         }
@@ -1061,7 +1067,7 @@ pub fn App.send(mut a: App) {
     if a.open == 0 { return }
     if a.side { a.send_beside(text); return }
     // A command on its own that matches one is run, not written.
-    if text.starts_with("/") && a.editing == 0 && a.files.len() == 0 && a.hint_commands() {
+    if text.starts_with("/") && a.editing == 0 && !a.laden() && a.hint_commands() {
         let h = a.hints[a.hint_at].clone()
         if "/${h.path}" == text { a.start_command(h.run, h.path); return }
         a.hints.clear()
@@ -1078,26 +1084,43 @@ pub fn App.send(mut a: App) {
         let _ = a.store.touch(a.open, id) { mut m => m.text = wire.clone(); m.edited = true }
         return
     }
-    if text == "" && a.files.len() == 0 { return }
+    if text == "" && !a.laden() { return }
     if !a.store.can_send(a.open) { a.fail("Writing here is not allowed"); return }
-    let wire = a.wired(text)
+    let wire = with_gif(a.wired(text), a.gif)
     if wire.len() > 2_000 && char_count(wire) > 2_000 { a.fail("Too long by ${char_count(wire) - 2_000} characters: Discord takes 2000"); return }
     if a.is_forum() { a.start_post(wire); return }
-    let reply: Option<Quote> = if a.reply_to != 0 { let m = a.find_message(a.reply_to); .Some(Quote { id: m.id, author: m.author.clone(), text: m.text.clone() }) } else { .None }
+    let (reply, ping) = a.take_answer()
     let files = a.files.clone()
     a.files.clear()
+    a.gif = .None
     a.edit = Edit {}
     a.hints.clear()
-    a.reply_to = 0
     a.typed_at = 0
     a.stands.clear()
     let _ = a.drafts.remove(a.open)
     a.mark = 0
-    let ping = a.reply_ping
-    a.reply_ping = true
     a.post(wire, reply, files, ping)
     a.veils.clear()
     a.to_bottom()
+}
+
+/// Whether something goes along with the words, or without any.
+pub fn App.laden(a: App) -> bool { a.files.len() > 0 || a.gif is .Some(_) }
+
+/// A GIF is sent as its page's address, on a line of its own under the words.
+pub fn with_gif(wire: str, gif: Option<Gif>) -> str {
+    let .Some(g) = gif else { return wire.clone() }
+    if wire == "" { g.url.clone() } else if wire == "@silent" { "@silent ${g.url}" } else { "$wire\n${g.url}" }
+}
+
+/// What the next message answers and whether that rings, for the box that is written in. It is answered once.
+pub fn App.take_answer(mut a: App) -> (Option<Quote>, bool) {
+    let to = if a.side { a.chain_target() } else { a.reply_to }
+    let ping = if a.side { a.chain.ping } else { a.reply_ping }
+    if a.side { a.chain.answer = 0; a.chain.kept = false; a.chain.stick = true } else { a.reply_to = 0; a.reply_ping = true }
+    if to == 0 { return (.None, ping) }
+    let m = a.find_message(to)
+    (.Some(Quote { id: m.id, author: m.author.clone(), text: m.text.clone() }), ping)
 }
 
 /// A forum's post: the first line names it, the rest is its first message.
@@ -1147,14 +1170,26 @@ pub fn App.send_off(mut a: App, move note: Message, move body: str, move out: Ou
     a.unsent.insert(id, move out)
 }
 
-/// Sends a sticker by itself.
-pub fn App.post_sticker(mut a: App, k: Sticker) {
+/// Sends a sticker by itself, as an answer if something is being answered.
+priv fn App.send_sticker(mut a: App, k: Sticker) {
+    let aside = a.go_beside()
+    let (reply, ping) = a.take_answer()
+    if aside && reply is .None { a.fail("There is nothing left here to answer") } else { a.post_sticker(k, reply, ping) }
+    if aside { a.leave_side() } else { a.to_bottom() }
+}
+
+/// How Discord wants to be told what a message answers.
+priv fn answer_json(reply: Option<Quote>, ping: bool) -> str {
+    let to = if reply is .Some(q) { ",\"message_reference\":{\"message_id\":\"${q.id}\"}" } else { "" }
+    ",\"allowed_mentions\":{\"parse\":[\"users\",\"roles\",\"everyone\"],\"replied_user\":$ping}$to"
+}
+
+pub fn App.post_sticker(mut a: App, k: Sticker, reply: Option<Quote>, ping: bool) {
     if a.open == 0 || !a.store.can_send(a.open) { return }
     a.used_sticker(k)
     let id = a.nonce()
-    a.send_off(Message { id, channel: a.open, guild: a.guild(), author: a.store.me.clone(), at: a.now, stickers: [k.clone()], nonce: "$id", delivery: .Sending },
-        "{\"content\":\"\",\"nonce\":\"$id\",\"tts\":false,\"sticker_ids\":[\"${k.id}\"]}", Outgoing { channel: a.open, wire: "", sticker: .Some(k.clone()) })
-    a.to_bottom()
+    a.send_off(Message { id, channel: a.open, guild: a.guild(), author: a.store.me.clone(), at: a.now, kind: if reply is .Some(_) { 19 } else { 0 }, reply: reply.clone(), stickers: [k.clone()], nonce: "$id", delivery: .Sending },
+        "{\"content\":\"\",\"nonce\":\"$id\",\"tts\":false,\"sticker_ids\":[\"${k.id}\"]${answer_json(reply, ping)}}", Outgoing { channel: a.open, wire: "", reply: reply.clone(), ping, sticker: .Some(k.clone()) })
 }
 
 pub fn char_count(s: str) -> u64 {
@@ -1173,9 +1208,8 @@ pub fn App.post(mut a: App, wire: str, reply: Option<Quote>, files: Vec<str>, pi
     if said == "" && files.len() == 0 { return }
     let shown = if files.len() == 0 { said.clone() } else { "$said${if said != "" { "\n" } else { "" }}-# ${std.text.join([unmarked(file_name(f)) for f in files], ", ")}" }
     let note = Message { id, channel: a.open, guild, author: a.store.me.clone(), text: shown, at: a.now, kind: if reply is .Some(_) { 19 } else { 0 }, reply: reply.clone(), nonce: "$id", delivery: .Sending }
-    let ref_to = if reply is .Some(q) { ",\"message_reference\":{\"message_id\":\"${q.id}\"}" } else { "" }
     let names = files_json(files, a.veils)
-    let body = "{\"content\":${quoted(said)},\"nonce\":\"$id\",\"tts\":false,\"flags\":${if still { FLAG_SILENT } else { 0 }},\"allowed_mentions\":{\"parse\":[\"users\",\"roles\",\"everyone\"],\"replied_user\":$ping}$ref_to$names}"
+    let body = "{\"content\":${quoted(said)},\"nonce\":\"$id\",\"tts\":false,\"flags\":${if still { FLAG_SILENT } else { 0 }}${answer_json(reply, ping)}$names}"
     a.send_off(move note, move body, Outgoing { channel: a.open, wire: wire.clone(), reply: reply.clone(), files: files.clone(), ping, veils: a.veils.clone() })
 }
 
@@ -1522,13 +1556,15 @@ pub fn App.deed(mut a: App, d: Deed) {
         .Enter { channel } => a.enter(channel)
         .Files => a.wish(.PickFiles)
         .Slash => { a.edit = Edit.of("/"); a.suggest(); a.wish(.FocusBox) }
-        .SendSticker(k) => a.post_sticker(k)
-        .SendGif { channel, url, q } => {
-            if channel != a.open || url == "" { return }
-            a.post(url, .None, [], true)
-            a.to_bottom()
+        .SendSticker(k) => a.send_sticker(k)
+        .TakeGif { channel, gif, q } => {
+            if channel != a.open || gif.url == "" { return }
+            let aside = a.go_beside()
+            a.gif = .Some(gif.clone())
+            if aside { a.leave_side(); a.settle_answer(true) }
+            a.wish(.FocusBox)
             // As Discord's own clients do, so that its search gets better.
-            a.wish(.Ask(Job { tag: .Hush, verb: .Post, path: "/gifs/select", body: "{\"id\":${quoted(last_word(url))},\"q\":${quoted(q)}}" }))
+            a.wish(.Ask(Job { tag: .Hush, verb: .Post, path: "/gifs/select", body: "{\"id\":${quoted(last_word(gif.url))},\"q\":${quoted(q)}}" }))
         }
         .Tray(t) => a.open_tray(t)
         .FindGif(q) => { a.over = .Shelf; a.shelf.query = q.clone(); a.slides[Pane.Shelf.ix()] = 0.0; a.ask_stock(); a.wish(.FocusField) }

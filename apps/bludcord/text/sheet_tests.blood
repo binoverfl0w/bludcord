@@ -63,6 +63,16 @@ test "the preview of a hidden link is hidden with it" {
     for w in open.words { assert w.veil == 0 }
 }
 
+test "the address of a GIF under words is not shown, as the GIF is" {
+    let url = "https://tenor.com/view/a-cat-1"
+    let film = Embed { kind: "gifv", url: url.clone(), video: "https://media.tenor.com/a/cat.mp4", thumb: .Some(Picture { url: "https://media.tenor.com/a/cat.png", w: 320, h: 200 }) }
+    let m = Message { id: 9, channel: 201, guild: 100, author: User { id: 2, name: "ana" }, text: "look\n$url", at: 1767323045678, embeds: [film.clone()] }
+    let shown = std.text.join(words(message(m)), "|")
+    assert shown.contains("look") && !shown.contains("tenor.com/view")
+    // In the midst of a sentence it belongs there, and without its picture it is all there is.
+    for x in [Message { text: "look $url", ..m.clone() }, Message { embeds: [], ..m.clone() }] { assert std.text.join(words(message(x)), "").contains("tenor") }
+}
+
 test "a message has its writer, words and reactions" {
     let s = message(Message { id: 9, channel: 201, guild: 100, author: User { id: 2, name: "ana" }, text: "hello", at: 1767323045678, reacts: [React { emoji: Emoji { name: "👍" }, count: 3 }] })
     assert s.words[0].text == "Annie"

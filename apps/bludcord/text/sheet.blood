@@ -130,6 +130,8 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
     if built { body = "" }
     // A link that is nothing but its picture is shown as the picture.
     if m.embeds.len() == 1 && (m.embeds[0].kind == "image" || m.embeds[0].kind == "gifv") && std.text.trim(m.text) == m.embeds[0].url { body = "" }
+    // So is that of a GIF under the words it was sent with.
+    for e in m.embeds { if e.kind == "gifv" && e.url != "" && std.text.trim(body).ends_with("\n${e.url}") { let t = std.text.trim(body); body = std.text.trim(part(t, 0, t.len() - e.url.len())) } }
     if m.forwarded {
         out.pics.push(Shown { x: left, y: y + 3.0, w: 14.0, h: 14.0, what: .Icon(.Join), ink: .Faint })
         out.words.push(Word { x: left + 19.0, y: y + 1.0, w: 120.0, h: 18.0, text: "Forwarded", size: 12.0, face: FACE_ITALIC, ink: .Faint })

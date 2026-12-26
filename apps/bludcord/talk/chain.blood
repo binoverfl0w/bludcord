@@ -15,6 +15,7 @@ pub struct Desk {
     pub edit: Edit = Edit {}
     pub stands: Vec<(str, str)> = []
     pub files: Vec<str> = []
+    pub gif: Option<Gif> = .None
     pub veils: Vec<str> = []
     pub lines: Vec<Row> = []
     pub on: bool = false
@@ -22,6 +23,7 @@ pub struct Desk {
     pub editing: u64 = 0
     pub reply_to: u64 = 0
 }
+priv fn Desk.laden(d: Desk) -> bool { d.files.len() > 0 || d.gif is .Some(_) }
 
 pub struct Chain {
     /// The message it was opened at.
@@ -71,6 +73,7 @@ pub enum SideDo {
     Tray
     More
     Detach(u64)
+    Ungif
     Veil(u64)
     Unpick
 }
@@ -182,12 +185,13 @@ pub fn App.close_chain(mut a: App) {
 priv fn App.swap_desk(mut a: App) {
     let d = std.mem.replace(mut a.chain.desk, Desk {})
     a.chain.desk = Desk {
-        edit: std.mem.replace(mut a.edit, Edit {}), stands: std.mem.replace(mut a.stands, []), files: std.mem.replace(mut a.files, []), veils: std.mem.replace(mut a.veils, [])
+        edit: std.mem.replace(mut a.edit, Edit {}), stands: std.mem.replace(mut a.stands, []), files: std.mem.replace(mut a.files, []), gif: std.mem.replace(mut a.gif, .None), veils: std.mem.replace(mut a.veils, [])
         lines: std.mem.replace(mut a.lines, []), on: a.box_on, held: a.box_held, editing: a.editing, reply_to: a.reply_to
     }
     a.edit = d.edit.clone()
     a.stands = d.stands.clone()
     a.files = d.files.clone()
+    a.gif = d.gif.clone()
     a.veils = d.veils.clone()
     a.lines = d.lines.clone()
     a.box_on = d.on
@@ -210,7 +214,7 @@ pub fn App.side_do(mut a: App, move what: SideDo) -> bool needs { Meter } {
     let quit = false
     match move what {
         .Box(ev) => quit = a.side_input(move ev)
-        .Send => { a.chain.last = true; if a.over is .Emoji { .. } { a.over = .None }; if a.go_beside() { a.send(); a.leave_side() }; a.wish(.FocusBox) }
+        .Send => { a.chain.last = true; if a.tray_now() is .Some(_) { a.over = .None }; if a.go_beside() { a.send(); a.leave_side() }; a.wish(.FocusBox) }
         .Pick(id) => { a.chain.answer = if a.chain.answer == id && !a.chain.kept { 0 } else { id }; a.chain.kept = false; a.chain.last = true; a.wish(.FocusBox) }
         .Unpick => { a.chain.answer = 0; a.chain.kept = false; a.wish(.FocusBox) }
         .Face(id) => { a.turn_face(id); a.wish(.FocusBox) }
@@ -223,6 +227,7 @@ pub fn App.side_do(mut a: App, move what: SideDo) -> bool needs { Meter } {
         .Tray => { a.chain.last = true; a.open_tray(.Emoji) }
         .More => { a.chain.asks = ASKS; a.chain.turn += 1 }
         .Detach(n) => { let _ = (try a.chain.desk.files.remove(n)).ok() }
+        .Ungif => { a.chain.desk.gif = .None; a.settle_answer(false); a.wish(.FocusBox) }
         .Veil(n) => if n < a.chain.desk.files.len() { let f = a.chain.desk.files[n].clone(); if a.chain.desk.veils.contains(f) { a.chain.desk.veils.retain { x => x != f } } else { a.chain.desk.veils.push(f) } }
     }
     quit
@@ -266,7 +271,7 @@ priv fn App.side_input(mut a: App, move ev: ui.InputEvent) -> bool needs { Meter
 
 /// While something is being written, what it answers stays, whoever speaks meanwhile.
 pub fn App.settle_answer(mut a: App, was: bool) {
-    let bare = a.chain.desk.edit.text == ""
+    let bare = a.chain.desk.edit.text == "" && !a.chain.desk.laden()
     if was && !bare && a.chain.answer == 0 { a.chain.answer = a.chain_target(); a.chain.kept = true }
     if bare && a.chain.kept { a.chain.answer = 0; a.chain.kept = false }
 }
@@ -274,7 +279,7 @@ pub fn App.settle_answer(mut a: App, was: bool) {
 /// Escape: first back to answering the last, then the chain goes.
 pub fn App.close_from_keys(mut a: App) {
     if !(a.over is .None) { a.over = .None; a.wish(.FocusBox); return }
-    if a.chain.answer != 0 && !a.chain.kept { a.chain.answer = 0 } else { a.close_chain() }
+    if a.chain.desk.gif is .Some(_) { a.chain.desk.gif = .None; a.settle_answer(false) } else if a.chain.answer != 0 && !a.chain.kept { a.chain.answer = 0 } else { a.close_chain() }
     a.wish(.FocusBox)
 }
 
@@ -293,22 +298,19 @@ pub fn App.chain_target(a: App) -> u64 {
 
 /// Sends what is written there. The box beside the messages stands in for the other one now.
 pub fn App.send_beside(mut a: App, text: str) {
-    if text == "" && a.files.len() == 0 { return }
+    if text == "" && !a.laden() { return }
     if !a.store.can_send(a.open) { a.fail("Writing here is not allowed"); return }
-    let wire = a.wired(text)
+    let wire = with_gif(a.wired(text), a.gif)
     if char_count(wire) > 2_000 { a.fail("Too long by ${char_count(wire) - 2_000} characters: Discord takes 2000"); return }
-    let to = a.chain_target()
-    if to == 0 { a.fail("There is nothing left here to answer"); return }
-    let m = a.find_message(to)
+    if a.chain_target() == 0 { a.fail("There is nothing left here to answer"); return }
+    let (reply, ping) = a.take_answer()
+    a.gif = .None
     let files = std.mem.replace(mut a.files, [])
     a.edit = Edit {}
     a.hints.clear()
     a.stands.clear()
     a.typed_at = 0
-    a.chain.answer = 0
-    a.chain.kept = false
-    a.chain.stick = true
-    a.post(wire, .Some(Quote { id: m.id, author: m.author.clone(), text: m.text.clone() }), files, a.chain.ping)
+    a.post(wire, reply, files, ping)
     a.veils.clear()
 }
 
@@ -436,7 +438,7 @@ pub fn App.chain_more(a: App) -> f32 { if a.chain.busy || a.chain.missing != 0 {
 
 pub fn App.side_box_w(a: App) -> f32 { a.panel_w() - SIDE_PAD * 2.0 - 14.0 - 76.0 }
 
-priv fn App.field_h(a: App) -> f32 { if a.store.can_send(a.open) { a.chain.box_h + ANSWER_H + if a.chain.desk.files.len() > 0 { 50.0 } else { 0.0 } } else { 46.0 } }
+priv fn App.field_h(a: App) -> f32 { if a.store.can_send(a.open) { a.chain.box_h + ANSWER_H + (if a.chain.desk.files.len() > 0 { 50.0 } else { 0.0 }) + if a.chain.desk.gif is .Some(_) { GIF_H } else { 0.0 } } else { 46.0 } }
 
 /// The height its messages have.
 pub fn App.chain_room(a: App) -> f32 { std.num.max(a.h - 8.0 - HEAD - CHAIN_TOP - a.field_h() - FOOT - 16.0, 40.0) }
@@ -572,10 +574,11 @@ priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
         plate(mut v, 0.0, ANSWER_H - 1.0, fw, 1.0, 0.0, s.line)
         let top = ANSWER_H
         if a.chain.desk.files.len() > 0 { draw_files(a, s, mut v, a.chain.desk.files, a.chain.desk.veils, true, top, fw); top += 50.0 }
-        draw_box(a, s, mut v, a.chain.desk.edit, a.chain.desk.lines, a.chain.desk.stands, d, true, 14.0, top, a.side_box_w() + 8.0, a.chain.box_h, if own { "Go on" } else { "Answer $name" })
+        if a.chain.desk.gif is .Some(g) { draw_gif(a, s, mut v, g, true, top, fw); top += GIF_H }
+        draw_box(a, s, mut v, a.chain.desk.edit, a.chain.desk.lines, a.chain.desk.stands, d, true, 14.0, top, a.side_box_w() + 8.0, a.chain.box_h, if a.chain.desk.gif is .Some(_) { WITH_GIF } else if own { "Go on" } else { "Answer $name" })
         let low = top + a.chain.box_h - 41.0
         knob(mut v, s, "smile", .Smile, fw - 77.0, low, 36.0, a.over is .Emoji { .. } && a.beside(), "", .Side(.Tray))
-        let ready = std.text.trim(a.chain.desk.edit.text) != "" || a.chain.desk.files.len() > 0
+        let ready = std.text.trim(a.chain.desk.edit.text) != "" || a.chain.desk.laden()
         tap(mut v, "send", 0, fw - 41.0, low, 36.0, 36.0, ui.Style { bg: .Some(if ready { s.iris } else { ui.Color.clear() }), hover_bg: .Some(if ready { mix(s.iris, s.text, 0.2) } else { ui.Color.clear() }) }, .Side(.Send)) { mut v => icon(mut v, "i", 0, .Send, 8.0, 8.0, 20.0, if ready { s.back } else { s.faint }) }
     }
 }

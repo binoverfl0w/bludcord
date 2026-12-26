@@ -84,6 +84,12 @@ def film(name):
 
 def crowd():
     """With FAKE_BIG set, the many servers of a busy account."""
+    if "newer" in sys.argv:
+        # The server of the Blood language, which bludcord knows by its number.
+        g = "1585068616708128942"
+        return [{"id": g, "name": "Blood", "icon": None, "owner_id": ANA["id"], "member_count": 2, "roles": [{"id": g, "name": "@everyone", "permissions": str(1 << 10), "position": 0, "color": 0, "hoist": False, "mentionable": False}],
+                 "channels": [{"id": "2901", "type": 0, "name": "compiler", "position": 0, "permission_overwrites": [], "last_message_id": None}],
+                 "members": [{"user": ME, "roles": []}], "emojis": [], "presences": [], "voice_states": [], "threads": []}]
     if not os.environ.get("FAKE_BIG"):
         return []
     return [{"id": str(g), "name": f"Server {g}", "icon": None, "owner_id": ANA["id"], "member_count": 5000,
@@ -468,6 +474,10 @@ class Handler(BaseHTTPRequestHandler):
             # GitHub, where bludcord looks for a newer one of itself.
             log(release=dict(self.headers.items()))
             return self.answer(200, {"tag_name": "v99.0.0"}) if "newer" in sys.argv else self.answer(404, {"message": "Not Found"})
+        if path == "/blood/releases":
+            # GitHub again, for the releases of Blood.
+            log(versions=dict(self.headers.items()))
+            return self.answer(200, [{"tag_name": f"v0.0.{n}", "published_at": f"2026-12-{n:02}T08:00:00Z"} for n in (24, 23, 22)])
         if path.startswith("/cdn/"):
             log(cdn=path, query=query, auth=self.headers.get("Authorization"))
             if path.endswith(".txt"):
@@ -586,6 +596,9 @@ class Handler(BaseHTTPRequestHandler):
                 m = message(p[1], ME, o["content"], nonce=o.get("nonce"), attachments=[
                     {"id": new_id(), "filename": n, "size": 70, "url": f"{BASE}/cdn/attachments/{p[1]}/9/{i}.png", "proxy_url": f"{BASE}/cdn/attachments/{p[1]}/9/{i}.png",
                      "width": 320, "height": 200, "content_type": "image/png"} for i, n in enumerate(names)])
+                if o["content"].endswith("https://tenor.com/view/a-cat-1"):
+                    m["embeds"] = [{"type": "gifv", "url": "https://tenor.com/view/a-cat-1", "provider": {"name": "Tenor"},
+                                    "thumbnail": {"url": f"{BASE}/cdn/attachments/cat.png", "proxy_url": f"{BASE}/cdn/attachments/cat.png", "width": 320, "height": 200}}]
                 if o.get("sticker_ids"):
                     m["sticker_items"] = [{"id": i, "name": "Wave", "format_type": 1} for i in o["sticker_ids"]]
                 if o.get("poll"):

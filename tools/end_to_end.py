@@ -400,13 +400,23 @@ def main():
             pick Send
             wait 700
             shot 2.png
+            more message number 119
+            wait 300
+            pick Reply
+            wait 300
             click 850 748
             wait 500
             type cat
             wait 900
             shot 3.png
             pick a cat
+            wait 400
+            type look at this
+            wait 200
+            shot 3b.png
+            key enter
             wait 700
+            shot 3c.png
             click 886 748
             wait 600
             pick Wave
@@ -743,6 +753,20 @@ def main():
             key ctrl+,
             wait 500
             shot 3.png
+            key esc
+            wait 300
+            key ctrl+k
+            wait 300
+            type Blood
+            wait 300
+            key enter
+            wait 2500
+            shot 5.png
+            click 180 85
+            wait 400
+            shot 6.png
+            click 180 165
+            wait 500
         """, token="test-token", again="wait 1500\nshot 4.png")
 
     all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, keeper, stickers, names, chain, rail, shift, fresh)]
@@ -813,6 +837,8 @@ def main():
         check("sends a file", len(whole) == 1 and 'filename="a photo.png"' in whole[0] and '"attachments":[{"id":0,"filename":"a photo.png"}]' in whole[0] and "PNG" in whole[0], whole)
         check("writes in private", [l["body"]["content"] for l in c.rest("POST", "/channels/3001/messages")] == ["psst"])
         check("tells of a private message elsewhere", any(x.startswith("notify-send|") and "a word in private" in x for x in c.called), c.called)
+        icon = os.path.join(os.path.dirname(os.path.realpath(app)), "bludcord.png")
+        check("and with its own icon", os.path.exists(icon) and any(x.startswith("notify-send|") and f"|--icon={icon}|" in x for x in c.called), c.called)
         posts = [l["body"] for l in c.rest("POST", "/channels/2003/threads")]
         check("starts a forum's post", len(posts) == 1 and posts[0]["name"] == "A new *post*" and posts[0]["message"]["content"] == "with more to it", posts)
 
@@ -821,7 +847,7 @@ def main():
         sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages")]
         polls = [b["poll"] for b in sent if b.get("poll")]
         check("plays: asks a poll", len(polls) == 1 and polls[0]["question"]["text"] == "Tea or coffee?" and [a["poll_media"]["text"] for a in polls[0]["answers"]] == ["Tea", "Coffee"], sent)
-        check("plays: finds and sends a GIF", any(b.get("content") == "https://tenor.com/view/a-cat-1" for b in sent) and any("q=cat" in l["query"] for l in c.rest("GET", "/gifs/search")), sent)
+        check("plays: finds a GIF and sends it with words, as an answer", any(b.get("content") == "look at this\nhttps://tenor.com/view/a-cat-1" and b.get("message_reference") for b in sent) and any("q=cat" in l["query"] for l in c.rest("GET", "/gifs/search")), sent)
         check("plays: sends a sticker", any(b.get("sticker_ids") == ["801"] for b in sent), sent)
         on = [l["body"] for l in c.rest("POST", "/channels/3001/messages")]
         check("plays: forwards", len(on) == 1 and on[0]["message_reference"]["type"] == 1 and on[0]["message_reference"]["channel_id"] == "2001", on)
@@ -984,7 +1010,10 @@ def main():
         asked = [l["release"] for l in c.lines if "release" in l]
         check("fresh: the last release is asked for once", len(asked) == 1, asked)
         check("fresh: nothing of the account goes along", all(not {"authorization", "cookie", "x-super-properties", "referer"} & {k.lower() for k in h} and h.get("User-Agent") == "bludcord" for h in asked), asked)
-        check("fresh: the page of the newer one opens in the browser", [l for l in c.called if "releases" in l] == [f"xdg-open|{page}|"], c.called)
+        check("fresh: the page of the newer one opens in the browser", [l for l in c.called if "bludcord/releases" in l] == [f"xdg-open|{page}|"], c.called)
+        asked = [l["versions"] for l in c.lines if "versions" in l]
+        check("fresh: Blood's releases are asked for in its server, with nothing of the account", len(asked) == 1 and all(not {"authorization", "cookie", "x-super-properties", "referer"} & {k.lower() for k in h} and h.get("User-Agent") == "bludcord" for h in asked), asked)
+        check("fresh: and one before the last opens in the browser", [l for l in c.called if "blood/releases" in l] == ["xdg-open|https://github.com/anomalyco/blood/releases/tag/v0.0.23|"], c.called)
         kept = json.load(open(f"{c.home}/config/bludcord/prefs.json"))
         check("fresh: it is remembered as told", (kept["newest"], kept["passed"]) == ("99.0.0", "99.0.0") and kept["asked"] > 0, kept)
 

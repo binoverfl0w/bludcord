@@ -293,7 +293,7 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
             (.Moon, "Calm", "No moving pictures, no gliding", a.prefs.calm, 2)
             (.Edit, "Its own letters", "Otherwise the system's", a.prefs.letters, 3)
             (.Dots, "Start where you left", "Keeps the last page on this disk", a.prefs.past, 4)
-            (.Download, "New versions", "Asks GitHub once a day", a.prefs.fresh, 5)
+            (.Download, "New versions", "Of bludcord and Blood, on GitHub", a.prefs.fresh, 5)
         ]
         let half = (w - 48.0 - 10.0) * 0.5
         // Closer together where the window leaves no room.

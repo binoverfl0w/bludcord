@@ -571,7 +571,7 @@ pub fn App.stocked(mut a: App, turn: u64, what: Stock, slips: Vec<Slip>, people:
             .Audit { .. } => { if k.channel != 0 { k.note = if a.store.channels.contains(k.channel) { "${k.note} #${a.store.title(k.channel)}" } else { k.note } } }
             .Sounds { channel } => k.deed = .Some(.Sound { channel, id: num_in(k.value), guild: if k.color != 0 { a.store.home_of(channel) } else { 0 } })
             .Reacted { .. } | .Voters { .. } => k.deed = .Some(.Card { user: k.user })
-            .Gifs { channel } => if k.value.starts_with("?") { k.deed = .Some(.FindGif(part(k.value, 1, k.value.len()))) } else { k.deed = .Some(.SendGif { channel, url: k.value.clone(), q: a.shelf.query.clone() }) }
+            .Gifs { channel } => if k.value.starts_with("?") { k.deed = .Some(.FindGif(part(k.value, 1, k.value.len()))) } else { k.deed = .Some(.TakeGif { channel, gif: Gif { url: k.value.clone(), name: k.label.clone(), pic: k.pic.clone(), tall: k.h / std.num.max(k.w, 1.0) }, q: a.shelf.query.clone() }) }
             _ => {}
         }
         a.shelf.rows.push(k)

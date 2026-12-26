@@ -129,10 +129,17 @@ pub fn App.take_emoji(mut a: App, n: u64, stay: bool) {
     if !stay { a.over = .None; a.wish(.FocusBox) }
 }
 
-/// A click on slip `n` that leaves the tray open.
+/// A click on slip `n` that leaves the tray open. A GIF then does not wait for words.
 pub fn App.take_more(mut a: App, n: u64) {
     let tray = a.tray_now() is .Some(_)
+    let gif = if n < a.shelf.rows.len() { a.shelf.rows[n].deed is .Some(.TakeGif { .. }) } else { false }
     a.take_slip(n)
+    if gif {
+        let aside = a.go_beside()
+        a.send()
+        if aside { a.leave_side() }
+        a.wish(.FocusField)
+    }
     if tray && a.over is .None { a.over = .Shelf }
 }
 

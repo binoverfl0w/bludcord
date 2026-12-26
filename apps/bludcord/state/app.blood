@@ -25,6 +25,7 @@ pub enum Wish {
     PickFiles
     Notify { title: str, body: str }
     SeekRelease
+    SeekVersions
     Enter { token: str, keep: bool }
     /// Keeps the token Discord gave instead of the old one.
     Renew(str)
@@ -114,7 +115,7 @@ pub enum Deed {
     Files
     Slash
     SendSticker(Sticker)
-    SendGif { channel: u64, url: str, q: str }
+    TakeGif { channel: u64, gif: Gif, q: str }
     FindGif(str)
     Tray(Tray)
     Sound { channel: u64, id: u64, guild: u64 }
@@ -214,6 +215,7 @@ pub enum Msg {
     Knock(Knock)
     Attach
     Detach { n: u64 }
+    Ungif
     Unreply
     TogglePing
     Send
@@ -229,6 +231,8 @@ pub enum Msg {
     Toastless { n: u64 }
     /// The word of a newer version is put away; `look` also opens its page.
     PassRelease { look: bool }
+    /// The list of Blood's versions, at this place.
+    Versions { x: f32, y: f32 }
     Stop
     All(Vec<Deed>)
     /// The menu of what else can be sent.
@@ -322,6 +326,10 @@ pub struct Slot {
 /// What was being written in a channel, and what the names in it stand for.
 pub struct Draft { pub text: str = "", pub stands: Vec<(str, str)> = [] }
 
+/// A GIF of the search that goes along with what is being written; `tall` for each point of its width.
+@derive(Eq, Show)
+pub struct Gif { pub url: str, pub name: str = "", pub pic: Option<Pic> = .None, pub tall: f32 = 1.0 }
+
 /// A message as it was sent, to send it again as it was if it does not arrive.
 pub struct Outgoing { channel: u64, wire: str, reply: Option<Quote> = .None, files: Vec<str> = [], ping: bool = true, veils: Vec<str> = [], sticker: Option<Sticker> = .None, spoken: Option<(str, f32, str)> = .None }
 
@@ -346,6 +354,8 @@ pub struct Prefs {
     pub asked: i64 = 0
     pub newest: str = ""
     pub passed: str = ""
+    /// The newest version of Blood the user has looked at.
+    pub blood: str = ""
     /// The list of channels folded away.
     pub folded: bool = false
     pub shut: Vec<u64> = []
@@ -460,6 +470,7 @@ pub struct App {
     pub reply_ping: bool = true
     pub editing: u64 = 0
     pub files: Vec<str> = []
+    pub gif: Option<Gif> = .None
     /// What stands in the box for a mention or an emoji, and what is sent for it.
     pub stands: Vec<(str, str)> = []
     pub hints: Vec<Hint> = []
@@ -592,6 +603,9 @@ pub struct App {
     pub toasts: Vec<Toast> = []
     /// No looking for a newer version before then.
     pub fresh_due: i64 = 0
+    /// Blood's, newest first, and when to ask for them again.
+    pub versions: Vec<Version> = []
+    pub versions_due: i64 = 0
     pub token_text: str = ""
     pub door: DoorState = .Closed
     pub wishes: Vec<Wish> = []
@@ -674,8 +688,8 @@ pub const COMPOSE: f32 = 14.5
 
 pub fn App.box_w(a: App) -> f32 { a.log_w - a.box_x() * 2.0 - a.box_in() - a.tools_w() }
 
-/// What stands above the text in the box for writing: what is answered, and files.
-pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 { 34.0 } else { 0.0 }) + if a.files.len() > 0 { 50.0 } else { 0.0 } }
+/// What stands above the text in the box for writing: what is answered, files, and a GIF.
+pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 { 34.0 } else { 0.0 }) + (if a.files.len() > 0 { 50.0 } else { 0.0 }) + if a.gif is .Some(_) { GIF_H } else { 0.0 } }
 
 // ---- arranging ----
 
@@ -1109,6 +1123,7 @@ pub fn App.enter(mut a: App, channel: u64) {
         a.shown.clear()
         a.reply_to = 0
         a.files.clear()
+        a.gif = .None
         a.veils.clear()
         a.hints.clear()
     }

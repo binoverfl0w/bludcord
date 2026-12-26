@@ -48,6 +48,8 @@ pub fn sign_of(i: Icon) -> str {
         .Bot => "\u{e036}", .Camera => "\u{e037}", .CameraOff => "\u{e038}", .Screen => "\u{e039}", .Stop => "\u{e03a}", .Pause => "\u{e03b}"
         .Poll => "\u{e03c}", .Ear => "\u{e03d}", .HangUp => "\u{e03e}", .Call => "\u{e03f}", .Slash => "\u{e040}", .Forward => "\u{e041}"
         .Expand => "\u{e042}",
+        // Their letters have no drop.
+        .Drop => "\u{e024}",
     }
 }
 pub fn full_sign_of(i: Icon) -> str {
@@ -64,6 +66,8 @@ pub fn full_sign_of(i: Icon) -> str {
         .Bot => "\u{e136}", .Camera => "\u{e137}", .CameraOff => "\u{e138}", .Screen => "\u{e139}", .Stop => "\u{e13a}", .Pause => "\u{e13b}"
         .Poll => "\u{e13c}", .Ear => "\u{e13d}", .HangUp => "\u{e13e}", .Call => "\u{e13f}", .Slash => "\u{e140}", .Forward => "\u{e141}"
         .Expand => "\u{e142}",
+        // Their letters have no drop.
+        .Drop => "\u{e124}",
     }
 }
 

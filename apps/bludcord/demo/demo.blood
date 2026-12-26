@@ -28,6 +28,10 @@ priv fn room(id: u64, guild: u64, kind: ChannelKind, name: str, position: i64, p
     Channel { id, guild, kind, name: name.clone(), position, parent }
 }
 
+pub fn demo_versions(now: i64) -> Vec<Version> {
+    [Version { name: "0.0.${24 - i}", at: now - 10_800_000 - i.to_i64() * 90_000_000 } for i in 0..6]
+}
+
 pub fn demo_start(now: i64) -> Event {
     let u = demo_people()
     let everyone: u64 = VIEW | SEND | REACT | ATTACH | HISTORY | VOICE_MESSAGES | WIDE_EMOJI | WIDE_STICKERS

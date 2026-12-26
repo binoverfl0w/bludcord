@@ -2,6 +2,14 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- On Linux notifications show bludcord's own icon.
+- In Blood's own server the last release of Blood stands over the channels, marked until you have looked; a click lists those
+  before it, and each leads to its page. GitHub is asked for them while that server is open.
+- A GIF you pick waits over the box: write something to go with it, or just press Enter. It also goes as the answer to the
+  message you are replying to, which it did not before; so does a sticker. Shift+click sends a GIF at once.
+
 ## 0.2.3
 
 - The others in a call are heard. bludcord told Discord that it wanted no pictures nobody looks at, and Discord took that
