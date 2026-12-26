@@ -358,6 +358,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
                 }
                 .Note { text, bad } => a.hear(.Note { text, bad })
                 .Release(version) => a.hear(.Release(version))
+                .Versions(all) => a.hear(.Versions(all))
                 .Renewed { old, new } => a.hear(.Renewed { old, new })
             }
         }
@@ -384,6 +385,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
                 .PickFiles => { let _ = k.chores.try_send(.PickFiles) }
                 .Notify { title, body } => { let _ = k.chores.try_send(.Notify { title: title.clone(), body: body.clone() }) }
                 .SeekRelease => { let _ = k.chores.try_send(.SeekRelease) }
+                .SeekVersions => { let _ = k.chores.try_send(.SeekVersions) }
                 .Enter { token, keep } => if demo { a.play_along() } else {
                     k.enter(home, token, a.store.status)
                     if keep { let _ = k.secrets.try_send(.Keep(token.clone())) }
@@ -463,6 +465,8 @@ priv fn App.play_along(mut a: App) {
     a.signed = true
     a.hear(.Link(.Up))
     a.hear(.Event(demo_start(a.now)))
+    a.prefs.blood = "0.0.23"
+    a.heard_versions(demo_versions(a.now))
     a.hear(.Event(demo_seats()))
     a.go(GARAGE)
     a.enter(SHIP)

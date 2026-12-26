@@ -22,7 +22,7 @@ pub fn prefs_json(p: Prefs) -> str {
     let shut = std.text.join(["\"$x\"" for x in p.shut], ",")
     let handy = std.text.join(["{\"id\":\"${e.id}\",\"name\":${quoted(e.name)},\"animated\":${e.animated}}" for e in p.handy], ",")
     let stickers = std.text.join(["{\"id\":\"${k.id}\",\"name\":${quoted(k.name)},\"format_type\":${k.format}}" for k in p.handy_stickers], ",")
-    "{\"look\":${p.skin},\"letters\":${p.letters},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"ears\":${ears_json(p.ears)}}\n"
+    "{\"look\":${p.skin},\"letters\":${p.letters},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"ears\":${ears_json(p.ears)}}\n"
 }
 
 priv fn ears_json(e: Ears) -> str {
@@ -68,6 +68,7 @@ pub fn prefs_of(text: str) -> Prefs {
     p.asked = jnum(n, "asked").to_i64()
     p.newest = jstr(n, "newest")
     p.passed = jstr(n, "passed")
+    p.blood = jstr(n, "blood")
     p.folded = jbool(n, "folded")
     p.place = jid(n, "place")
     p.shut = jids(n, "shut")

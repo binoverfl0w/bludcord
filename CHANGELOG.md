@@ -5,6 +5,8 @@ What people who use bludcord will notice, newest first.
 ## Not released yet
 
 - On Linux notifications show bludcord's own icon.
+- In Blood's own server the last release of Blood stands over the channels, marked until you have looked; a click lists those
+  before it, and each leads to its page. GitHub is asked for them while that server is open.
 
 ## 0.2.3
 

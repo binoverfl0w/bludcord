@@ -25,6 +25,7 @@ pub enum Wish {
     PickFiles
     Notify { title: str, body: str }
     SeekRelease
+    SeekVersions
     Enter { token: str, keep: bool }
     /// Keeps the token Discord gave instead of the old one.
     Renew(str)
@@ -229,6 +230,8 @@ pub enum Msg {
     Toastless { n: u64 }
     /// The word of a newer version is put away; `look` also opens its page.
     PassRelease { look: bool }
+    /// The list of Blood's versions, at this place.
+    Versions { x: f32, y: f32 }
     Stop
     All(Vec<Deed>)
     /// The menu of what else can be sent.
@@ -346,6 +349,8 @@ pub struct Prefs {
     pub asked: i64 = 0
     pub newest: str = ""
     pub passed: str = ""
+    /// The newest version of Blood the user has looked at.
+    pub blood: str = ""
     /// The list of channels folded away.
     pub folded: bool = false
     pub shut: Vec<u64> = []
@@ -592,6 +597,9 @@ pub struct App {
     pub toasts: Vec<Toast> = []
     /// No looking for a newer version before then.
     pub fresh_due: i64 = 0
+    /// Blood's, newest first, and when to ask for them again.
+    pub versions: Vec<Version> = []
+    pub versions_due: i64 = 0
     pub token_text: str = ""
     pub door: DoorState = .Closed
     pub wishes: Vec<Wish> = []

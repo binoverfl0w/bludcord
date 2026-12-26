@@ -94,7 +94,8 @@ priv fn gather(a: App, mut n: Needs) {
         for id in a.store.talks() { if y > 0.0 - a.talk_h() && y < a.h { n.channel(a, id) }; y += a.talk_h() }
     } else {
         n.text(a.store.guild_name(a.place))
-        if a.banner() is .Some(p) { n.pics.push(p.clone()); y += a.side_lead() - HEAD }
+        if a.banner() is .Some(p) { n.pics.push(p.clone()); y -= HEAD }
+        y += a.side_lead()
         for l in a.list {
             if y > -40.0 && y < a.h { match l { .Item { id, .. } => n.text(a.store.title(id)), .Group { id, .. } => n.text(a.store.title(id)), .Voice { user } => n.user(a, user) } }
             y += line_h(l)

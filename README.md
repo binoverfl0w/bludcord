@@ -58,8 +58,9 @@ The token goes to the system's keyring. Without one it goes to
 
 Once a day bludcord asks GitHub (`api.github.com`) which release is the last, and says so when it is newer than the one you
 have. GitHub sees your address and that bludcord asks; nothing of your Discord account goes along. **What is new** opens the
-release's page in your browser, and the rest is up to you: nothing is fetched or replaced by itself. **New versions** in the
-settings switches the asking off, and `--demo` never asks.
+release's page in your browser, and the rest is up to you: nothing is fetched or replaced by itself. While Blood's own server
+is open, GitHub is asked in the same way, every half hour, which releases of Blood there are. **New versions** in the
+settings switches all of it off, and `--demo` never asks.
 
 ## What stays on the disk
 
@@ -99,7 +100,8 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
 - chains: "Open chain" in the menu of a message puts only that conversation beside the chat (see below)
 - a server's banner over its channels; in Blood's own server (known by its number, not its name) blood
   runs from the red letters in it, further the more channels are unread; it drips now and then, dries and starts elsewhere, and faster while the
-  mouse is there; `#123` leads to that issue, and code is coloured as Blood when it does not say what it is
+  mouse is there; `#123` leads to that issue, code is coloured as Blood when it does not say what it is, and the last release of
+  Blood stands over the channels, with those before it a click away
 - Markdown, code with colours, embeds, Discord's own and the usual emoji
 - what is meant for you, a mention or an answer to you, stands on red
 - who wrote to you in private, or in a group, stands with their face above the servers until you have read it

@@ -13,6 +13,8 @@ pub enum Chore {
     Sweep
     /// Learns which release of bludcord is the last.
     SeekRelease
+    /// Learns which releases of Blood there are.
+    SeekVersions
 }
 
 /// What to do with the token between runs. Done one after the other, so that signing out and in
@@ -64,7 +66,8 @@ pub fn hands_worker(site: Site, home: Home, key: std.sync.Shared<std.sync.Mutex<
                 }
             }
             .Sweep => sweep(home.cache)
-            .SeekRelease => tell(news, .Release(last_release(site)))
+            .SeekRelease => tell(news, .Release(release_in(asked_github(site.releases))))
+            .SeekVersions => tell(news, .Versions(versions_in(asked_github(site.versions))))
         }
     }
 }

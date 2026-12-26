@@ -743,6 +743,20 @@ def main():
             key ctrl+,
             wait 500
             shot 3.png
+            key esc
+            wait 300
+            key ctrl+k
+            wait 300
+            type Blood
+            wait 300
+            key enter
+            wait 2500
+            shot 5.png
+            click 180 85
+            wait 400
+            shot 6.png
+            click 180 165
+            wait 500
         """, token="test-token", again="wait 1500\nshot 4.png")
 
     all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, keeper, stickers, names, chain, rail, shift, fresh)]
@@ -986,7 +1000,10 @@ def main():
         asked = [l["release"] for l in c.lines if "release" in l]
         check("fresh: the last release is asked for once", len(asked) == 1, asked)
         check("fresh: nothing of the account goes along", all(not {"authorization", "cookie", "x-super-properties", "referer"} & {k.lower() for k in h} and h.get("User-Agent") == "bludcord" for h in asked), asked)
-        check("fresh: the page of the newer one opens in the browser", [l for l in c.called if "releases" in l] == [f"xdg-open|{page}|"], c.called)
+        check("fresh: the page of the newer one opens in the browser", [l for l in c.called if "bludcord/releases" in l] == [f"xdg-open|{page}|"], c.called)
+        asked = [l["versions"] for l in c.lines if "versions" in l]
+        check("fresh: Blood's releases are asked for in its server, with nothing of the account", len(asked) == 1 and all(not {"authorization", "cookie", "x-super-properties", "referer"} & {k.lower() for k in h} and h.get("User-Agent") == "bludcord" for h in asked), asked)
+        check("fresh: and one before the last opens in the browser", [l for l in c.called if "blood/releases" in l] == ["xdg-open|https://github.com/anomalyco/blood/releases/tag/v0.0.23|"], c.called)
         kept = json.load(open(f"{c.home}/config/bludcord/prefs.json"))
         check("fresh: it is remembered as told", (kept["newest"], kept["passed"]) == ("99.0.0", "99.0.0") and kept["asked"] > 0, kept)
 

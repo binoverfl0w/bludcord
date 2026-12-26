@@ -11,6 +11,8 @@ pub struct Site {
     pub web: str = "https://discord.com"
     /// Where the last release of bludcord is told.
     pub releases: str = "https://api.github.com/repos/binoverfl0w/bludcord/releases/latest"
+    /// Where the releases of Blood are told.
+    pub versions: str = "https://api.github.com/repos/anomalyco/blood/releases?per_page=10"
     /// Allows addresses on this machine and connections without encryption.
     pub near: bool = false
 }
@@ -18,7 +20,7 @@ pub struct Site {
 pub fn Site.of_env() -> Site needs { std.sys.Env } {
     let s = Site {}
     if std.sys.Env.var_non_empty("BLUDCORD_TEST_SERVER") is .Some(at) {
-        s = Site { api: "http://$at/api", gateway: "ws://$at/gateway", cdn: "http://$at/cdn", qr: "ws://$at/qr", web: "http://$at", releases: "http://$at/releases/latest", near: true }
+        s = Site { api: "http://$at/api", gateway: "ws://$at/gateway", cdn: "http://$at/cdn", qr: "ws://$at/qr", web: "http://$at", releases: "http://$at/releases/latest", versions: "http://$at/blood/releases", near: true }
     }
     s
 }
@@ -63,6 +65,8 @@ pub enum News {
     Note { text: str, bad: bool }
     /// The last release of bludcord, or nothing if that could not be learned.
     Release(str)
+    /// The releases of Blood, or none if they could not be learned.
+    Versions(Vec<Version>)
 }
 
 /// How a program that helps this one is. `Missing` is for good: it cannot be started here.

@@ -1,0 +1,69 @@
+/// The releases of the Blood language, in its own server: the last one stands under the banner, over the channels,
+/// and a click lists those before it. GitHub is asked while that server is open, and told nothing but that bludcord asks.
+namespace bludcord
+
+const BLOOD: str = "https://github.com/anomalyco/blood/releases/tag/v"
+const HALF_HOUR: i64 = 1_800_000
+const VERSIONS: u64 = 8
+const VERSION_H: f32 = 40.0
+
+/// A release of Blood: its three numbers, and when it came out.
+@derive(Eq, Show)
+pub struct Version { pub name: str, pub at: i64 }
+
+/// Those in GitHub's answer, newest first. What has no plain version for a name is left out.
+pub fn versions_in(body: Vec<u8>) -> Vec<Version> {
+    let out: Vec<Version> = []
+    let doc = std.json.Doc.parse_bytes(body) catch { _ => return out }
+    each(doc.root()) { n => if version_of(jstr(n, "tag_name")) is .Some(v) && !jbool(n, "draft") {
+        let one = Version { name: "${v.0}.${v.1}.${v.2}", at: jtime(n, "published_at") }
+        let i: u64 = 0
+        while i < out.len() && !is_newer(one.name, out[i].name) { i += 1 }
+        let _ = (try out.insert(i, one)).ok()
+    } }
+    out.truncate(VERSIONS)
+    out
+}
+
+/// Asks when Blood's server is open and half an hour has passed.
+pub fn App.seek_versions(mut a: App) {
+    if a.demo || !a.prefs.fresh || a.place != HOME_OF_BLOOD || a.now < a.versions_due { return }
+    a.versions_due = a.now + HALF_HOUR
+    a.wish(.SeekVersions)
+}
+
+pub fn App.heard_versions(mut a: App, all: Vec<Version>) {
+    // No answer takes nothing away.
+    if all.len() == 0 { return }
+    // The first ever is where it begins, and no news.
+    if a.prefs.blood == "" { a.prefs.blood = all[0].name.clone(); a.wish(.Save) }
+    a.versions = all.clone()
+}
+
+/// The room for it over the channels.
+pub fn App.versions_h(a: App) -> f32 { if a.place == HOME_OF_BLOOD && a.prefs.fresh && a.versions.len() > 0 { VERSION_H } else { 0.0 } }
+
+/// Whether there is one the user has not looked at.
+pub fn App.new_blood(a: App) -> bool { a.versions.len() > 0 && is_newer(a.versions[0].name, a.prefs.blood) }
+
+pub fn App.show_versions(mut a: App, x: f32, y: f32) {
+    if a.versions.len() == 0 { return }
+    let now = a.now
+    let items = [Item { label: "${k.name}  ·  ${short_ago(k.at, now)}", icon: if is_newer(k.name, a.prefs.blood) { .Drop } else { .Link }, deed: .Web("$BLOOD${k.name}") } for k in a.versions]
+    a.menu(x, y, items)
+    if a.new_blood() { a.prefs.blood = a.versions[0].name.clone(); a.wish(.Save) }
+}
+
+pub fn draw_versions(a: App, s: Skin, mut v: ui.View<Msg>, y: f32) {
+    if a.versions_h() == 0.0 { return }
+    let news = a.new_blood()
+    let w = a.side_w() - 16.0
+    let ago = short_ago(a.versions[0].at, a.now)
+    let c = if news || on(mut v, "blood", 0) { s.text } else { s.dim }
+    tap(mut v, "blood", 0, 8.0, y + 1.0, w, 32.0, soft(s, 8.0), .Versions { x: RAIL + 8.0, y: y + 36.0 + a.side_top() - a.slides[Pane.Side.ix()] }) { mut v =>
+        icon(mut v, "i", 0, .Drop, 8.0, 7.5, 17.0, s.love)
+        say(mut v, "Blood ${a.versions[0].name}", 32.0, 0.0, w - 90.0, 32.0, Pen { size: 14.0, face: if news { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, color: c })
+        say(mut v, ago, w - 66.0, 0.0, 58.0, 32.0, Pen { size: 12.0, color: s.faint, end: true })
+    }
+    if news { plate(mut v, 0.0, y + 13.0, 4.0, 8.0, 0.0, s.love) }
+}
