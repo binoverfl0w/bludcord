@@ -2,7 +2,7 @@
 
 What people who use bludcord will notice, newest first.
 
-## Not released yet
+## 0.2.4
 
 - On Linux notifications show bludcord's own icon.
 - In Blood's own server the last release of Blood stands over the channels, marked until you have looked; a click lists those
