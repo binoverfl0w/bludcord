@@ -172,7 +172,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
     let a = App { site: site.clone(), demo, prefs: if demo { Prefs {} } else { load_prefs(home) } }
     let hid = script != ""
     desk.stamp("starting")
-    let r = if hid { ui.app.Runner.open_headless<ui.app.Main, Msg>(.Scale1x) } else { ui.app.Runner.open<ui.app.Main, Msg>() }
+    let r = if hid { ui.app.Runner.open_headless<ui.app.Main, Msg>(if script.starts_with("sharp") { .Retina2x } else { .Scale1x }) } else { ui.app.Runner.open<ui.app.Main, Msg>() }
     defer r.close()
     desk.stamp("the toolkit is up")
     // All of them are there from the start, so a look and its letters can be changed at once; a file is
@@ -563,7 +563,7 @@ enum Move { None, Shot(str), Shape(str), Post(Vec<(u32, u32, i32, i32)>), Say(st
 /// A script of what a user would do, one line each: `wait 300`, `move 10 20`, `click 10 20`,
 /// `right 10 20`, `down 10 20` and `up 10 20` (to hold on to something), `shift 10 20` (a click with Shift held), `drag 10 20 90 20`, `shape hand` (or `text`, `arrow`: what the mouse should look like now), `wheel 10 20 -120`, `type hello`, `key ctrl+k`, `size 900 600`,
 /// `shot /tmp/a.png`; and `pick Reply`, which clicks what is called that in an open menu, list or
-/// form, or else in the messages; `more hello` opens the menu of the message that says so; `say 1` writes that to the output, for who waits for it. Used with a window that is never shown.
+/// form, or else in the messages; `more hello` opens the menu of the message that says so; `say 1` writes that to the output, for who waits for it; `sharp`, first, draws twice as fine. Used with a window that is never shown.
 const RIGHT_BUTTON: u32 = 1 << 16
 
 struct Play { lines: Vec<str>, at: u64 = 0, until: u64 = 0, begun: bool = false }
@@ -583,6 +583,8 @@ priv fn Play.next(mut p: Play, a: App) -> Move {
     let w = line.split_whitespace()
     match w[0] {
         "wait" => { p.until = a.tick + (std.num.parse_u64(w[1]) ?? 0) * 1_000_000; .None }
+        // As the first line: everything is drawn twice as fine, for pictures to show.
+        "sharp" => .None
         "say" => { p.until = a.tick; .Say(part(line, 4, line.len())) }
         "shot" => .Shot(w[1].clone())
         "shape" => .Shape(line.clone())

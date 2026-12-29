@@ -3,16 +3,13 @@
 <p align="center"><a href="https://binoverfl0w.github.io/bludcord/">binoverfl0w.github.io/bludcord</a></p>
 
 A Discord client for Linux, macOS and Windows, written in [Blood](https://github.com/anomalyco/blood): gateway, REST and
-window, one 14 MB program without a browser in it. Calls, films and voice messages are handled by a small C++ program beside it,
+window, one 16 MB program without a browser in it. Calls, films and voice messages are handled by a small C++ program beside it,
 `bludcord-av`, which runs only while it is needed (on Linux; see [Systems](#systems)), and vector stickers are drawn by an even smaller one, `bludcord-sticker`.
 
-![Messages](docs/messages.png)
-![Going anywhere](docs/quick.png)
-![A chain beside its channel](docs/chain.png)
-![In a call](docs/call.png)
-![The page for signing in, with its drop](docs/drop.png)
+![A channel, in the look called Vein](site/img/messages.webp)
+![One window in its four looks: Vein, Clear, Blood and Teams](site/img/looks.webp)
 
-The pictures show `bludcord --demo`, a made-up account that works without a network.
+The pictures show `bludcord --demo`, a made-up account that works without a network; `tools/pictures.py` takes them.
 bludcord is not affiliated with Discord.
 
 ## Systems
