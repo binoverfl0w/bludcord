@@ -271,6 +271,8 @@ pub enum Msg {
     /// The same, with more to come.
     SlipMore { n: u64 }
     SlipMenu { n: u64, x: f32, y: f32 }
+    /// The mouse went to a point over the tiles, or off them.
+    TileOn { x: f32, y: f32 }
     TakeShelf
     /// Adds a word to the search that narrows it.
     Narrow(str)
@@ -316,6 +318,8 @@ pub struct Slot {
     pub images: Vec<ui.ImageId> = []
     pub waits: Vec<u32> = []
     pub span: u64 = 0
+    /// The moment a moving one begins at.
+    pub from: u64 = 0
     pub w: u32 = 0
     pub h: u32 = 0
     /// When it was last on the screen, by the count of arrangements.
@@ -744,6 +748,7 @@ pub fn App.arrange(mut a: App) needs { Meter } {
     if a.roll_old && (a.store.bot || a.store.roll.list == "") && a.place != 0 { a.store.roll = a.store.own_roll(a.place, 2_000) }
     a.roll_old = false
     a.arrange_slides()
+    a.mind_tile()
     a.want_around()
     a.run_clips()
 }

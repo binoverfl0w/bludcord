@@ -449,6 +449,8 @@ pub fn draw_shelf(a: App, s: Skin, mut v: ui.View<Msg>) {
 priv fn slip_reply(a: App, n: u64, more: bool, move ev: ui.InputEvent) -> ui.Reply<Msg> {
     match ev.kind {
         .Wheel { .. } => wheel(.Shelf, move ev)
+        .Move => { let x = ev.rect.x + ev.x; let y = ev.rect.y + ev.y - a.barred; if a.shelf.tiles && a.tile_at(x, y) != a.shelf.on { .Send(.TileOn { x, y }) } else { .Pass } }
+        .Leave => if a.shelf.on is .Some(_) { .Send(.TileOn { x: -1.0, y: -1.0 }) } else { .Pass }
         .Down { button, .. } => if button is .Left && ev.mods.shift { .Send(.SlipMore { n }) } else if button is .Right && more { .Send(.SlipMenu { n, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y - a.barred }) } else { .Pass }
         _ => .Pass
     }
@@ -500,8 +502,8 @@ pub fn draw_tile(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w
     let bare = r.pic is .None
     let sticker = r.icon is .Sticker
     let locked = r.lock != .None
-    tap_in(mut v, "tile", i, x, y, w, h, ui.Style { radius: 10.0, opacity: if locked { FADED } else { 1.0 }, cursor: if locked { .Some(.Default) } else { .None }, bg: .Some(if sticker { ui.Color.clear() } else { s.raise }), hover_bg: .Some(if locked { ui.Color.clear() } else if sticker { s.fade(s.text, 0.08) } else { mix(s.raise, s.text, 0.12) }), hover_opacity: .Some(if locked { FADED } else if bare || sticker { 1.0 } else { 0.82 }), clip_children: true }, .Slip { n: i }, { move ev => slip_reply(a, i, more, move ev) }) { mut v =>
-        if r.pic is .Some(p) { let m: f32 = if sticker { 8.0 } else { 0.0 }; let _ = picture(mut v, a, "p", 0, p, m, m, w - m * 2.0, h - m * 2.0, 10.0) }
+    tap_in(mut v, "tile", i, x, y, w, h, ui.Style { radius: 10.0, opacity: if locked { FADED } else { 1.0 }, cursor: if locked { .Some(.Default) } else { .None }, bg: .Some(if sticker { ui.Color.clear() } else { s.raise }), hover_bg: .Some(if locked { ui.Color.clear() } else if sticker { s.fade(s.text, 0.08) } else { mix(s.raise, s.text, 0.12) }), hover_opacity: .Some(if locked { FADED } else { 1.0 }), clip_children: true }, .Slip { n: i }, { move ev => slip_reply(a, i, more, move ev) }) { mut v =>
+        if r.pic is .Some(q) { let m: f32 = if sticker { 8.0 } else { 0.0 }; let p = if a.shelf.on == .Some(i) && a.tile_moves() { a.tile_film() ?? q.clone() } else { q.clone() }; let _ = picture(mut v, a, "p", 0, p, m, m, w - m * 2.0, h - m * 2.0, 10.0) }
         // A kind of GIF has its name across it; a sound and what has no picture only that.
         if bare || r.value.starts_with("?") {
             if !bare { plate(mut v, 0.0, 0.0, w, h, 10.0, fade(hue(0x08070d), 0.5)) }

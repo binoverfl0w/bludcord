@@ -413,8 +413,9 @@ pub fn App.frame_of(a: App, p: Pic) -> Option<ui.ImageId> {
     let .Some(s) = a.pics.get_view(p.key()) else { return .None }
     let n = s.images.len()
     if n == 0 { return .None }
-    if n == 1 || s.span == 0 || a.prefs.calm || !a.focused { return .Some(s.images[0]) }
-    let t = (a.tick / 1_000_000) % s.span
+    // The mouse is on it for its sake, so it moves for those as well who want little of that.
+    if n == 1 || s.span == 0 || !a.focused || a.prefs.calm && !a.is_tile_film(p) { return .Some(s.images[0]) }
+    let t = (std.num.max(a.tick, s.from) - s.from) / 1_000_000 % s.span
     let sum: u64 = 0
     for i in 0..n { sum += s.waits[i].to_u64(); if t < sum { return .Some(s.images[i]) } }
     .Some(s.images[n - 1])

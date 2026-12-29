@@ -375,7 +375,7 @@ pub fn App.took(mut a: App, key: str, move images: Vec<ui.ImageId>, waits: Vec<u
     }
     if failed { tries += 1 } else { tries = 0 }
     let wait = if failed { patience(tries) } else { 0 }
-    a.pics.insert(key.clone(), Slot { failed, images: move images, waits: waits.clone(), span, w, h, used: turn, bytes, seen, tries, again: if wait > 0 { a.now + wait } else { 0 } })
+    a.pics.insert(key.clone(), Slot { failed, images: move images, waits: waits.clone(), span, from: a.tick, w, h, used: turn, bytes, seen, tries, again: if wait > 0 { a.now + wait } else { 0 } })
     a.shed()
 }
 
@@ -455,6 +455,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Slip { n } => a.take_slip(n)
         .SlipMore { n } => a.take_more(n)
         .SlipMenu { n, x, y } => if n < a.shelf.rows.len() { a.menu(x, y, a.shelf.rows[n].more.clone()); a.under = true }
+        .TileOn { x, y } => { a.shelf.mouse_x = x; a.shelf.mouse_y = y; a.mind_tile() }
         .TakeShelf => a.take_shelf()
         .Narrow(word) => { a.find = "${std.text.trim(a.find)}${if std.text.trim(a.find) == "" { "" } else { " " }}$word"; a.find_done = false; a.suggest_find(); a.wish(.FocusField) }
         .Close => if a.over is .None && a.carry is .None && a.find_hints.len() > 0 { a.find_hints.clear(); a.find_at = .None } else { a.close_top(); if a.open != 0 { a.wish(.FocusBox) } }

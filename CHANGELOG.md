@@ -2,6 +2,11 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- A GIF of the search moves while the mouse is on it, and so does a sticker. The search has begun to send its GIFs as moving
+  WebP pictures, of which bludcord only showed the first frame.
+
 ## 0.3.0
 
 - A new look, **Vein**, easy on the eyes and like nothing else: one thin line runs through the talk and everyone hangs on it

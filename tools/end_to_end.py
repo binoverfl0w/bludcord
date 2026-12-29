@@ -409,6 +409,13 @@ def main():
             type cat
             wait 900
             shot 3.png
+            move 560 360
+            wait 1500
+            shot 3x.png
+            wait 700
+            shot 3y.png
+            move 700 200
+            wait 400
             pick a cat
             wait 400
             type look at this
@@ -859,6 +866,8 @@ def main():
         agents = {tuple(l["agents"]) for l in d.lines if "agents" in l}
         check("sends one User-Agent, never Blood's", agents and all(len(a) == 1 and "blood" not in a[0].lower() for a in agents), agents)
 
+    moved = lambda run, a, b, where: float(subprocess.run(["magick", "compare", "-metric", "RMSE", "-extract", where, f"{shots}/{run}-{a}.png", f"{shots}/{run}-{b}.png", "null:"], capture_output=True, text=True).stderr.split("(")[-1].rstrip(") \n") or 0)
+
     if "acts" in out:
         c = out["acts"]
         sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages")]
@@ -880,6 +889,8 @@ def main():
         polls = [b["poll"] for b in sent if b.get("poll")]
         check("plays: asks a poll", len(polls) == 1 and polls[0]["question"]["text"] == "Tea or coffee?" and [a["poll_media"]["text"] for a in polls[0]["answers"]] == ["Tea", "Coffee"], sent)
         check("plays: finds a GIF and sends it with words, as an answer", any(b.get("content") == "look at this\nhttps://tenor.com/view/a-cat-1" and b.get("message_reference") for b in sent) and any("q=cat" in l["query"] for l in c.rest("GET", "/gifs/search")), sent)
+        tile = "150x112+484+312"
+        check("plays: a GIF of the search moves under the mouse", moved("plays", "3x", "3y", tile) > 0.03 and moved("plays", "3", "3x", tile) > 0.03, (moved("plays", "3x", "3y", tile), moved("plays", "3", "3x", tile)))
         check("plays: sends a sticker", any(b.get("sticker_ids") == ["801"] for b in sent), sent)
         on = [l["body"] for l in c.rest("POST", "/channels/3001/messages")]
         check("plays: forwards", len(on) == 1 and on[0]["message_reference"]["type"] == 1 and on[0]["message_reference"]["channel_id"] == "2001", on)
@@ -890,16 +901,15 @@ def main():
 
     if "pictures" in out:
         c = out["pictures"]
-        moved = lambda a, b, where: float(subprocess.run(["magick", "compare", "-metric", "RMSE", "-extract", where, f"{shots}/pictures-{a}.png", f"{shots}/pictures-{b}.png", "null:"], capture_output=True, text=True).stderr.split("(")[-1].rstrip(") \n") or 0)
-        check("pictures: a GIF of the search plays by itself", moved(1, 2, "320x200+505+290") > 0.03, moved(1, 2, "320x200+505+290"))
-        check("pictures: so does a long one sent as a file", moved(1, 2, "320x200+505+502") > 0.03, moved(1, 2, "320x200+505+502"))
+        check("pictures: a GIF of the search plays by itself", moved("pictures", 1, 2, "320x200+505+290") > 0.03, moved("pictures", 1, 2, "320x200+505+290"))
+        check("pictures: so does a long one sent as a file", moved("pictures", 1, 2, "320x200+505+502") > 0.03, moved("pictures", 1, 2, "320x200+505+502"))
         # Once each for where it stands, and once more for the viewer; none is asked for over and over.
         asked = [l["cdn"] for l in c.lines if l.get("cdn", "").endswith(".mp4")]
         check("pictures: the film is fetched as often as it is shown anew", 2 <= len(asked) <= 3, asked)
         check("pictures: goes to the clipboard as a PNG, both times", len([x for x in c.called if x == "wl-copy|--type|image/png|"]) == 2 and open(f"{c.home}/clipboard", "rb").read(8) == b"\x89PNG\r\n\x1a\n", c.called)
         saved = f"{c.home}/saved/cat.mp4"
         check("pictures: is saved", os.path.exists(saved) and b"ftyp" in open(saved, "rb").read(12), os.listdir(c.home))
-        check("pictures: escape goes from the menu to the picture, and then to the messages", moved(7, 8, "200x60+330+710") > 0.02, moved(7, 8, "200x60+330+710"))
+        check("pictures: escape goes from the menu to the picture, and then to the messages", moved("pictures", 7, 8, "200x60+330+710") > 0.02, moved("pictures", 7, 8, "200x60+330+710"))
 
     if "bots" in out:
         c = out["bots"]

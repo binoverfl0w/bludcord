@@ -87,6 +87,11 @@ pub struct Shelf {
     pub turn: u64 = 0
     /// When what is typed is asked for, 0 when there is nothing to ask.
     pub due: i64 = 0
+    /// Where the mouse is over the tiles, the one it is on, and since when.
+    pub mouse_x: f32 = -1.0
+    pub mouse_y: f32 = -1.0
+    pub on: Option<u64> = .None
+    pub on_at: i64 = 0
     pub also: Vec<Item> = []
 }
 
@@ -632,7 +637,7 @@ pub fn slips_of(what: Stock, n: std.json.DocNode, mut people: Vec<User>) -> Vec<
         }
         .Gifs { .. } => {
             if n.is_array() { each(n) { g => out.push(gif_slip(g)) } } else {
-                jeach(n, "categories") { c => { let src = jstr(c, "src"); out.push(Slip { label: jstr(c, "name"), value: "?${jstr(c, "name")}", w: 154.0, h: 86.0, icon: .Gif, pic: .Some(.Net { url: src, w: 308, h: 172, cover: true }) }) } }
+                jeach(n, "categories") { c => { let src = jstr(c, "src"); out.push(Slip { label: jstr(c, "name"), value: "?${jstr(c, "name")}", w: 154.0, h: 86.0, icon: .Gif, pic: .Some(.Net { url: "$src$STILL", w: 308, h: 172, cover: true }) }) } }
                 jeach(n, "gifs") { g => { let s = gif_slip(g); if s.value != "" { out.push(s) } } }
             }
         }
@@ -657,7 +662,7 @@ priv fn gif_slip(g: std.json.DocNode) -> Slip {
     let h = std.num.max(jnum(g, "height"), 1).to_f32()
     let src = if jstr(g, "gif_src") != "" { jstr(g, "gif_src") } else if jstr(g, "preview") != "" { jstr(g, "preview") } else { jstr(g, "src") }
     let tall = std.num.min(std.num.max(154.0 * h / w, 60.0), 260.0)
-    Slip { label: jstr(g, "title"), value: jstr(g, "url"), w: 154.0, h: tall, icon: .Gif, pic: .Some(.Net { url: src, w: 308, h: (tall * 2.0).to_u32(), cover: true }) }
+    Slip { label: jstr(g, "title"), value: jstr(g, "url"), w: 154.0, h: tall, icon: .Gif, pic: .Some(.Net { url: "$src$STILL", w: 308, h: (tall * 2.0).to_u32(), cover: true }) }
 }
 
 /// What an entry of the audit log is about.
@@ -721,6 +726,45 @@ pub fn App.sift(mut a: App) {
     a.shelf.tall = y + 6.0
     a.shelf.at = 0
     while a.shelf.at + 1 < a.shelf.view.len() && a.shelf.rows[a.shelf.view[a.shelf.at].0].head { a.shelf.at += 1 }
+}
+
+/// How long the mouse stays on a tile before it is made to move: those on the way there need not.
+const TILE_WAIT: i64 = 120
+
+/// The tile at a point of the window.
+pub fn App.tile_at(a: App, x: f32, y: f32) -> Option<u64> {
+    let top = a.shelf_top()
+    if !(a.over is .Shelf) || !a.shelf.tiles || y < top || y >= top + a.shelf_room() { return .None }
+    let sx = x - if a.tray_now() is .Some(_) { a.tray_at().0 } else { (a.w - SHELF_W) * 0.5 }
+    let sy = y - top + a.slides[Pane.Shelf.ix()]
+    for (i, tx, ty, w, h) in a.shelf.view { if sx >= tx && sx < tx + w && sy >= ty && sy < ty + h && !a.shelf.rows[i].head { return .Some(i) } }
+    .None
+}
+
+/// Keeps to the tile under the mouse, also while they are scrolled or replaced.
+pub fn App.mind_tile(mut a: App) {
+    let on = a.tile_at(a.shelf.mouse_x, a.shelf.mouse_y)
+    if on != a.shelf.on { a.shelf.on = on; a.shelf.on_at = a.now }
+}
+
+/// The moving picture of the tile under the mouse. All others stand still, which takes far less memory.
+pub fn App.tile_film(a: App) -> Option<Pic> {
+    let .Some(i) = a.shelf.on else { return .None }
+    if !(a.over is .Shelf) || i >= a.shelf.rows.len() || a.now - a.shelf.on_at < TILE_WAIT { return .None }
+    let r = a.shelf.rows[i]
+    let .Some(p) = r.pic else { return .None }
+    let .Net { url, w, h, cover } = p else { return .None }
+    if !url.ends_with(STILL) { return .None }
+    .Some(.Net { url: "${bare(url)}$MOVES", w: std.num.min(w, px(r.w, a.scale)), h: std.num.min(h, px(r.h, a.scale)), cover })
+}
+
+pub fn App.is_tile_film(a: App, p: Pic) -> bool { if a.tile_film() is .Some(f) { f == p } else { false } }
+
+/// Whether the mouse is on a tile whose turn to move is still to come, or which moves.
+pub fn App.tile_waits(a: App) -> bool { a.over is .Shelf && a.shelf.on is .Some(_) && a.now - a.shelf.on_at < TILE_WAIT }
+pub fn App.tile_moves(a: App) -> bool {
+    let .Some(p) = a.tile_film() else { return false }
+    if a.pics.get_view(p.key()) is .Some(k) { k.images.len() > 1 } else { false }
 }
 
 pub fn App.seek_shelf(mut a: App, text: str) {

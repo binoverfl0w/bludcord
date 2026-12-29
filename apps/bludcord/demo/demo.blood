@@ -304,6 +304,16 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
 /// A picture made of nothing: soft discs whose colours and places follow from its address.
 pub fn demo_paint(url: str, w: u32, h: u32) -> Option<Film> {
     if url.contains("/$HOME_OF_BLOOD/") { return .Some(demo_blood(w, h)) }
+    // Those that move turn once around in two seconds.
+    if url.ends_with(MOVES) {
+        let film = Film {}
+        for i in 0..30 { film.frames.push(demo_discs(bare(url), w, h, i.to_f32() / 30.0)); film.waits.push(66) }
+        return .Some(film)
+    }
+    .Some(Film { frames: [demo_discs(bare(url), w, h, 0.0)], waits: [0] })
+}
+
+priv fn demo_discs(url: str, w: u32, h: u32, turned: f32) -> Pixels {
     let seed: u64 = 1469598103934665603
     for b in std.bytes.of_str(url.split("?")[0]) { seed = (seed ^ b.to_u64()).wrapping_mul(1099511628211) }
     let inks: [u32; 8] = [0xEB6F92, 0xF6C177, 0xEBBCBA, 0x31748F, 0x9CCFD8, 0xC4A7E7, 0x26233A, 0x56526E]
@@ -314,7 +324,9 @@ pub fn demo_paint(url: str, w: u32, h: u32) -> Option<Film> {
     for i in 0..5 {
         let turn = (i + 1) * 11
         let k = (seed << turn) | (seed >> (64 - turn))
-        discs.push(((k % 100).to_f32() / 100.0 * fw, ((k >> 9) % 100).to_f32() / 100.0 * fh, (0.18 + ((k >> 17) % 40).to_f32() / 100.0) * std.num.min(fw, fh), inks[(k >> 25) % 8]))
+        let far = fw * 0.12
+        let way = turned * 6.2832 + i.to_f32()
+        discs.push(((k % 100).to_f32() / 100.0 * fw + far * (std.f32.cos(way) - std.f32.cos(i.to_f32())), ((k >> 9) % 100).to_f32() / 100.0 * fh + far * (std.f32.sin(way) - std.f32.sin(i.to_f32())), (0.18 + ((k >> 17) % 40).to_f32() / 100.0) * std.num.min(fw, fh), inks[(k >> 25) % 8]))
     }
     let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
     for y in 0..h {
@@ -334,7 +346,7 @@ pub fn demo_paint(url: str, w: u32, h: u32) -> Option<Film> {
             out.push((r * shade).to_u8()); out.push((g * shade).to_u8()); out.push((b * shade).to_u8()); out.push(255)
         }
     }
-    .Some(Film { frames: [Pixels { w, h, rgba: out }], waits: [0] })
+    Pixels { w, h, rgba: out }
 }
 
 /// Blood's banner, about as it is: a red drop on black, and the word, out of the title's first five letters; for its icon

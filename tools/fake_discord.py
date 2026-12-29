@@ -76,7 +76,8 @@ def film(name):
     made = os.path.join(tempfile.gettempdir(), f"bludcord-fake-{os.getpid()}-{name}")
     with lock:
         if not os.path.exists(made):
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x200:rate=20:duration=8"] + (["-pix_fmt", "yuv420p"] if name.endswith(".mp4") else []) + [made], check=True)
+            more = {".mp4": ["-pix_fmt", "yuv420p"], "webp": ["-t", "4", "-c:v", "libwebp_anim", "-loop", "0"]}.get(name[-4:], [])
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x200:rate=20:duration=8"] + more + [made], check=True)
         data = open(made, "rb").read()
         os.unlink(made)
     return data
@@ -482,8 +483,8 @@ class Handler(BaseHTTPRequestHandler):
             log(cdn=path, query=query, auth=self.headers.get("Authorization"))
             if path.endswith(".txt"):
                 return self.answer(200, b"on paper " * 300_000, "text/plain")
-            if path.endswith((".mp4", ".gif")):
-                return self.answer(200, film(path.rsplit("/", 1)[1]), "video/mp4" if path.endswith(".mp4") else "image/gif")
+            if path.endswith((".mp4", ".gif", ".webp")):
+                return self.answer(200, film(path.rsplit("/", 1)[1]), {".mp4": "video/mp4", ".gif": "image/gif"}.get(path[-4:], "image/webp"))
             if path.startswith("/cdn/banners/") and os.environ.get("FAKE_BANNER"):
                 return self.answer(200, open(os.environ["FAKE_BANNER"], "rb").read(), "image/png")
             if path.startswith("/cdn/stickers/"):
@@ -564,7 +565,7 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(204)
             return self.interaction(o)
         if p[0] == "gifs":
-            return self.answer(200, ([{"id": "1", "title": "a cat", "url": "https://tenor.com/view/a-cat-1", "gif_src": f"{BASE}/cdn/cat.png", "width": 200, "height": 150}] if "q" in q
+            return self.answer(200, ([{"id": "1", "title": "a cat", "url": "https://tenor.com/view/a-cat-1", "gif_src": f"{BASE}/cdn/cat.webp", "width": 200, "height": 150}] if "q" in q
                                      else {"categories": [{"name": "cats", "src": f"{BASE}/cdn/cats.png"}], "gifs": []}))
         if p == ["sticker-packs"]:
             return self.answer(200, {"sticker_packs": [{"id": "1", "name": "Wumpus", "stickers": [{"id": "801", "name": "Wave", "format_type": 1}]}]})
