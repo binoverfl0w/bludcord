@@ -108,7 +108,8 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
 - spoilers, opened with a click; the preview of a hidden link is hidden with it
 - notifications
 - three looks: Clear, made for reading; Blood, after [blood-lang.org](https://blood-lang.org); and one after Microsoft Teams.
-  Eight sets of colours, dark and light, go with any of them, and the letters are its own or the system's
+  Eight sets of colours, dark and light, go with any of them, and so do up to six of your own, which can be sent to a
+  friend as a line of text. The letters are its own or the system's
 - it starts with the page you left, before Discord has answered
 
 What it does not do: Nitro, the shop, quests and boosts, activities (games inside calls), webhooks and AutoMod,

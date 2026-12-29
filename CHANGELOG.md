@@ -9,6 +9,9 @@ What people who use bludcord will notice, newest first.
 - Looks and colours are chosen each on their own, in the settings: three looks (Clear, Blood, Teams) and eight sets of
   colours, three of them new (Ink, Slate, Paper). Any goes with any, so Teams can be dark now,
   and another look leaves the colours as they are.
+- Colours of your own: the plus beside the others opens a board to pick them from, and the window wears them while you
+  choose. Eight are chosen and the rest follows from them; words that could not be read on what is behind them are not
+  accepted. You can keep six sets, and each can be copied as one line of text, which a friend can paste into theirs.
 
 ## 0.2.4
 

@@ -50,6 +50,6 @@ pub fn clear_dot(mut v: ui.View<Msg>, s: Skin, key: str, ix: u64, st: Status, x:
 pub fn Skin.here(s: Skin) -> ui.Color { if s.clear { s.raise } else { s.love } }
 pub fn Skin.here_ink(s: Skin) -> ui.Color { if s.clear { s.text } else { s.back } }
 /// What is written on red.
-pub fn Skin.on_love(s: Skin) -> ui.Color { if s.clear { hue(0xffffff) } else { s.on_fill() } }
+pub fn Skin.on_love(s: Skin) -> ui.Color { if s.clear && contrast(hue(0xffffff), s.love) > 2.8 { hue(0xffffff) } else { s.on_fill() } }
 /// How large the heading over a part of a list is.
 pub fn Skin.small_head(s: Skin) -> f32 { if s.clear { 12.5 } else { 15.0 } }

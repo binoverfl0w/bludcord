@@ -103,6 +103,8 @@ pub enum Deed {
     /// A menu behind the menu.
     More(Vec<Item>)
     Fill(Duty)
+    /// Throws colours of one's own away.
+    DropColours { id: u8 }
     List(Stock)
     Copy(str)
     CopyPicture(Still)
@@ -210,6 +212,8 @@ pub enum Msg {
     Status(str)
     Look(u8)
     Colours(u8)
+    /// The mouse on the board of colours, or on the strip of hues under it.
+    Board { n: u64, strip: bool, ev: ui.InputEvent }
     Flag { n: u8 }
     Token(str)
     TokenGo
@@ -342,9 +346,10 @@ pub struct Toast { pub text: str, pub bad: bool, pub until: i64 }
 pub enum DoorState { Closed, Opening, Page(str), Code(str), Seen(str), Failed(str) }
 
 pub struct Prefs {
-    /// Which of `LOOKS` and of `COLOURS`, and whether the words are in the look's own letters.
+    /// Which of `LOOKS`, and which of `COLOURS` or, from `OWN_COLOURS` on, of `own`; and whether the words are in the look's own letters.
     pub look: u8 = CLEAR
     pub colours: u8 = 5
+    pub own: Vec<Palette> = []
     pub letters: bool = true
     pub people: bool = true
     pub notify: bool = true
@@ -511,6 +516,7 @@ pub struct App {
     pub reel: Reel = Reel {}
     pub rec: Recorder = Recorder {}
     pub trial: Trial = Trial {}
+    pub board: Board = Board {}
     pub canvases: Vec<Canvas> = []
     pub clips: Vec<Clip> = []
     /// When the window was left.

@@ -7,6 +7,8 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
     // Everything behind goes darker for what wants all attention, and a click beside it closes it.
     let seen = a.looking()
     let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .Wide | .View { .. } | .Settings | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
+    // Colours are seen where they will be.
+    if a.over is .Form && a.form.duty is .Colours { .. } { heavy = false }
     let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else { 0.55 }
     let veil = v.style(ui.Style { overlay: true, bg: .Some(if heavy { if s.office && deep < 0.8 { fade(hue(0x000000), if a.over is .Quick { 0.0 } else { 0.4 }) } else { s.fade(hue(0x08070d), deep) } } else { ui.Color.clear() }), fade_enter: heavy })
     v.stack("over", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h }, style: veil }) { mut v =>
@@ -266,7 +268,7 @@ priv fn draw_looks(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
     let k: f32 = 92.0
     for i in 0..LOOK_ROW.len() {
         let n = LOOK_ROW[i]
-        let t = skin_of(n, a.prefs.colours)
+        let t = a.prefs.skin_in(n, a.prefs.colours)
         let lit = a.prefs.look == n
         tap(mut v, "look", i, 24.0 + i.to_f32() * (k + 8.0), 62.0, k, 92.0, ui.Style { radius: 8.0, bg: .Some(t.ground), border_w: if lit { 2.0 } else { 1.0 }, border: .Some(if lit { s.iris } else { s.raise }), clip_children: true }, .Look(n)) { mut v =>
             // Drawn as things are there.
@@ -277,17 +279,38 @@ priv fn draw_looks(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
             v.look = was
         }
     }
+    // One's own come first, and at the end is where to make more; three rows of them are as high as two.
+    let all: Vec<u8> = [p.id for p in a.prefs.own]
+    for n in COLOUR_ROW { all.push(n) }
+    let more = a.prefs.own.len() < OWN_MOST
+    let low = all.len() + (if more { 1 } else { 0 }) > 10
     let left = 24.0 + 3.0 * (k + 8.0) + 10.0
-    let one = (w + 24.0 - left - 3.0 * 8.0) / 4.0
-    for i in 0..COLOUR_ROW.len() {
-        let n = COLOUR_ROW[i]
-        let t = skin_of(a.prefs.look, n)
+    let one = (w + 24.0 - left - 4.0 * 6.0) / 5.0
+    let high: f32 = if low { 27.0 } else { 43.0 }
+    let step = high + if low { 5.5 } else { 6.0 }
+    for i in 0..all.len() {
+        let n = all[i]
+        let t = a.prefs.skin_in(a.prefs.look, n)
         let lit = a.prefs.colours == n
-        tap(mut v, "colours", i, left + (i % 4).to_f32() * (one + 8.0), 62.0 + (i / 4).to_f32() * 50.0, one, 42.0, ui.Style { radius: 8.0, bg: .Some(t.ground), border_w: if lit { 2.0 } else { 1.0 }, border: .Some(if lit { s.iris } else { s.raise }), clip_children: true }, .Colours(n)) { mut v =>
+        let own = a.prefs.own_palette(n)
+        let x = left + (i % 5).to_f32() * (one + 6.0)
+        let y = 62.0 + (i / 5).to_f32() * step
+        tap(mut v, "colours", i, x, y, one, high, ui.Style { radius: if low { 6.0 } else { 8.0 }, bg: .Some(t.ground), border_w: if lit { 2.0 } else { 1.0 }, border: .Some(if lit { s.iris } else { s.raise }), clip_children: true }, .Colours(n)) { mut v =>
             let inks: [ui.Color; 4] = [t.love, t.iris, t.link, t.foam]
-            for j in 0..4 { plate(mut v, 9.0 + j.to_f32() * 11.0, 9.0, 7.0, 7.0, 3.5, inks[j]) }
-            say(mut v, COLOURS[n], 9.0, 20.0, one - 12.0, 18.0, Pen { size: 11.5, face: ui.FACE_SEMIBOLD, color: t.text })
+            let d: f32 = if low { 4.0 } else { 6.0 }
+            for j in 0..4 { plate(mut v, 7.0 + j.to_f32() * (d + 3.0), if low { 5.0 } else { 9.0 }, d, d, d * 0.5, inks[j]) }
+            let size: f32 = if low { 10.0 } else { 11.0 }
+            let name = cut(mut v, if own is .Some(p) { p.name.clone() } else { COLOURS[n].clone() }, size, ui.FACE_SEMIBOLD, one - 11.0)
+            tell_line(mut v, a, name, 7.0, if low { 10.0 } else { 20.0 }, one - 8.0, if low { 15.0 } else { 18.0 }, Pen { size, face: ui.FACE_SEMIBOLD, color: t.text })
+            if own is .Some(_) && lit { icon(mut v, "edit", 0, .Edit, one - 17.0, if low { 3.0 } else { 6.0 }, 11.0, t.dim) }
         }
+        if own is .Some(_) && lit && on(mut v, "colours", i) { tip(mut v, s, "Click again to change them", x + one * 0.5, y + high + 4.0) }
+    }
+    if more {
+        let x = left + (all.len() % 5).to_f32() * (one + 6.0)
+        let y = 62.0 + (all.len() / 5).to_f32() * step
+        tap(mut v, "make", 0, x, y, one, high, ui.Style { radius: if low { 6.0 } else { 8.0 }, bg: .Some(s.raise), hover_bg: .Some(mix(s.raise, s.text, 0.12)) }, .Do(.Fill(.Colours { id: 0 }))) { mut v => icon(mut v, "i", 0, .Plus, (one - 16.0) * 0.5, (high - 16.0) * 0.5, 16.0, s.dim) }
+        if on(mut v, "make", 0) { tip(mut v, s, "Colours of your own", x + one * 0.5, y + high + 4.0) }
     }
 }
 

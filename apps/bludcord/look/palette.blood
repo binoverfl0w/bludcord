@@ -1,0 +1,139 @@
+/// Colours that people put together themselves: a few are chosen, and what lies between them follows, so that it can
+/// always be read.
+namespace bludcord
+
+/// From here on the numbers of colours are those of palettes of one's own.
+pub const OWN_COLOURS: u8 = 100
+/// How many there can be; the settings have room for no more.
+pub const OWN_MOST: u64 = 6
+/// Words must stand out from what is behind them by so much, and signs and short words by so much.
+pub const LEAST_WORDS: f32 = 3.0
+const LEAST_SIGNS: f32 = 3.0
+
+/// What is chosen, by what name forms have it and what it is called.
+pub const INKS: [(str, str); 8] = [("ground", "Background"), ("back", "Sides"), ("text", "Words"), ("iris", "Accent: buttons, mentions"), ("love", "New and urgent"), ("gold", "Meant for you"), ("foam", "Good, and who is there"), ("link", "Links")]
+pub const GROUND: u64 = 0
+pub const SIDES: u64 = 1
+pub const WORDS: u64 = 2
+
+@derive(Eq, Show)
+pub struct Palette {
+    pub id: u8 = 0
+    pub name: str = ""
+    /// In the order of `INKS`, as 0xRRGGBB.
+    pub inks: [u32; 8] = [0x1b1918, 0x141211, 0xeee9e5, 0xff7a80, 0xf0485c, 0xf2c879, 0x8ccf8c, 0x8fc1f0]
+}
+
+/// How much light comes from a colour, and how far two are apart in that: from 1 to 21.
+priv fn light_of(c: ui.Color) -> f32 { c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722 }
+pub fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let x = light_of(a)
+    let y = light_of(b)
+    (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+}
+
+/// The first colour on the way from one to another, beginning at `t` of it, that stands out enough from all behind it.
+priv fn apart(from: ui.Color, to: ui.Color, t: f32, need: f32, behind: [ui.Color]) -> ui.Color {
+    let at = t
+    loop {
+        let c = mix(from, to, at)
+        let good = true
+        for b in behind { if contrast(c, b) < need { good = false } }
+        if good || at >= 1.0 { return c }
+        at += 0.04
+    }
+}
+
+/// How well the words can be read where that is worst.
+pub fn Palette.clearest(p: Palette) -> f32 { std.num.min(contrast(hue(p.inks[WORDS]), hue(p.inks[GROUND])), contrast(hue(p.inks[WORDS]), hue(p.inks[SIDES]))) }
+
+/// All the colours there are to draw with.
+pub fn Palette.skin(p: Palette) -> Skin {
+    let ground = hue(p.inks[GROUND])
+    let back = hue(p.inks[SIDES])
+    let text = hue(p.inks[WORDS])
+    // While they are being chosen they may be the same for a moment; the window must not become blank.
+    if contrast(text, ground) < 1.6 { text = hue(if light_of(ground) < 0.18 { 0xffffff } else { 0x000000 }) }
+    let behind: [ui.Color; 2] = [ground, back]
+    let signs = [apart(hue(p.inks[n]), text, 0.0, LEAST_SIGNS, behind) for n in WORDS + 1..INKS.len()]
+    let iris = signs[0]
+    let link = signs[4]
+    Skin { dark: light_of(text) > light_of(ground), back, ground, card: mix(ground, text, 0.05), raise: mix(ground, text, 0.13), line: mix(ground, text, 0.08)
+        faint: apart(ground, text, 0.58, 4.5, behind), dim: apart(ground, text, 0.78, 5.5, behind), text
+        love: signs[1], gold: signs[2], foam: signs[3], iris, link, rose: mix(iris, text, 0.2), pine: mix(link, ground, 0.35) }
+}
+
+/// What a palette made from these colours begins with.
+pub fn inks_of(s: Skin) -> [u32; 8] {
+    let p = Palette {}
+    let all: [ui.Color; 8] = [s.ground, s.back, s.text, s.iris, s.love, s.gold, s.foam, s.link]
+    for k in 0..all.len() { p.inks[k] = ink_of(all[k]) & 0xffffff }
+    p.inks
+}
+
+/// As a line of text, to send to someone: `Moss: 1b1918 141211 …`
+pub fn Palette.told(p: Palette) -> str { "${if p.name == "" { "Colours" } else { p.name }}: ${std.text.join([hex_of(c).replace("#", "") for c in p.inks], " ")}" }
+
+/// The palette in such a line, wherever it stands in it.
+pub fn palette_in(text: str) -> Option<Palette> {
+    let words = text.replace("\n", " ").replace(",", " ").split_whitespace()
+    for i in 0..words.len() {
+        if i + 8 > words.len() { break }
+        let p = Palette { name: "" }
+        let n: u64 = 0
+        while n < 8 { if color_of(words[i + n]) is .Some(c) { p.inks[n] = c; n += 1 } else { break } }
+        if n < 8 { continue }
+        let name = std.text.join([words[k].clone() for k in 0..i], " ")
+        p.name = std.text.trim(if name.ends_with(":") { part(name, 0, name.len() - 1) } else { name })
+        return .Some(p)
+    }
+    .None
+}
+
+pub fn Prefs.own_palette(p: Prefs, n: u8) -> Option<Palette> { for o in p.own { if o.id == n { return .Some(o.clone()) } }; .None }
+
+/// The colours of a look with a number, those of one's own as well.
+pub fn Prefs.skin_in(p: Prefs, look: u8, colours: u8) -> Skin { if p.own_palette(colours) is .Some(o) { dressed(look, o.skin()) } else { skin_of(look, colours) } }
+
+/// Keeps a palette, under a number of its own when it is new, and puts it on.
+pub fn Prefs.keep_palette(mut p: Prefs, move o: Palette) {
+    if o.id == 0 {
+        o.id = OWN_COLOURS
+        while p.own_palette(o.id) is .Some(_) { o.id += 1 }
+        p.colours = o.id
+        p.own.push(o)
+        return
+    }
+    p.colours = o.id
+    for x in mut p.own { if x.id == o.id { x = o.clone() } }
+}
+
+/// Lets go of one. Who had it on goes back to the look's.
+pub fn Prefs.drop_palette(mut p: Prefs, id: u8) {
+    p.own.retain { o => o.id != id }
+    if p.colours == id { p.colours = colours_of_look(p.look) }
+}
+
+// ---- hue, how much of it, and how bright ----
+
+pub fn hsv_of(c: u32) -> (f32, f32, f32) {
+    let r = ((c >> 16) & 255).to_f32() / 255.0
+    let g = ((c >> 8) & 255).to_f32() / 255.0
+    let b = (c & 255).to_f32() / 255.0
+    let most = std.num.max(std.num.max(r, g), b)
+    let span = most - std.num.min(std.num.min(r, g), b)
+    if span <= 0.0 { return (0.0, 0.0, most) }
+    let h = if most == r { (g - b) / span } else if most == g { 2.0 + (b - r) / span } else { 4.0 + (r - g) / span }
+    ((if h < 0.0 { h + 6.0 } else { h }) / 6.0, span / most, most)
+}
+
+pub fn rgb_of(h: f32, s: f32, v: f32) -> u32 {
+    // How much of red, green and blue there is, by how far the hue is from each.
+    let out: u32 = 0
+    for k in 0..3 {
+        let d = std.f32.abs(ui.clamp01(h) * 6.0 - k.to_f32() * 2.0)
+        let far = if d > 3.0 { 6.0 - d } else { d }
+        out = (out << 8) | (v * (1.0 - s * ui.clamp01(far - 1.0)) * 255.0 + 0.5).to_u32()
+    }
+    out
+}

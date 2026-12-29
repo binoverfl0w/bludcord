@@ -9,7 +9,8 @@ test "settings survive a round trip" {
     assert q.last.get_cloned(77) == .Some(88)
     // A broken file is as good as none.
     assert prefs_of("{oops").people == Prefs {}.people
-    assert prefs_of("{\"look\":99,\"colours\":99}").colours == 7
+    let far = prefs_of("{\"look\":99,\"colours\":99}")
+    assert far.look == CLEAR && far.colours == colours_of_look(CLEAR)
 }
 
 test "settings from before looks and colours were two things stay as they were" {

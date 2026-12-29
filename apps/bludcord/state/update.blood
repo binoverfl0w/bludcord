@@ -437,7 +437,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Veil { n } => if n < a.files.len() { let f = a.files[n].clone(); if a.veils.contains(f) { a.veils.retain { x => x != f } } else { a.veils.push(f) } }
         .Field { n, text } => a.write_field(n, text)
         .FieldOn { n } => if n < a.form.entries.len() { a.form.entries[n].on = !a.form.entries[n].on; a.gear_tried() }
-        .Unfold { n } => { a.unfold(n); if a.form.open is .Some(_) { a.wish(.FocusField) } }
+        .Unfold { n } => { a.unfold(n); if a.form.open is .Some(_) && a.form.entries[n].kind is .Pick { a.wish(.FocusField) } }
         .Pick { n, value } => { a.choose(n, value); a.gear_tried() }
         .PickQuery(t) => { a.form.query = t.clone(); a.slides[Pane.Picks.ix()] = 0.0 }
         .TryMic => a.try_mic()
@@ -490,7 +490,9 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             if !a.store.bot { a.wish(.Ask(Job { tag: .Hush, verb: .Patch, path: "/users/@me/settings", body: "{\"status\":${quoted(s)}}" })) }
         }
         .Look(n) => { a.prefs.look = n; a.measure_anew(); a.wish(.Save) }
-        .Colours(n) => { a.prefs.colours = n; a.wish(.Save) }
+        // Those of one's own, clicked once more, are to be changed.
+        .Colours(n) => if n >= OWN_COLOURS && n == a.prefs.colours { a.open_form(.Colours { id: n }) } else { a.prefs.colours = n; a.wish(.Save) }
+        .Board { n, strip, ev } => a.board_input(n, strip, ev)
         .Flag { n } => {
             match n { 0 => a.prefs.notify = !a.prefs.notify, 1 => a.prefs.people = !a.prefs.people, 3 => { a.prefs.letters = !a.prefs.letters; a.measure_anew() }, 4 => { a.prefs.past = !a.prefs.past; if !a.prefs.past { a.wish(.NoPast) } }, 5 => a.prefs.fresh = !a.prefs.fresh, _ => a.prefs.calm = !a.prefs.calm }
             a.wish(.Save)
@@ -1548,8 +1550,9 @@ pub fn App.deed(mut a: App, d: Deed) {
             a.under = under
         }
         .Fill(duty) => a.open_form(duty)
+        .DropColours { id } => { a.prefs.drop_palette(id); a.over = .None; a.wish(.Save) }
         .List(stock) => { a.under = true; a.open_shelf(stock) }
-        .Copy(text) => { a.wish(.Clip(text.clone())); a.say("Copied", false); if a.under { a.over = .Shelf } }
+        .Copy(text) => { a.wish(.Clip(text.clone())); a.say("Copied", false); if was is .Form { a.over = .Form } else if a.under { a.over = .Shelf } }
         .CopyPicture(k) => a.copy_picture(k)
         .SavePicture(k) => a.save_picture(k)
         .Web(url) => a.browse(url)

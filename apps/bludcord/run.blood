@@ -418,6 +418,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
         }
         if (a.own_letters && a.prefs.letters) != lettered { lettered = !lettered; slant(mut r, lettered); fresh = true }
         if drops >= TRIM_DROPS && trim_at == 0 { trim_at = a.tick + TRIM_AFTER; drops = 0 }
+        if known != 0 { let _ = r.with_window(FAR) { mut win => if a.board_turn(mut win) { fresh = true } } }
         if fresh {
             provide { Meter.Host(handle, a.look_no()) } { a.arrange() }
             if stirs || a.pet.here && a.scale != dropped {
@@ -598,7 +599,7 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
         .Menu { x, y, items } => for i in 0..items.len() { if items[i].label.starts_with(name) { return .Some((x + 90.0, y + 23.0 + i.to_f32() * 34.0)) } }
         .Form => {
             let f = a.form
-            let left = (a.w - FORM_W) * 0.5
+            let left = a.form_x()
             let foot = a.form_top() + a.form_room() + 33.0
             if f.yes == name { return .Some((left + FORM_W - 80.0, foot)) }
             for i in 0..f.also.len() { if f.also[i].label == name { return .Some((left + 72.0 + i.to_f32() * 104.0, foot)) } }
