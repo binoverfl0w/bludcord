@@ -25,7 +25,7 @@ pub fn Site.of_env() -> Site needs { std.sys.Env } {
     s
 }
 
-pub const VERSION: str = "0.2.4"
+pub const VERSION: str = "0.3.0"
 
 /// Discord asks bots to name themselves this way; a user account's client names itself plainly.
 pub fn agent(token: str) -> str { if token.starts_with("Bot ") { "DiscordBot (bludcord, ${VERSION})" } else { "bludcord/${VERSION}" } }
@@ -65,6 +65,8 @@ pub enum News {
     Note { text: str, bad: bool }
     /// The last release of bludcord, or nothing if that could not be learned.
     Release(str)
+    /// The fonts there are.
+    Fonts(Vec<desk.Family>)
     /// The releases of Blood, or none if they could not be learned.
     Versions(Vec<Version>)
 }

@@ -124,7 +124,7 @@ pub struct Gore {
     pub red: f32 = 0.0
     last: u64 = 0
     seed: u64 = 12
-    skin: u8 = 255
+    skin: u64 = 99999
     still: bool = false
 }
 
@@ -145,13 +145,13 @@ pub fn App.gore_turn(mut a: App, scale: f32) -> bool {
     let dt = if a.gore.last == 0 { 0.0 } else { std.num.min((a.tick - std.num.min(a.gore.last, a.tick)).to_f32() / 1_000_000_000.0, 0.05) }
     a.gore.last = a.tick
     if a.gore.w != w || a.gore.h != h || a.gore.scale != s || a.gore.still != a.prefs.calm { a.gore.set_up(w, h, s, at.x * s, at.y * s, at.k * s, a.prefs.calm) }
-    else if a.prefs.calm && a.gore.skin == a.prefs.skin { return false }
-    if a.gore.skin != a.prefs.skin { a.gore.skin = a.prefs.skin; a.gore.stir_all() }
+    else if a.prefs.calm && a.gore.skin == a.skin_no() { return false }
+    if a.gore.skin != a.skin_no() { a.gore.skin = a.skin_no(); a.gore.stir_all() }
     if !a.prefs.calm {
         a.gore.pass(dt * 0.5)
         a.gore.pass(dt * 0.5)
     }
-    a.gore.paint(skin_of(a.prefs.skin))
+    a.gore.paint(a.skin())
 }
 
 pub fn draw_title(a: App, mut v: ui.View<Msg>) {

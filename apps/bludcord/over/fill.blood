@@ -36,6 +36,10 @@ pub enum Duty {
     Sticker { guild: u64 }
     /// Which microphone, speakers and camera calls use.
     Sound
+    /// Colours of one's own; 0 for new ones.
+    Colours { id: u8 }
+    /// Which fonts, and how large.
+    Letters
 }
 
 @derive(Copy, Eq, Show)
@@ -255,6 +259,7 @@ priv fn App.event_named(a: App, id: u64) -> Plan {
 pub fn App.open_form(mut a: App, duty: Duty) {
     let f = a.form_for(duty)
     if duty is .Sound { a.av("devices", "") }
+    if duty is .Letters && a.fonts.len() == 0 { a.wish(.SeekFonts) }
     a.form_turn += 1
     f.turn = a.form_turn
     f.duty = duty.clone()
@@ -262,7 +267,9 @@ pub fn App.open_form(mut a: App, duty: Duty) {
     a.form = move f
     a.over = .Form
     a.slides[Pane.Form.ix()] = 0.0
-    a.wish(.FocusField)
+    a.mind_board()
+    // There the mouse has more to do than the keyboard.
+    if !(duty is .Colours { .. } | .Letters) { a.wish(.FocusField) }
 }
 
 priv fn App.form_for(a: App, duty: Duty) -> Form {
@@ -295,6 +302,8 @@ priv fn App.form_for(a: App, duty: Duty) -> Form {
             line("nick", "Nickname", if a.store.member(guild, user) is .Some(m) { m.nick.clone() } else { "" }, a.store.user(user).shown(), false, 32)
         ] }
         .Note { user } => Form { title: "Note about ${a.store.name_in(a.guild(), user)}", note: "Only you can see this.", said: "Noted", entries: [tall("note", "Note", a.notes.get_cloned(user) ?? "", 256)] }
+        .Colours { id } => a.palette_form(id)
+        .Letters => a.letters_form()
         .Sound => {
             let e = a.prefs.ears
             let steps: Vec<(str, str)> = [("$x %", "$x") for x in GAINS]
@@ -592,6 +601,18 @@ priv fn App.carry_out(mut a: App) -> str {
         }
         .Nick { guild, user } => { b.str("nick", f.text("nick")); a.form_job(.Patch, "/guilds/$guild/members/${if user == a.store.me.id { "@me" } else { "$user" }}", b.done()) }
         .Note { user } => { a.notes.insert(user, f.text("note")); b.str("note", f.text("note")); a.form_job(.Put, "/users/@me/notes/$user", b.done()) }
+        .Colours { .. } => {
+            let p = a.palette_asked()
+            if p.clearest() < LEAST_WORDS { return "The words can hardly be read on that" }
+            a.prefs.keep_palette(move p)
+            a.over = .None
+            a.wish(.Save)
+        }
+        .Letters => {
+            a.prefs.letters = a.letters_asked()
+            a.over = .None
+            a.wish(.Save)
+        }
         .Sound => {
             a.prefs.ears = a.ears_asked()
             a.over = .None

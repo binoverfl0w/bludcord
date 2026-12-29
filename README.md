@@ -3,16 +3,14 @@
 <p align="center"><a href="https://binoverfl0w.github.io/bludcord/">binoverfl0w.github.io/bludcord</a></p>
 
 A Discord client for Linux, macOS and Windows, written in [Blood](https://github.com/anomalyco/blood): gateway, REST and
-window, one 14 MB program without a browser in it. Calls, films and voice messages are handled by a small C++ program beside it,
+window, one 16 MB program without a browser in it. Calls, films and voice messages are handled by a small C++ program beside it,
 `bludcord-av`, which runs only while it is needed (on Linux; see [Systems](#systems)), and vector stickers are drawn by an even smaller one, `bludcord-sticker`.
 
-![Messages](docs/messages.png)
-![Going anywhere](docs/quick.png)
-![A chain beside its channel](docs/chain.png)
-![In a call](docs/call.png)
-![The page for signing in, with its drop](docs/drop.png)
+![A channel, in the look called Vein](site/img/messages.webp)
+![One window in its four looks: Vein, Clear, Blood and Teams](site/img/looks.webp)
 
-The pictures show `bludcord --demo`, a made-up account that works without a network.
+The pictures show `bludcord --demo`, a made-up account that works without a network; `tools/pictures.py` takes them.
+bludcord is not affiliated with Discord.
 
 ## Systems
 
@@ -103,11 +101,14 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
   mouse is there; `#123` leads to that issue, code is coloured as Blood when it does not say what it is, and the last release of
   Blood stands over the channels, with those before it a click away
 - Markdown, code with colours, embeds, Discord's own and the usual emoji
-- what is meant for you, a mention or an answer to you, stands on red
+- what is meant for you, a mention or an answer to you, stands out from the rest
 - who wrote to you in private, or in a group, stands with their face above the servers until you have read it
 - spoilers, opened with a click; the preview of a hidden link is hidden with it
-- notifications, four looks after [blood-lang.org](https://blood-lang.org) and one after Microsoft Teams, with its own
-  letters or the system's
+- notifications
+- four looks: Vein, where everyone hangs as a drop on one line through the talk; Clear, plain and made for reading; Blood,
+  after [blood-lang.org](https://blood-lang.org); and one after Microsoft Teams. Nine sets of colours, dark and light, go with
+  any of them, and so do up to six of your own, which can be sent to a friend as a line of text. The letters are its own or
+  any font on your computer, as large as you like to read them
 - it starts with the page you left, before Discord has answered
 
 What it does not do: Nitro, the shop, quests and boosts, activities (games inside calls), webhooks and AutoMod,
@@ -205,12 +206,18 @@ sight, and in `~/.cache/bludcord` 200 MB of pictures no older than 30 days.
 
 ## Letters
 
-`assets/fonts/` has cuts of Open Mono Kinky (SIL Open Font License, `OFL.txt` in it) and belongs beside `bludcord` as `fonts/`. Without it, or with
-**Its own letters** switched off, the system's fonts are used from the next start on.
+`assets/fonts/` has cuts of Open Mono Kinky (SIL Open Font License, `OFL.txt` in it) and belongs beside `bludcord` as `fonts/`. Without it
+the system's fonts are used. **Letters** in the settings has every other font that is installed on the computer; one that is
+gone again gives way to the system's.
+
+`assets/fonts/vein/` is for the look called Vein: weights cut from Atkinson Hyperlegible Next, which the Braille Institute had
+made to keep letters apart that are easily mixed up (SIL Open Font License, `OFL.txt` there).
+
+`assets/fonts/clear/` is for the look called Clear: IBM Plex Sans as IBM made it (SIL Open Font License, `OFL.txt` there).
 
 `assets/fonts/teams/` is for the Teams look only and is used there either way: Selawik, which Microsoft made to take the same
 room as Segoe UI (SIL Open Font License, `OFL.txt` there), a slanted cut of it under a name of its own, and
-signs from Fluent UI System Icons (MIT, `LICENSE-signs`). bludcord is not made or approved by Microsoft.
+signs from Fluent UI System Icons (MIT, `LICENSE-signs`). bludcord is not affiliated with Microsoft.
 
 ## Starting
 

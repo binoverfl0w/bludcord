@@ -1,9 +1,9 @@
 namespace bludcord
 
-/// A channel where two others and the user talk, in the look numbered `skin`.
-priv fn office_at(skin: u8) -> App needs { Meter } {
+/// A channel where two others and the user talk, in the look numbered `look`.
+priv fn office_at(look: u8) -> App needs { Meter } {
     let a = signed_in()
-    a.prefs.skin = skin
+    a.prefs.look = look
     a.w = 1240.0
     a.h = 800.0
     let long = "a word and another and one more until it takes several lines of a wide window, which it does by going on and on and on, well past what anybody would want to read"
@@ -39,8 +39,8 @@ test "the Teams bar takes its room from the page, and gives it back with another
         assert a.barred == 48.0 && a.h == 752.0
         a.arrange()
         assert a.h == 752.0
-        let plain = office_at(0)
-        let _ = a.update(.Skin(0))
+        let plain = office_at(BLOODY)
+        let _ = a.update(.Look(BLOODY))
         a.arrange()
         assert a.barred == 0.0 && a.h == 800.0
         assert [(r.y, r.h) for r in a.rows] == [(r.y, r.h) for r in plain.rows]

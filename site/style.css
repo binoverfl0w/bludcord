@@ -87,7 +87,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   .do { gap: 12px 22px }
   .foot { left: calc(-1 * var(--pad)); right: calc(-1 * var(--pad)); bottom: 0; padding: 8px var(--pad) 10px; background: var(--ground) }
 }
-@media (max-width: 480px) { .says { display: none } .get { padding-inline: 24px } .mind { font-size: 12.5px } .tabs button { padding: 5px 9px } }
+@media (max-width: 600px) { .tabs { gap: 2px; margin-right: -7px } .tabs button { padding: 5px 7px } }
+@media (max-width: 480px) { :root { --drop: clamp(66px, 13.2svh, 21vw) } .says { display: none } .get { padding-inline: 24px } .mind { font-size: 12.5px } .tabs { gap: 1px; margin-right: -4px } .tabs button { padding: 7px 4px; font-size: 13px } }
 /* Too low for all of it: the smaller things go first, then it may be scrolled. */
 @media (max-height: 730px) and (min-aspect-ratio: 1/1) {
   :root { --top: clamp(28px, 5svh, 40px); --drop: clamp(64px, 12svh, 90px) }

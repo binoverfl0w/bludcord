@@ -22,7 +22,8 @@ pub fn prefs_json(p: Prefs) -> str {
     let shut = std.text.join(["\"$x\"" for x in p.shut], ",")
     let handy = std.text.join(["{\"id\":\"${e.id}\",\"name\":${quoted(e.name)},\"animated\":${e.animated}}" for e in p.handy], ",")
     let stickers = std.text.join(["{\"id\":\"${k.id}\",\"name\":${quoted(k.name)},\"format_type\":${k.format}}" for k in p.handy_stickers], ",")
-    "{\"look\":${p.skin},\"letters\":${p.letters},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"ears\":${ears_json(p.ears)}}\n"
+    let own = std.text.join(["{\"id\":${o.id},\"name\":${quoted(o.name)},\"inks\":\"${std.text.join([hex_of(c) for c in o.inks], " ")}\"}" for o in p.own], ",")
+    "{\"look\":${p.look},\"colours\":${p.colours},\"own\":[$own],\"font\":{\"words\":${quoted(p.letters.words)},\"heads\":${quoted(p.letters.heads)},\"code\":${quoted(p.letters.code)},\"size\":${p.letters.size}},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"ears\":${ears_json(p.ears)}}\n"
 }
 
 priv fn ears_json(e: Ears) -> str {
@@ -57,11 +58,25 @@ pub fn prefs_of(text: str) -> Prefs {
     let p = Prefs {}
     let doc = std.json.Doc.parse(text) catch { _ => return p }
     let n = doc.root()
-    p.skin = std.num.min(jnum(n, "look"), (SKINS.len() - 1)).to_u8()
+    if jget(n, "colours") is .Some(_) {
+        p.look = std.num.min(jnum(n, "look"), LOOKS.len() - 1).to_u8()
+        jeach(n, "own") { o =>
+            let id = std.num.min(std.num.max(jnum(o, "id"), OWN_COLOURS.to_u64()), 255).to_u8()
+            if p.own.len() < OWN_MOST && p.own_palette(id) is .None { if palette_in(jstr(o, "inks")) is .Some(x) { p.own.push(Palette { id, name: jstr(o, "name"), ..x }) } }
+        }
+        let c = std.num.min(jnum(n, "colours"), 255).to_u8()
+        p.colours = if c.to_u64() < COLOURS.len() || p.own_palette(c) is .Some(_) { c } else { colours_of_look(p.look) }
+    } else if jget(n, "look") is .Some(_) {
+        // Until 0.2.4 a look was its colours too; all but Teams' were drawn like Blood.
+        p.colours = std.num.min(jnum(n, "look"), 4).to_u8()
+        p.look = if p.colours == OFFICE { OFFICE } else { BLOODY }
+    }
     if jget(n, "people") is .Some(_) { p.people = jbool(n, "people") }
     if jget(n, "notify") is .Some(_) { p.notify = jbool(n, "notify") }
     p.calm = jbool(n, "calm")
-    if jget(n, "letters") is .Some(_) { p.letters = jbool(n, "letters") }
+    if jget(n, "font") is .Some(f) { let size = jnum(f, "size"); p.letters = Letters { words: jstr(f, "words"), heads: jstr(f, "heads"), code: jstr(f, "code"), size: if size == 0 { 0 } else { std.num.min(std.num.max(size, SMALLEST), LARGEST) } } }
+    // Until 0.2.4 there was a switch for the system's letters, which Teams' look did not heed.
+    else if jget(n, "letters") is .Some(_) && !jbool(n, "letters") && p.look != OFFICE { p.letters = Letters { words: SYSTEM, code: SYSTEM } }
     if jget(n, "past") is .Some(_) { p.past = jbool(n, "past") }
     if jget(n, "faces") is .Some(_) { p.faces = jbool(n, "faces") }
     if jget(n, "fresh") is .Some(_) { p.fresh = jbool(n, "fresh") }

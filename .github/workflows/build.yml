@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths-ignore: ["**.md", "docs/**", "site/**", ".github/workflows/site.yml"]
+    paths-ignore: ["**.md", "site/**", ".github/workflows/site.yml"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -89,7 +89,7 @@ jobs:
         part: [names phone stickers day, left page gone files pictures, acts wrong chain, shaky bot plays bots keeper, rail fresh]
         # What came later. The names of these jobs are what the rules of `main` wait for, so they stay as they are.
         include:
-          - { part: rail fresh, more: shift }
+          - { part: rail fresh, more: shift dress }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }

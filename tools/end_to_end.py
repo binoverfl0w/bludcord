@@ -597,10 +597,10 @@ def main():
             wait 1500
             click 40 105
             wait 1800
-            move 456 688
+            move 400 688
             wait 900
             shot 1.png
-            right 456 688
+            right 400 688
             wait 600
             shot 2.png
             key esc
@@ -706,7 +706,12 @@ def main():
 
     def shift():
         # In a server of one's own a channel goes under another category, where the rights are others, and takes them over. Then the
-        # category goes over the first; and the channel is opened, with its emoji in black.
+        # category goes over the first; and the channel is opened, with its emoji in black,
+        # which is so where the open one lies on red: in the look called Blood.
+        def blood(home):
+            os.makedirs(f"{home}/config/bludcord")
+            open(f"{home}/config/bludcord/prefs.json", "w").write('{"look": 0, "colours": 0}')
+
         out["shift"] = Run("shift", """
             wait 3200
             click 36 105
@@ -734,7 +739,7 @@ def main():
             click 150 183
             wait 700
             shot 7.png
-        """, token="test-token", controls=[
+        """, token="test-token", before=blood, controls=[
             (2.2, {"event": "GUILD_CREATE", "d": {"id": "6000", "name": "Own Hall", "icon": None, "owner_id": "1000001", "member_count": 1,
                                                   "roles": [{"id": "6000", "name": "@everyone", "permissions": str(1 << 10 | 1 << 11 | 1 << 16), "position": 0, "color": 0, "hoist": False, "mentionable": False}],
                                                   "channels": [{"id": i, "type": t, "name": n, "position": p, "parent_id": u, "permission_overwrites": o, "last_message_id": None} for i, t, n, p, u, o in (
@@ -769,7 +774,34 @@ def main():
             wait 500
         """, token="test-token", again="wait 1500\nshot 4.png")
 
-    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, keeper, stickers, names, chain, rail, shift, fresh)]
+    def dress():
+        # Colours that a friend sent as a line are put on and are there again after the next start; and a font that the settings
+        # name but the computer has not leaves nothing unwritten.
+        def odd(home):
+            os.makedirs(f"{home}/config/bludcord")
+            open(f"{home}/config/bludcord/prefs.json", "w").write('{"look": 2, "colours": 5, "font": {"words": "No Such Font", "code": "Nor This"}}')
+
+        out["dress"] = Run("dress", """
+            wait 2000
+            shot 1.png
+            key ctrl+,
+            wait 500
+            click 890 297
+            wait 600
+            wheel 990 550 900
+            wait 400
+            click 990 667
+            wait 200
+            key ctrl+a
+            type Moss: 10180f 0b110a e4efe0 8fd06a e5484d e3b341 5fcf8f 7fb7ff
+            wait 400
+            shot 2.png
+            key enter
+            wait 700
+            shot 3.png
+        """, token="test-token", before=odd, again="wait 1500\nshot 4.png")
+
+    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, keeper, stickers, names, chain, rail, shift, fresh, dress)]
     if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
     # A slow machine is not given everything at once.
     few = len(all_) if SLOW == 1 else 2
@@ -1003,6 +1035,18 @@ def main():
             w, h, at = pixels(f"{shots}/shift-{n}.png")
             yellow.append(sum(1 for x in range(80, 300) for y in range(170, 196) for r, g, b in [at(x, y)[:3]] if r > 180 and g > 130 and b < 120))
         check("shift: the emoji of the open channel is as black as its name", yellow[0] > 40 and yellow[1] == 0, yellow)
+
+    if "dress" in out:
+        from calls import pixels
+        kept = json.load(open(f"{out['dress'].home}/config/bludcord/prefs.json"))
+        check("dress: the colours are kept, and the letters stay as they were", kept["colours"] == 100 and [(o["name"], o["inks"].split()[0]) for o in kept["own"]] == [("Moss", "#10180f")] and kept["font"]["words"] == "No Such Font", kept)
+        seen = []
+        for n in range(1, 5):
+            w, h, at = pixels(f"{shots}/dress-{n}.png")
+            spots = [at(x, y)[:3] for x in range(330, 990, 2) for y in range(80, 700, 2)]
+            seen.append((sum(max(abs(a - b) for a, b in zip(p, (0x10, 0x18, 0x0f))) < 2 for p in spots) / len(spots), sum(min(at(x, y)[:3]) > 170 for x in range(360, 430) for y in range(22, 46))))
+        check("dress: they are worn while they are chosen, afterwards, and from the next start on", seen[0][0] == 0 and all(s[0] > 0.3 for s in seen[1:]), seen)
+        check("dress: a font that is not there gives way to another", min(s[1] for s in seen) > 100, seen)
 
     if "fresh" in out:
         c = out["fresh"]

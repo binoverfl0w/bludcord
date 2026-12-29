@@ -365,8 +365,8 @@ pub fn App.chain_came(mut a: App, channel: u64, from: u64, got: Vec<Message>) {
 pub fn App.arrange_chain(mut a: App) needs { Meter } {
     if !(a.panel_now() is .Chain) { return }
     let w = std.num.max(a.side_box_w(), 60.0)
-    a.chain.desk.lines = rows_of(mut a.widths, shown_text(a.chain.desk.edit), COMPOSE, w)
-    a.chain.box_h = std.num.min(a.chain.desk.lines.len(), 12).to_f32() * LINE + 25.0
+    a.chain.desk.lines = rows_of(mut a.widths, shown_text(a.chain.desk.edit), a.hand(), w)
+    a.chain.box_h = std.num.min(a.chain.desk.lines.len(), 12).to_f32() * a.row() + 25.0
     let held = if a.store.logs.get_view(a.open) is .Some(l) { l.msgs.len() } else { 0 }
     let now = (a.store.rev, a.store.epoch, held, a.chain.turn)
     if a.chain.seen == .Some(now) { return }
@@ -453,8 +453,8 @@ pub fn App.side_caret(mut a: App) -> Option<(f32, f32)> needs { Meter } {
     let r = a.chain.desk.lines[row]
     let before = part(text, std.num.min(r.from, text.len()), std.num.min(std.num.max(caret, r.from), text.len()))
     let first = top_line(a.chain.desk.lines, a.chain.desk.edit.at)
-    let x = a.main_x() + a.main_w() - a.panel_w() + SIDE_PAD + 14.0 + a.widths.of(before, COMPOSE, 0)
-    let y = a.h - FOOT - 8.0 - a.chain.box_h + 12.0 + (row - std.num.min(first, row)).to_f32() * LINE
+    let x = a.main_x() + a.main_w() - a.panel_w() + SIDE_PAD + 14.0 + a.widths.of(before, a.hand(), 0)
+    let y = a.h - FOOT - 8.0 - a.chain.box_h + 12.0 + (row - std.num.min(first, row)).to_f32() * a.row()
     .Some((x, y))
 }
 
@@ -552,11 +552,11 @@ priv fn draw_knots(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, room: f32) {
 priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
     let fw = w - SIDE_PAD * 2.0
     if !a.store.can_send(a.open) {
-        put(mut v, "sideshut", 0, SIDE_PAD, y, fw, 46.0, ui.Style { bg: .Some(s.card) }) { mut v => icon(mut v, "i", 0, .Lock, 14.0, 14.0, 18.0, s.faint); say(mut v, "You may read here, but not write", 40.0, 0.0, fw, 46.0, Pen { size: 13.0, color: s.faint }) }
+        put(mut v, "sideshut", 0, SIDE_PAD, y, fw, 46.0, ui.Style { radius: 13.0, bg: .Some(s.card) }) { mut v => icon(mut v, "i", 0, .Lock, 14.0, 14.0, 18.0, s.faint); say(mut v, "You may read here, but not write", 40.0, 0.0, fw, 46.0, Pen { size: 13.0, color: s.faint }) }
         return
     }
     let d = a.chain.desk.on
-    put(mut v, "sidefield", 0, SIDE_PAD, y, fw, a.field_h(), ui.Style { bg: .Some(s.card), border_w: 1.0, border: .Some(if d { s.fade(s.iris, 0.45) } else { s.card }) }) { mut v =>
+    put(mut v, "sidefield", 0, SIDE_PAD, y, fw, a.field_h(), if s.vein { ui.Style { radius: 20.0, bg: .Some(s.raise) } } else { ui.Style { radius: if s.office { 0.0 } else { 13.0 }, bg: .Some(s.card), border_w: 1.0, border: .Some(if d { s.fade(s.iris, 0.45) } else { s.card }) } }) { mut v =>
         let to = a.chain_target()
         let m = a.find_message(to)
         let own = m.author.id == a.store.me.id
@@ -576,9 +576,9 @@ priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
         if a.chain.desk.files.len() > 0 { draw_files(a, s, mut v, a.chain.desk.files, a.chain.desk.veils, true, top, fw); top += 50.0 }
         if a.chain.desk.gif is .Some(g) { draw_gif(a, s, mut v, g, true, top, fw); top += GIF_H }
         draw_box(a, s, mut v, a.chain.desk.edit, a.chain.desk.lines, a.chain.desk.stands, d, true, 14.0, top, a.side_box_w() + 8.0, a.chain.box_h, if a.chain.desk.gif is .Some(_) { WITH_GIF } else if own { "Go on" } else { "Answer $name" })
-        let low = top + a.chain.box_h - 41.0
+        let low = top + a.chain.box_h - a.keel()
         knob(mut v, s, "smile", .Smile, fw - 77.0, low, 36.0, a.over is .Emoji { .. } && a.beside(), "", .Side(.Tray))
         let ready = std.text.trim(a.chain.desk.edit.text) != "" || a.chain.desk.laden()
-        tap(mut v, "send", 0, fw - 41.0, low, 36.0, 36.0, ui.Style { bg: .Some(if ready { s.iris } else { ui.Color.clear() }), hover_bg: .Some(if ready { mix(s.iris, s.text, 0.2) } else { ui.Color.clear() }) }, .Side(.Send)) { mut v => icon(mut v, "i", 0, .Send, 8.0, 8.0, 20.0, if ready { s.back } else { s.faint }) }
+        tap(mut v, "send", 0, fw - 41.0, low, 36.0, 36.0, ui.Style { radius: if s.vein { 18.0 } else if s.office { 0.0 } else { 11.0 }, bg: .Some(if ready { if s.clear { s.love } else { s.iris } } else { ui.Color.clear() }), hover_bg: .Some(if ready { mix(s.iris, s.text, 0.2) } else { ui.Color.clear() }) }, .Side(.Send)) { mut v => icon(mut v, "i", 0, .Send, 8.0, 8.0, 20.0, if ready { if s.clear { s.on_love() } else { s.back } } else { s.faint }) }
     }
 }

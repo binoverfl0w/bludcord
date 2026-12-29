@@ -2,6 +2,21 @@
 
 What people who use bludcord will notice, newest first.
 
+## 0.3.0
+
+- A new look, **Vein**, easy on the eyes and like nothing else: one thin line runs through the talk and everyone hangs on it
+  as a drop, soft rose on dark, with letters made to be told apart. What is meant for you is said in a warmer bubble. Who
+  installs bludcord now begins with it; who has it already keeps what they chose. The page for signing in stays as it was.
+- Another new look, **Clear**, plain and made for reading: names over what people wrote, larger letters, calmer lists.
+- Looks and colours are chosen each on their own, in the settings: four looks (Vein, Clear, Blood, Teams) and nine sets of
+  colours, four of them new (Dusk, Ink, Slate, Paper). Any goes with any, so Teams can be dark now,
+  and another look leaves the colours as they are.
+- Colours of your own: the plus beside the others opens a board to pick them from, and the window wears them while you
+  choose. Eight are chosen and the rest follows from them; words that could not be read on what is behind them are not
+  accepted. You can keep six sets, and each can be copied as one line of text, which a friend can paste into theirs.
+- Letters of your own: any font on your computer, for the text, the headings and the code, and messages from 12 to 22 points
+  large. It is **Letters** in the settings, where the switch between bludcord's letters and the system's was.
+
 ## 0.2.4
 
 - On Linux notifications show bludcord's own icon.

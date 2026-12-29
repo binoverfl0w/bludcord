@@ -1,33 +1,40 @@
-/// The look of Microsoft Teams, light, for the fun of it: its colours, letters and signs, its bar over the window, and
-/// what else is drawn otherwise there. Colours are those of Fluent's `teamsLightTheme` and of Microsoft's own
+/// The look of Microsoft Teams, for the fun of it: its letters and signs, its bar over the window, and
+/// what else is drawn otherwise there. In its own colours they are those of Fluent's `teamsLightTheme` and of Microsoft's own
 /// pictures of the program; sizes are read off the latter. The signs are Fluent's (fonts/teams/LICENSE-signs), the
 /// letters Selawik, which is as wide as Segoe UI and free (fonts/teams/OFL.txt).
 namespace bludcord
 
-/// Its place in `SKINS`, and what a view that is drawn so carries in `look`.
+/// Its place in `LOOKS`, and what a view that is drawn so carries in `look`.
 pub const OFFICE: u8 = 1
-/// The user's own name where someone says it.
-pub const CALLED: u32 = 0xcc4a31
-const EDGE_OF_FIELDS: u32 = 0xd1d1d1
 
 const OFFICE_FIRST: u8 = 24
 const FACE_SIGNS: u8 = 30
 /// The files of its faces, in fonts/teams.
 pub const OFFICE_FACES: [(u8, str); 6] = [(24, "teams/regular"), (25, "teams/semibold"), (26, "teams/bold"), (27, "teams/italic"), (28, "teams/bolditalic"), (30, "teams/signs")]
 
-pub fn App.office(a: App) -> bool { a.prefs.skin == OFFICE }
+pub fn App.office(a: App) -> bool { a.signed && a.prefs.look == OFFICE }
 
-pub fn office_skin() -> Skin {
-    Skin { dark: false, office: true, back: hue(0xf1f5f9), ground: hue(0xffffff), card: hue(0xffffff), raise: hue(0xebebeb), line: hue(0xe5e9ed), faint: hue(0x707070), dim: hue(0x424242), text: hue(0x242424),
-        love: hue(0xd13438), gold: hue(0xbc4b09), rose: hue(0x5b5fc7), pine: hue(0x038387), foam: hue(0x13a10e), iris: hue(0x5b5fc7), link: hue(0x5b5fc7) }
-}
+/// A colour as Teams has it, or in other colours what stands in for it: `t` of the way from the ground to `to`.
+pub fn Skin.tone(s: Skin, own: u32, to: ui.Color, t: f32) -> ui.Color { if s.fluent { hue(own) } else { mix(s.ground, to, t) } }
+/// Edges of fields and buttons; a button's ground under the mouse; words that matter less.
+pub fn Skin.edge(s: Skin) -> ui.Color { s.tone(0xd1d1d1, s.text, 0.22) }
+pub fn Skin.hovered(s: Skin) -> ui.Color { s.tone(0xf5f5f5, s.text, 0.06) }
+pub fn Skin.lesser(s: Skin) -> ui.Color { if s.fluent { hue(0x616161) } else { s.dim } }
+pub fn Skin.good(s: Skin) -> ui.Color { if s.fluent { hue(0x107c10) } else { s.foam } }
+/// A pale plate under something in the colour of what is chosen.
+pub fn Skin.pale(s: Skin) -> ui.Color { s.tone(0xe8ebfa, s.iris, 0.17) }
+pub fn Skin.paler(s: Skin) -> ui.Color { s.tone(0xdcdff7, s.iris, 0.25) }
+pub fn Skin.called(s: Skin) -> ui.Color { if s.fluent { hue(0xcc4a31) } else { s.love } }
+/// The bar over the window, and the column of servers under it.
+pub fn Skin.bar(s: Skin) -> ui.Color { if s.fluent { hue(0xe2edf4) } else { mix(s.back, s.text, 0.04) } }
+pub fn Skin.rail(s: Skin) -> ui.Color { if s.fluent { hue(0xe3ecf4) } else { mix(s.back, s.text, 0.03) } }
 
 pub fn office_fill(s: Skin, f: Fill) -> ui.Color {
     match f {
-        .Code => s.ground, .Bit => hue(0xe6e6e6), .Chip => s.ground, .ChipMine => hue(0xe8ebfa), .Card => s.ground, .Quote => hue(0xb8bbe8)
+        .Code => s.ground, .Bit => s.tone(0xe6e6e6, s.text, 0.13), .Chip => s.ground, .ChipMine => s.pale(), .Card => s.ground, .Quote => s.tone(0xb8bbe8, s.iris, 0.45)
         .Bar(c) => if c == 0 { s.iris } else { s.named(c) }
-        .Mention => ui.Color.clear(), .Veil => hue(0xc7c7c7), .Tag => s.iris, .Stamp => s.love, .Rest => s.raise, .Share => hue(0xc7c7c7), .ShareMine => s.iris, .Line => s.line, .New => s.iris
-        .Push(k) => match k { 1 => s.iris, 3 => hue(0x107c10), 4 => s.love, _ => hue(0x616161) }, .Wave => s.faint, .Said => hue(0xf5f5f5), .Mine => hue(0xe8ebfa)
+        .Mention => ui.Color.clear(), .Veil => s.tone(0xc7c7c7, s.text, 0.26), .Tag => s.iris, .Stamp => s.love, .Rest => s.raise, .Share => s.tone(0xc7c7c7, s.text, 0.4), .ShareMine => s.iris, .Line => s.line, .New => s.iris
+        .Push(k) => match k { 1 => s.iris, 3 => s.good(), 4 => s.love, _ => s.lesser() }, .Wave => s.faint, .Said => s.tone(0xf5f5f5, s.text, 0.07), .Mine => s.pale(), .Gap => s.ground, .Vessel => s.line
     }
 }
 
@@ -98,7 +105,7 @@ pub fn office_dot(mut v: ui.View<Msg>, s: Skin, key: str, ix: u64, st: Status, x
         let m = size * 0.5
         dot(mut c, m, m, m, behind)
         dot(mut c, m, m, k * 0.5, s.status(st))
-        let p = pen(std.num.max(k * 0.13, 1.1), hue(0xffffff))
+        let p = pen(std.num.max(k * 0.13, 1.1), if s.dark { behind } else { hue(0xffffff) })
         match st {
             .Online => { c.line(pt(m - k * 0.22, m + k * 0.02), pt(m - k * 0.06, m + k * 0.18), p); c.line(pt(m - k * 0.06, m + k * 0.18), pt(m + k * 0.23, m - k * 0.14), p) }
             .Idle => { c.line(pt(m, m - k * 0.24), pt(m, m + k * 0.03), p); c.line(pt(m, m + k * 0.03), pt(m + k * 0.18, m + k * 0.14), p) }
@@ -111,17 +118,15 @@ pub fn office_dot(mut v: ui.View<Msg>, s: Skin, key: str, ix: u64, st: Status, x
 
 /// A button is full of its colour, or white with an edge.
 pub fn office_button(mut v: ui.View<Msg>, s: Skin, key: str, ix: u64, label: str, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, color: ui.Color, move msg: Msg) {
-    let bright = fill == s.iris || fill == s.love || fill == s.foam || fill == hue(0x107c10)
+    let bright = fill == s.iris || fill == s.love || fill == s.foam || fill == s.good()
     let st = if bright { ui.Style { radius: 4.0, bg: .Some(fill), hover_bg: .Some(mix(fill, s.text, 0.2)), pressed_bg: .Some(mix(fill, s.text, 0.35)) } }
-        else { ui.Style { radius: 4.0, bg: .Some(s.ground), border_w: 1.0, border: .Some(hue(EDGE_OF_FIELDS)), hover_bg: .Some(hue(0xf5f5f5)), pressed_bg: .Some(hue(0xe0e0e0)) } }
+        else { ui.Style { radius: 4.0, bg: .Some(s.ground), border_w: 1.0, border: .Some(s.edge()), hover_bg: .Some(s.hovered()), pressed_bg: .Some(s.tone(0xe0e0e0, s.text, 0.16)) } }
     tap(mut v, key, ix, x, y, w, h, st, move msg) { mut v => say(mut v, label, 0.0, 0.0, w, h, Pen { size: 13.5, face: ui.FACE_SEMIBOLD, color: if bright { s.ground } else if color == s.love { s.love } else { s.text }, mid: true }) }
 }
 
 // ---- over the window ----
 
 pub const OFFICE_BAR: f32 = 48.0
-const OFFICE_TOP: u32 = 0xe2edf4
-pub const OFFICE_RAIL: u32 = 0xe3ecf4
 /// How far a column's own things stand in from its edge.
 const INSET: f32 = 32.0
 
@@ -129,10 +134,10 @@ const INSET: f32 = 32.0
 pub fn draw_office_bar(a: App, s: Skin, mut v: ui.View<Msg>) {
     v.stack("officebar", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: OFFICE_BAR + a.h } }) { mut v =>
         plate(mut v, 0.0, OFFICE_BAR, a.w, a.h, 0.0, s.back)
-        plate(mut v, 0.0, 0.0, a.w, OFFICE_BAR, 0.0, hue(OFFICE_TOP))
+        plate(mut v, 0.0, 0.0, a.w, OFFICE_BAR, 0.0, s.bar())
         put(mut v, "logo", 0, 22.0, 11.0, 30.0, 26.0, ui.Style {}) { mut v => office_logo(mut v, s) }
         let w = std.num.min(468.0, a.w - 460.0)
-        tap(mut v, "search", 0, (a.w - w) * 0.5, 8.0, w, 32.0, ui.Style { radius: 4.0, bg: .Some(s.ground), hover_bg: .Some(s.ground), border_w: 1.0, border: .Some(hue(0xd8e0e6)), shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.1, cursor: .Some(.Text) }, .OpenQuick) { mut v =>
+        tap(mut v, "search", 0, (a.w - w) * 0.5, 8.0, w, 32.0, ui.Style { radius: 4.0, bg: .Some(s.ground), hover_bg: .Some(s.ground), border_w: 1.0, border: .Some(s.tone(0xd8e0e6, s.text, 0.18)), shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.1, cursor: .Some(.Text) }, .OpenQuick) { mut v =>
             icon(mut v, "i", 0, .Search, 11.0, 6.0, 20.0, s.dim)
             say(mut v, "Search ($CTRL+K)", 38.0, 0.0, w - 50.0, 32.0, Pen { size: 14.0, color: s.faint })
         }
@@ -140,7 +145,7 @@ pub fn draw_office_bar(a: App, s: Skin, mut v: ui.View<Msg>) {
         let x = a.w - 50.0
         tap(mut v, "self", 0, x, 8.0, 34.0, 34.0, ui.Style { radius: 17.0 }, .Card { user: me.id, x: a.w - 330.0, y: 6.0 }) { mut v =>
             face(mut v, a, s, "f", 0, me, 0.0, 0.0, 32.0, AVATAR)
-            office_dot(mut v, s, "dot", 0, Status.of(a.store.status), 20.0, 20.0, 14.0, hue(OFFICE_TOP))
+            office_dot(mut v, s, "dot", 0, Status.of(a.store.status), 20.0, 20.0, 14.0, s.bar())
         }
         knob(mut v, s, "gear", .Dots, x - 46.0, 6.0, 36.0, a.over is .Settings, "", .Settings)
         let word = match a.link { .Up => if a.store.ready { "" } else { "Loading…" }, .Joining => "Connecting…", .Down(_) => "Reconnecting…", .Refused { .. } | .Barred(_) => "Not connected" }
@@ -265,13 +270,16 @@ pub fn office_side_head(a: App, s: Skin, mut v: ui.View<Msg>) {
     }
 }
 
-/// The white plate of the line that is open.
+/// What the plate of the open line is: white, and in dark colours lighter than what is around it.
+priv fn Skin.chosen(s: Skin) -> ui.Color { if s.dark { mix(s.ground, s.text, 0.1) } else { s.ground } }
+
+/// The plate of the line that is open.
 priv fn row_style(s: Skin, here: bool) -> ui.Style {
-    if here { ui.Style { radius: 4.0, bg: .Some(s.ground), hover_bg: .Some(s.ground), shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.1 } } else { ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(s.ground, 0.65)) } }
+    if here { ui.Style { radius: 4.0, bg: .Some(s.chosen()), hover_bg: .Some(s.chosen()), shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.1 } } else { ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(s.ground, 0.65)) } }
 }
 
 /// An orange @ where someone called the user.
-priv fn call_mark(mut v: ui.View<Msg>, n: u64, right: f32, h: f32) { if n > 0 { say(mut v, if n > 1 { "@ $n" } else { "@" }, right - 50.0, 0.0, 50.0, h, Pen { size: 14.0, face: ui.FACE_SEMIBOLD, color: hue(CALLED), end: true }) } }
+priv fn call_mark(mut v: ui.View<Msg>, s: Skin, n: u64, right: f32, h: f32) { if n > 0 { say(mut v, if n > 1 { "@ $n" } else { "@" }, right - 50.0, 0.0, 50.0, h, Pen { size: 14.0, face: ui.FACE_SEMIBOLD, color: s.called(), end: true }) } }
 
 pub fn office_group(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, shut: bool, y: f32) {
     let w = a.side_w()
@@ -279,7 +287,7 @@ pub fn office_group(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, shut: bool, y
     tap_in(mut v, "group", id, 8.0, y + 8.0, w - 16.0, 24.0, ui.Style { radius: 4.0, opacity: if a.room_carried(id) { 0.3 } else { 1.0 } }, .Shut { id }, { move ev => room_reply(a, id, move ev) }) { mut v =>
         icon(mut v, "i", 0, if shut { .Right } else { .Down }, 5.0, 5.0, 14.0, if over { s.text } else { s.faint })
         let name = cut(mut v, a.store.title(id), 13.0, 0, w - 60.0)
-        tell_line(mut v, a, name, INSET - 8.0, 0.0, w - 50.0, 24.0, Pen { size: 13.0, color: if over { s.text } else { hue(0x616161) } })
+        tell_line(mut v, a, name, INSET - 8.0, 0.0, w - 50.0, 24.0, Pen { size: 13.0, color: if over { s.text } else { s.lesser() } })
     }
 }
 
@@ -298,8 +306,8 @@ pub fn office_channel(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, deep: bool,
         let heavy: u8 = if news && !here { ui.FACE_BOLD } else { 0 }
         let room = w - x - if pings > 0 { 56.0 } else { 12.0 }
         let name = cut(mut v, a.store.title(id), 14.0, heavy, room)
-        tell_line(mut v, a, name, x, 0.0, room + 6.0, h, Pen { size: 14.0, face: heavy, color: if a.store.is_muted(id) && !here { hue(0xa0a0a0) } else { s.text } })
-        call_mark(mut v, pings, w - 12.0, h)
+        tell_line(mut v, a, name, x, 0.0, room + 6.0, h, Pen { size: 14.0, face: heavy, color: if a.store.is_muted(id) && !here { s.tone(0xa0a0a0, s.text, 0.45) } else { s.text } })
+        call_mark(mut v, s, pings, w - 12.0, h)
     }
 }
 
@@ -314,11 +322,11 @@ pub fn office_talks(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
         tap(mut v, "friends", 0, 8.0, y, w - 16.0, 32.0, row_style(s, here), .Open { id: 0 }) { mut v =>
             icon(mut v, "i", 0, .People, 23.0, 5.0, 22.0, s.dim)
             say(mut v, "Friends", 52.0, 0.0, 160.0, 32.0, Pen { size: 14.0, face: if waiting > 0 { ui.FACE_BOLD } else { 0 }, color: s.text })
-            call_mark(mut v, waiting, w - 28.0, 32.0)
+            call_mark(mut v, s, waiting, w - 28.0, 32.0)
         }
         y += 38.0
     }
-    say(mut v, "Chats", INSET, y + 2.0, 160.0, 24.0, Pen { size: 13.0, color: hue(0x616161) })
+    say(mut v, "Chats", INSET, y + 2.0, 160.0, 24.0, Pen { size: 13.0, color: s.lesser() })
     y += 30.0
     for id in a.store.talks() {
         if y + 32.0 > up && y < up + h { office_talk(a, s, mut v, id, y) }
@@ -339,13 +347,13 @@ pub fn office_talk(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, y: f32) {
             let u = a.store.user(c.people[0])
             face(mut v, a, s, "f", 0, u, 22.0, 5.0, 22.0, AVATAR)
             let p = a.store.presence(u.id).status
-            if !(p is .Offline | .Hidden) { office_dot(mut v, s, "dot", 0, p, 34.0, 17.0, 12.0, if here || over { s.ground } else { s.back }) }
-        } else { put(mut v, "f", 0, 22.0, 5.0, 22.0, 22.0, ui.Style { radius: 11.0, bg: .Some(hue(0xdcdff7)) }) { mut v => icon(mut v, "i", 0, .People, 4.0, 4.0, 14.0, s.iris) } }
+            if !(p is .Offline | .Hidden) { office_dot(mut v, s, "dot", 0, p, 34.0, 17.0, 12.0, if here { s.chosen() } else if over { s.ground } else { s.back }) }
+        } else { put(mut v, "f", 0, 22.0, 5.0, 22.0, 22.0, ui.Style { radius: 11.0, bg: .Some(s.paler()) }) { mut v => icon(mut v, "i", 0, .People, 4.0, 4.0, 14.0, s.iris) } }
         let heavy: u8 = if news { ui.FACE_BOLD } else { 0 }
         let room = w - 52.0 - if pings > 0 { 56.0 } else { 12.0 }
         let name = cut(mut v, a.store.title(id), 14.0, heavy, room)
         tell_line(mut v, a, name, 52.0, 0.0, room + 6.0, 32.0, Pen { size: 14.0, face: heavy, color: s.text })
-        call_mark(mut v, pings, w - 12.0, 32.0)
+        call_mark(mut v, s, pings, w - 12.0, 32.0)
     }
 }
 
@@ -363,7 +371,7 @@ pub fn office_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
             if !(st is .Offline | .Hidden) { office_dot(mut v, s, "dot", 0, st, 20.0, 20.0, 14.0, s.ground) }
         }
     } else {
-        tap(mut v, "fold", 0, 20.0, y, 32.0, 32.0, ui.Style { radius: if c.guild == 0 { 16.0 } else { 6.0 }, bg: .Some(hue(0xe8ebfa)), hover_bg: .Some(hue(0xdcdff7)) }, .Fold) { mut v => icon(mut v, "i", 0, channel_icon(a, a.open), 6.0, 6.0, 20.0, s.iris) }
+        tap(mut v, "fold", 0, 20.0, y, 32.0, 32.0, ui.Style { radius: if c.guild == 0 { 16.0 } else { 6.0 }, bg: .Some(s.pale()), hover_bg: .Some(s.paler()) }, .Fold) { mut v => icon(mut v, "i", 0, channel_icon(a, a.open), 6.0, 6.0, 20.0, s.iris) }
     }
     let threads = c.kind is .Text | .News
     let phone = c.kind is .Dm | .Group && !a.store.bot && !a.in_call(c.id)
@@ -374,7 +382,7 @@ pub fn office_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
     if !(c.kind is .Dm | .Forum) { knob(mut v, s, "people", .People, right, y - 2.0, 36.0, a.panel_now() is .People, "People", .Panel(.People)); right -= 38.0 }
     if away { knob(mut v, s, "tocall", .Live, right, y - 2.0, 36.0, true, "To the call", .InCall(.Goto)); right -= 38.0 }
     if phone {
-        plate(mut v, right + 30.0, y + 5.0, 1.0, 22.0, 0.0, hue(0xe0e0e0))
+        plate(mut v, right + 30.0, y + 5.0, 1.0, 22.0, 0.0, s.tone(0xe0e0e0, s.text, 0.16))
         right -= 82.0
         tap(mut v, "phone", 0, right, y, 104.0, 32.0, ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(s.text, 0.05)) }, .InCall(.Join(c.id))) { mut v =>
             icon(mut v, "i", 0, .Camera, 6.0, 6.0, 20.0, s.dim)
@@ -396,7 +404,7 @@ pub fn office_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
             let (word, msg, lit) = tabs[i].clone()
             let k = width_of(mut v, word, 14.0, ui.FACE_SEMIBOLD) + 18.0
             tap(mut v, "tab", i, x, y, k, HEAD - y - 1.0, ui.Style {}, move msg) { mut v =>
-                say(mut v, word, 0.0, 2.0, k, 32.0, Pen { size: 14.0, face: if lit { ui.FACE_SEMIBOLD } else { 0 }, color: if lit { s.text } else { hue(0x616161) }, mid: true })
+                say(mut v, word, 0.0, 2.0, k, 32.0, Pen { size: 14.0, face: if lit { ui.FACE_SEMIBOLD } else { 0 }, color: if lit { s.text } else { s.lesser() }, mid: true })
                 if lit { plate(mut v, 9.0, HEAD - y - 4.0, k - 18.0, 3.0, 1.5, s.iris) }
             }
             x += k

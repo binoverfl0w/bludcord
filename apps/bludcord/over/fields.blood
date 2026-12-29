@@ -24,7 +24,8 @@ pub fn App.arrange_form(mut a: App) needs { Meter } {
         if kind is .Tall { a.form.entries[i].lines = rows_of(mut a.widths, shown_text(a.form.entries[i].edit), 14.0, FIELD_W - 26.0) }
         if kind is .Note { a.form.entries[i].lines = rows_of(mut a.widths, a.form.entries[i].label, 13.0, FIELD_W) }
         let h = match kind {
-            .Line | .Swatch | .File => 22.0 + FIELD + 12.0 + if a.offers_shown(i) { std.num.min(a.form.entries[i].picks.len(), PICKS).to_f32() * PICK + 6.0 } else { 0.0 }
+            .Swatch => 22.0 + FIELD + 12.0 + if a.form.open == .Some(i) { BOARD_ROOM } else { 0.0 }
+            .Line | .File => 22.0 + FIELD + 12.0 + if a.offers_shown(i) { std.num.min(a.form.entries[i].picks.len(), PICKS).to_f32() * PICK + 6.0 } else { 0.0 }
             .Try => 22.0 + FIELD + 12.0
             .Tall => 22.0 + tall_h(a.form.entries[i]) + 12.0
             .Pick => 22.0 + FIELD + 12.0 + if a.form.open == .Some(i) { a.open_h(i) } else { 0.0 }
@@ -45,6 +46,7 @@ pub fn App.arrange_form(mut a: App) needs { Meter } {
     let o = Pane.Picks.ix()
     a.slide_most[o] = if a.form.open is .Some(n) { picks_over(a.picks(a.form.entries[n], a.form.query).len()) } else { 0.0 }
     a.slides[o] = std.num.min(a.slides[o], a.slide_most[o])
+    a.mind_samples()
 }
 
 /// How far `n` open choices can be scrolled.
@@ -70,6 +72,7 @@ pub fn App.write_field(mut a: App, n: u64, text: str) {
     a.form.entries[n].text = text.clone()
     a.form.entries[n].chosen.clear()
     a.form.wrong = ""
+    a.painted(n)
     if a.form.entries[n].offers { a.offer_key = a.form.entries[n].key.clone(); a.form_due = a.now + 300 }
 }
 
@@ -145,7 +148,7 @@ priv fn first_of(e: Entry) -> u64 {
 
 /// Enter: takes the first choice of an open list, or sends the form.
 pub fn App.form_enter(mut a: App) {
-    if a.form.open is .Some(n) {
+    if a.form.open is .Some(n) && a.painting() is .None {
         let all = a.picks(a.form.entries[n], a.form.query)
         if all.len() > 0 { a.choose(n, all[0].value) }
         return
@@ -156,6 +159,7 @@ pub fn App.form_enter(mut a: App) {
 pub fn App.unfold(mut a: App, n: u64) {
     a.form.query = ""
     a.form.open = if a.form.open == .Some(n) { Option<u64>.None } else { .Some(n) }
+    if a.painting() is .Some(_) { a.mind_board(); return }
     // What is chosen now is in sight, with some of what stands around it.
     let at: u64 = 0
     let all = a.picks(a.form.entries[n], "")
@@ -163,10 +167,15 @@ pub fn App.unfold(mut a: App, n: u64) {
     a.slides[Pane.Picks.ix()] = std.num.min(if at > 2 { (at - 2).to_f32() * PICK } else { 0.0 }, picks_over(all.len()))
 }
 
+/// Whether the form changes how the window looks: it stands aside then, and stays where it is when it grows.
+priv fn App.aside(a: App) -> bool { a.form.duty is .Colours { .. } | .Letters }
+pub fn App.form_x(a: App) -> f32 { if a.aside() { std.num.max(a.w - FORM_W - 20.0, 0.0) } else { (a.w - FORM_W) * 0.5 } }
+priv fn App.form_y(a: App, h: f32) -> f32 { std.num.max((if a.aside() { 70.0 } else { a.h - h }) * 0.42, 14.0) }
+
 /// Where the entries of the form start in the window.
 pub fn App.form_top(a: App) -> f32 {
     let head: f32 = if a.form.note != "" { 82.0 } else { 62.0 }
-    std.num.max((a.h - head - a.form_room() - 68.0) * 0.42, 14.0) + head
+    a.form_y(head + a.form_room() + 68.0) + head
 }
 
 // ---- a form ----
@@ -176,11 +185,15 @@ pub fn draw_form(a: App, s: Skin, mut v: ui.View<Msg>) {
     let room = a.form_room()
     let head: f32 = if f.note != "" { 82.0 } else { 62.0 }
     let h = head + room + 68.0
-    floating(mut v, s, "form", (a.w - FORM_W) * 0.5, std.num.max((a.h - h) * 0.42, 14.0), FORM_W, h, 18.0, { move ev => wheel(.Form, move ev) }) { mut v =>
+    floating(mut v, s, "form", a.form_x(), a.form_y(h), FORM_W, h, 18.0, { move ev => wheel(.Form, move ev) }) { mut v =>
         let title = cut(mut v, s.head(f.title), s.head_size(26.0), FACE_TALL, FIELD_W - 30.0)
         tell_line(mut v, a, title, FORM_PAD, 15.0, FIELD_W, 30.0, Pen { size: s.head_size(26.0), face: FACE_TALL, color: s.text })
         if f.note != "" { let t = cut(mut v, f.note, 12.5, 0, FIELD_W); tell_line(mut v, a, t, FORM_PAD, 44.0, FIELD_W, 20.0, Pen { size: 12.5, color: s.dim }) }
         knob(mut v, s, "shut", .Cross, FORM_W - 46.0, 13.0, 34.0, false, "", .Close)
+        if a.trying() {
+            knob(mut v, s, "tell", .Copy, FORM_W - 84.0, 13.0, 34.0, false, "", .Do(.Copy(a.palette_asked().told())))
+            if on(mut v, "tell", 0) { tip(mut v, s, "Copy to share", FORM_W - 67.0, 50.0) }
+        }
         let hold = v.open_stack_at("rows", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: head } })
         let clip = v.style(ui.Style { clip_children: true })
         v.stack("in", ui.Box { w: .Fixed { pt: FORM_W }, h: .Fixed { pt: room }, style: clip }) { mut v =>
@@ -203,6 +216,8 @@ priv fn draw_entry(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, y: f32) {
     if !(e.kind is .Flag | .Tri | .Note | .Head) {
         let label = cut(mut v, "${e.label}${if e.needed { "" } else if a.form.duty is .Run { .. } | .Modal { .. } { "  ·  if you like" } else { "" }}", 12.0, ui.FACE_SEMIBOLD, FIELD_W - 60.0)
         tell_line(mut v, a, label, x, y, FIELD_W, 20.0, Pen { size: 12.0, face: ui.FACE_SEMIBOLD, color: s.dim })
+        let murmur = a.murmur(e.key)
+        if murmur != "" { say(mut v, murmur, x, y, FIELD_W, 20.0, Pen { size: 11.5, face: ui.FACE_MEDIUM, color: s.love, end: true }) }
         if e.long > 0 && !(e.kind is .Swatch) {
             let n = char_count(if e.kind is .Tall { e.edit.text } else { e.text })
             if n * 5 > e.long * 4 { say(mut v, "${e.long.to_i64() - n.to_i64()}", x, y, FIELD_W, 20.0, Pen { size: 11.5, color: if n > e.long { s.love } else { s.faint }, end: true }) }
@@ -211,16 +226,23 @@ priv fn draw_entry(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, y: f32) {
     let fy = y + 22.0
     match e.kind {
         .Line => {
-            text_field(mut v, s, "field", i, .None, e.hint, e.text, x, fy, FIELD_W, FIELD, { move t => Msg.Field { n: i, text: move t } })
+            let told = a.trying() && e.key == TOLD
+            text_field(mut v, s, "field", i, .None, e.hint, e.text, x, fy, FIELD_W - if told { 88.0 } else { 0.0 }, FIELD, { move t => Msg.Field { n: i, text: move t } })
+            if told { word_button(mut v, s, "copy", i, "Copy", x + FIELD_W - 80.0, fy, 80.0, FIELD, s.raise, s.text, .Do(.Copy(a.palette_asked().told()))) }
             if a.offers_shown(i) { for k in 0..std.num.min(e.picks.len(), PICKS) { choice_row(a, s, mut v, "offer", k, e.picks[k], false, x, fy + FIELD + 3.0 + k.to_f32() * PICK, .Offer { n: i, k }) } }
         }
         .Swatch => {
             text_field(mut v, s, "field", i, .None, e.hint, e.text, x, fy, 120.0, FIELD, { move t => Msg.Field { n: i, text: move t } })
             let now = color_of(e.text)
-            if now is .Some(c) { plate(mut v, x + 92.0, fy + 11.0, 18.0, 18.0, 6.0, hue(c)) }
-            for k in 0..SWATCHES.len() {
-                let c = SWATCHES[k]
-                tap(mut v, "swatch$i", k, x + 134.0 + k.to_f32() * 27.8, fy + 8.0, 24.0, 24.0, ui.Style { radius: 8.0, bg: .Some(hue(c)), border_w: if now == .Some(c) { 2.0 } else { 0.0 }, border: .Some(s.text), hover_opacity: .Some(0.8) }, .Field { n: i, text: hex_of(c) }) { mut _ => }
+            let open = a.form.open == .Some(i)
+            tap(mut v, "chip", i, x + 86.0, fy + 7.0, 26.0, 26.0, ui.Style { radius: 7.0, bg: .Some(if now is .Some(c) { hue(c) } else { s.raise }), border_w: if open { 2.0 } else { 1.0 }, border: .Some(if open { s.text } else { s.faint }) }, .Unfold { n: i }) { mut _ => }
+            if open { draw_board(a, mut v, i, x, fy + FIELD + 8.0, FIELD_W) }
+            // Those behind words are hard to tell from the form, so they have an edge.
+            let shades = a.shades(e.key)
+            let edge: f32 = if a.trying() { 1.0 } else { 0.0 }
+            for k in 0..shades.len() {
+                let c = shades[k]
+                tap(mut v, "swatch$i", k, x + 134.0 + k.to_f32() * 27.8, fy + 8.0, 24.0, 24.0, ui.Style { radius: 8.0, bg: .Some(hue(c)), border_w: if now == .Some(c) { 2.0 } else { edge }, border: .Some(if now == .Some(c) { s.text } else { s.raise }), hover_opacity: .Some(0.8) }, .Field { n: i, text: hex_of(c) }) { mut _ => }
             }
         }
         .File => {
@@ -283,8 +305,12 @@ priv fn choice_row(a: App, s: Skin, mut v: ui.View<Msg>, key: str, k: u64, c: Ch
         let left: f32 = 12.0
         if c.emoji.name != "" { let _ = picture(mut v, a, "e", 0, emoji_pic(c.emoji, 26.0, a.scene()), 9.0, 6.0, 20.0, 20.0, 0.0); left = 36.0 }
         else if c.color != 0 { plate(mut v, 12.0, 11.0, 10.0, 10.0, 5.0, hue(c.color)); left = 30.0 }
-        let label = cut(mut v, c.label, 13.5, ui.FACE_MEDIUM, FIELD_W * 0.6)
-        tell_line(mut v, a, label, left, 0.0, FIELD_W * 0.65, PICK - 2.0, Pen { size: 13.5, face: ui.FACE_MEDIUM, color: s.text })
+        // The name of a font is written in it.
+        let sample = a.sample_of(c.value)
+        let face = sample ?? ui.FACE_MEDIUM
+        let size: f32 = if sample is .Some(_) { 15.0 } else { 13.5 }
+        let label = cut(mut v, c.label, size, face, FIELD_W * 0.6)
+        tell_line(mut v, a, label, left, 0.0, FIELD_W * 0.65, PICK - 2.0, Pen { size, face, color: s.text })
         let note = cut(mut v, c.note, 12.0, 0, FIELD_W * 0.3)
         tell_line(mut v, a, note, FIELD_W * 0.6, 0.0, FIELD_W * 0.4 - if lit { 34.0 } else { 12.0 }, PICK - 2.0, Pen { size: 12.0, color: s.faint, end: true })
         if lit { icon(mut v, "c", 0, .Check, FIELD_W - 26.0, 8.0, 16.0, s.iris) }

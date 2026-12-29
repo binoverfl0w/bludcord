@@ -65,6 +65,7 @@ pub fn App.hear(mut a: App, move n: News) {
         .Renewed { old, new } => if a.signed && a.token == old { a.token = new.clone(); a.wish(.Renew(new)) }
         .Note { text, bad } => a.say(text, bad)
         .Release(version) => a.heard_release(version)
+        .Fonts(all) => { a.fonts = move all; a.name_fonts() }
         .Versions(all) => a.heard_versions(all)
         .Av(x) => { let _ = a.heard_av(x) }
         .Dropped { paths } => {
@@ -102,6 +103,8 @@ pub fn App.sign_in(mut a: App, token: str, keep: bool) {
     a.token_text = ""
     a.trouble = ""
     a.signed = true
+    // The page for signing in has letters of its own.
+    a.measure_anew()
     a.link = .Joining
     a.cold = false
     a.store = Store.new()
@@ -110,7 +113,7 @@ pub fn App.sign_in(mut a: App, token: str, keep: bool) {
 }
 
 /// Other letters are as wide as they are: nothing that was measured holds.
-priv fn App.measure_anew(mut a: App) {
+pub fn App.measure_anew(mut a: App) {
     a.widths = Widths {}
     a.laid.clear()
     a.hit_sheets.clear()
@@ -437,7 +440,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Veil { n } => if n < a.files.len() { let f = a.files[n].clone(); if a.veils.contains(f) { a.veils.retain { x => x != f } } else { a.veils.push(f) } }
         .Field { n, text } => a.write_field(n, text)
         .FieldOn { n } => if n < a.form.entries.len() { a.form.entries[n].on = !a.form.entries[n].on; a.gear_tried() }
-        .Unfold { n } => { a.unfold(n); if a.form.open is .Some(_) { a.wish(.FocusField) } }
+        .Unfold { n } => { a.unfold(n); if a.form.open is .Some(_) && a.form.entries[n].kind is .Pick { a.wish(.FocusField) } }
         .Pick { n, value } => { a.choose(n, value); a.gear_tried() }
         .PickQuery(t) => { a.form.query = t.clone(); a.slides[Pane.Picks.ix()] = 0.0 }
         .TryMic => a.try_mic()
@@ -489,9 +492,12 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             // A person's own status is a setting of the account; over the gateway alone it may not count.
             if !a.store.bot { a.wish(.Ask(Job { tag: .Hush, verb: .Patch, path: "/users/@me/settings", body: "{\"status\":${quoted(s)}}" })) }
         }
-        .Skin(n) => { a.prefs.skin = n; a.measure_anew(); a.wish(.Save) }
+        .Look(n) => { a.prefs.look = n; a.measure_anew(); a.wish(.Save) }
+        // Those of one's own, clicked once more, are to be changed.
+        .Colours(n) => if n >= OWN_COLOURS && n == a.prefs.colours { a.open_form(.Colours { id: n }) } else { a.prefs.colours = n; a.wish(.Save) }
+        .Board { n, strip, ev } => a.board_input(n, strip, ev)
         .Flag { n } => {
-            match n { 0 => a.prefs.notify = !a.prefs.notify, 1 => a.prefs.people = !a.prefs.people, 3 => { a.prefs.letters = !a.prefs.letters; a.measure_anew() }, 4 => { a.prefs.past = !a.prefs.past; if !a.prefs.past { a.wish(.NoPast) } }, 5 => a.prefs.fresh = !a.prefs.fresh, _ => a.prefs.calm = !a.prefs.calm }
+            match n { 0 => a.prefs.notify = !a.prefs.notify, 1 => a.prefs.people = !a.prefs.people, 4 => { a.prefs.past = !a.prefs.past; if !a.prefs.past { a.wish(.NoPast) } }, 5 => a.prefs.fresh = !a.prefs.fresh, _ => a.prefs.calm = !a.prefs.calm }
             a.wish(.Save)
         }
         .Token(t) => a.token_text = t.clone()
@@ -971,12 +977,12 @@ pub fn App.box_input(mut a: App, ev: ui.InputEvent) -> bool needs { Meter } {
 
 priv fn App.box_offset(a: App, x: f32, y: f32) -> u64 needs { Meter } {
     let first = a.first_line()
-    let n = first + (std.num.max(y - 12.0, 0.0) / LINE).to_u64()
+    let n = first + (std.num.max(y - 12.0, 0.0) / a.row()).to_u64()
     let r = a.lines[std.num.min(n, a.lines.len() - 1)]
     // The lines may be those of a text that something is being composed into, so their ends need not
     // fall between two characters of this one.
     let b = std.bytes.of_str(a.edit.text)
-    back(b, offset_at(a.edit.text, Row { from: back(b, r.from), to: back(b, r.to) }, x, COMPOSE, 0))
+    back(b, offset_at(a.edit.text, Row { from: back(b, r.from), to: back(b, r.to) }, x, a.hand(), 0))
 }
 
 /// The first line of the box in view, when it holds more than it can show.
@@ -1015,14 +1021,15 @@ priv fn App.box_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool needs { Meter }
         }
     }
     if a.global_key(k, m) { return false }
+    let size = a.hand()
     match k {
         .Enter => if m.shift || m.opt { a.typed("\n") } else { a.send() }
         .Backspace => { a.edit.erase(false, m.cmd); a.suggest() }
         .Delete => { a.edit.erase(true, m.cmd); a.suggest() }
         .Left => { a.edit.left(m.cmd, m.shift); a.suggest() }
         .Right => { a.edit.right(m.cmd, m.shift); a.suggest() }
-        .Up => if a.edit.text == "" && !m.shift { if !a.side { a.edit_last() } } else if !a.edit.climb(mut a.widths, a.lines, -1, COMPOSE, m.shift) { a.edit.at = 0; if !m.shift { a.edit.mark = 0 } }
-        .Down => if !a.edit.climb(mut a.widths, a.lines, 1, COMPOSE, m.shift) { a.edit.at = a.edit.text.len(); if !m.shift { a.edit.mark = a.edit.at } }
+        .Up => if a.edit.text == "" && !m.shift { if !a.side { a.edit_last() } } else if !a.edit.climb(mut a.widths, a.lines, -1, size, m.shift) { a.edit.at = 0; if !m.shift { a.edit.mark = 0 } }
+        .Down => if !a.edit.climb(mut a.widths, a.lines, 1, size, m.shift) { a.edit.at = a.edit.text.len(); if !m.shift { a.edit.mark = a.edit.at } }
         .Home => a.edit.edge(a.lines, false, m.shift)
         .End => a.edit.edge(a.lines, true, m.shift)
         .Char { ch } if m.cmd => match ch {
@@ -1546,8 +1553,9 @@ pub fn App.deed(mut a: App, d: Deed) {
             a.under = under
         }
         .Fill(duty) => a.open_form(duty)
+        .DropColours { id } => { a.prefs.drop_palette(id); a.over = .None; a.wish(.Save) }
         .List(stock) => { a.under = true; a.open_shelf(stock) }
-        .Copy(text) => { a.wish(.Clip(text.clone())); a.say("Copied", false); if a.under { a.over = .Shelf } }
+        .Copy(text) => { a.wish(.Clip(text.clone())); a.say("Copied", false); if was is .Form { a.over = .Form } else if a.under { a.over = .Shelf } }
         .CopyPicture(k) => a.copy_picture(k)
         .SavePicture(k) => a.save_picture(k)
         .Web(url) => a.browse(url)

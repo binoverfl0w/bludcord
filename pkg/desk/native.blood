@@ -16,6 +16,10 @@ pub shareable extern service Native {
     priv fn huge(on: u64) -> u64 = "desk_huge"
     priv fn program(mut out: [u8]) -> u64 = "desk_program"
     priv fn font(pattern: [u8], mut out: [u8]) -> u64 = "desk_font"
+    /// The families there are, one to a line, each after a space or, where all letters are as wide, a `=`.
+    priv fn families(mut out: [u8]) -> u64 = "desk_families"
+    /// By what the slanted letters of a family are loaded.
+    priv fn slanted(family: [u8], bold: u64, mut out: [u8]) -> u64 = "desk_slanted"
     /// Draws the one emoji in `text` as `size` x `size` RGBA. 0 when no font here has a picture of it.
     fn emoji(text: [u8], size: u64, mut out: [u8]) -> u64 = "desk_emoji"
 
@@ -50,6 +54,31 @@ pub fn program_dir() -> str needs { Native } {
     let n = Native.program(mut out)
     let whole = std.text.from_utf8_lossy(out.view_of()[0..n])
     if std.path.parent_view_in(std.path.host_flavor(), whole) is .Some(d) { "$d" } else { "" }
+}
+
+/// A font by the name of its family, and whether all its letters are as wide.
+@derive(Eq, Show)
+pub struct Family { pub name: str, pub even: bool }
+
+/// The fonts that words can be written in, by name. Takes a moment.
+pub fn families() -> Vec<Family> needs { Native } {
+    let out: Vec<u8> = Vec.filled(262_144, 0)
+    let n = Native.families(mut out)
+    let all: Vec<Family> = []
+    for l in std.text.from_utf8_lossy(out.view_of()[0..n]).split("\n") {
+        if l.len() < 2 { continue }
+        all.push(Family { name: if l.starts_with("=") { l.replace("=", "") } else { std.text.trim(l) }, even: l.starts_with("=") })
+    }
+    all.sort_by_key { f => std.text.lower(f.name) }
+    all
+}
+
+/// What a window loads the slanted letters of a family by: a file, or a name of their own. "" where it has none, or
+/// where they can not be told apart from the upright.
+pub fn slanted(family: str, bold: bool) -> str needs { Native } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let n = Native.slanted(std.bytes.of_str(family), if bold { 1 } else { 0 }, mut out)
+    std.text.from_utf8_lossy(out.view_of()[0..n])
 }
 
 /// The font file that a Fontconfig pattern such as `sans-serif:italic` names; "" where there is no Fontconfig.

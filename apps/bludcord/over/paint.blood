@@ -1,0 +1,245 @@
+/// Choosing colours and letters: a board to pick a colour from, and what an open form says of either while it is tried.
+namespace bludcord
+
+pub const BOARD_H: f32 = 128.0
+pub const STRIP_H: f32 = 16.0
+/// What the two take below a field.
+pub const BOARD_ROOM: f32 = 168.0
+/// The field with the line of text that a palette can be sent as.
+pub const TOLD: str = "told"
+/// So many pixels wide are their pictures, which are drawn larger.
+const BOARD_PX: u64 = 128
+const BOARD_ROWS: u64 = 64
+const STRIP_ROWS: u64 = 8
+
+/// The board has one hue in all its strengths; the strip under it has all hues.
+pub struct Board {
+    pub image: ui.ImageId = ui.ImageId.none()
+    pub strip: ui.ImageId = ui.ImageId.none()
+    /// The hue the picture has; below 0 it has none yet.
+    pub painted: f32 = -1.0
+    /// Hue, strength and brightness of what is chosen. Black has no hue of its own, so they are kept beside the colour.
+    pub hue: f32 = 0.0
+    pub strength: f32 = 0.0
+    pub bright: f32 = 0.0
+    /// Whether the mouse holds on to it, and to which.
+    pub held: bool = false
+    pub on_strip: bool = false
+}
+
+pub fn board_pixels(hue: f32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..BOARD_ROWS { for x in 0..BOARD_PX { paint_px(mut out, rgb_of(hue, x.to_f32() / (BOARD_PX - 1).to_f32(), 1.0 - y.to_f32() / (BOARD_ROWS - 1).to_f32())) } }
+    out
+}
+pub fn strip_pixels() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..STRIP_ROWS { for x in 0..BOARD_PX { paint_px(mut out, rgb_of(x.to_f32() / (BOARD_PX - 1).to_f32(), 1.0, 1.0)) } }
+    out
+}
+priv fn paint_px(mut out: Vec<u8>, c: u32) { out.push(((c >> 16) & 255).to_u8()); out.push(((c >> 8) & 255).to_u8()); out.push((c & 255).to_u8()); out.push(255) }
+
+/// The field whose board is open.
+pub fn App.painting(a: App) -> Option<u64> {
+    if !(a.over is .Form) { return .None }
+    let .Some(n) = a.form.open else { return .None }
+    if n < a.form.entries.len() && a.form.entries[n].kind is .Swatch { .Some(n) } else { .None }
+}
+
+/// Paints what the board lacks, and lets go of it when it is closed. True when there is something new to show.
+pub fn App.board_turn(mut a: App, mut win: ui.Window) -> bool needs { ui.WindowHost } {
+    if a.painting() is .None {
+        if a.board.painted < 0.0 { return false }
+        win.release_image(a.board.image)
+        win.release_image(a.board.strip)
+        a.board = Board {}
+        return false
+    }
+    let hue = a.board.hue
+    if hue == a.board.painted { return false }
+    if a.board.painted < 0.0 { a.board.strip = win.replace_image(a.board.strip, strip_pixels(), BOARD_PX, STRIP_ROWS) }
+    a.board.image = win.replace_image(a.board.image, board_pixels(hue), BOARD_PX, BOARD_ROWS)
+    a.board.painted = hue
+    true
+}
+
+pub fn draw_board(a: App, mut v: ui.View<Msg>, n: u64, x: f32, y: f32, w: f32) {
+    let hue_at = a.board.hue
+    let strength = a.board.strength
+    let bright = a.board.bright
+    let held = a.board.held
+    put_in(mut v, "board", n, x, y, w, BOARD_H, ui.Style { cursor: .Some(.Pointer), clip_children: true }, { move ev => board_reply(n, false, held, move ev) }) { mut v =>
+        if !a.board.image.is_none() { v.image("p", ui.Size { w, h: BOARD_H }, a.board.image) }
+        ring(mut v, strength * w, (1.0 - bright) * BOARD_H, hue(rgb_of(hue_at, strength, bright)), a.skin())
+    }
+    put_in(mut v, "strip", n, x, y + BOARD_H + 10.0, w, STRIP_H, ui.Style { cursor: .Some(.Pointer) }, { move ev => board_reply(n, true, held, move ev) }) { mut v =>
+        if !a.board.strip.is_none() { v.image("p", ui.Size { w, h: STRIP_H }, a.board.strip) }
+        ring(mut v, std.num.min(std.num.max(hue_at * w, 5.0), w - 5.0), STRIP_H * 0.5, hue(rgb_of(hue_at, 1.0, 1.0)), a.skin())
+    }
+}
+
+/// Where the chosen colour is: seen on light and on dark.
+priv fn ring(mut v: ui.View<Msg>, x: f32, y: f32, c: ui.Color, s: Skin) {
+    let r: f32 = if s.clear || s.office { 8.0 } else { 0.0 }
+    put(mut v, "ring", 0, x - 8.0, y - 8.0, 16.0, 16.0, ui.Style { blocks_input: false, radius: r, bg: .Some(hue(0x000000)) }) { mut v =>
+        plate(mut v, 1.0, 1.0, 14.0, 14.0, std.num.max(r - 1.0, 0.0), hue(0xffffff))
+        plate(mut v, 3.0, 3.0, 10.0, 10.0, std.num.max(r - 3.0, 0.0), c)
+    }
+}
+
+priv fn board_reply(n: u64, strip: bool, held: bool, move ev: ui.InputEvent) -> ui.Reply<Msg> {
+    match ev.kind {
+        .Down { button, .. } => if button is .Left { .Send(.Board { n, strip, ev: move ev }) } else { .Pass }
+        .Move => if held { .Send(.Board { n, strip, ev: move ev }) } else { .Pass }
+        .Up { .. } | .Cancel => .Send(.Board { n, strip, ev: move ev })
+        .Wheel { .. } => wheel(.Form, move ev)
+        _ => .Pass
+    }
+}
+
+pub fn App.board_input(mut a: App, n: u64, strip: bool, ev: ui.InputEvent) {
+    match ev.kind {
+        .Down { .. } => { a.board.held = true; a.board.on_strip = strip }
+        .Move => if !a.board.held || a.board.on_strip != strip { return }
+        _ => { a.board.held = false; return }
+    }
+    if n >= a.form.entries.len() || ev.rect.w <= 0.0 { return }
+    let x = ui.clamp01(ev.x / ev.rect.w)
+    if strip { a.board.hue = x } else { a.board.strength = x; a.board.bright = 1.0 - ui.clamp01(ev.y / BOARD_H) }
+    a.write_field(n, hex_of(rgb_of(a.board.hue, a.board.strength, a.board.bright)))
+}
+
+/// Something was written in field `n`: the board shows it, and in a form for a palette the line to share says it.
+pub fn App.painted(mut a: App, n: u64) {
+    if a.form.duty is .Colours { .. } {
+        let said = [k for k in 0..a.form.entries.len() if a.form.entries[k].key == TOLD]
+        if said.len() == 0 { return }
+        if n == said[0] {
+            if palette_in(a.form.entries[n].text) is .Some(p) {
+                for i in 0..a.form.entries.len() {
+                    if a.form.entries[i].key == "name" && p.name != "" { a.form.entries[i].text = p.name.clone() }
+                    for k in 0..INKS.len() { if a.form.entries[i].key == INKS[k].0 { a.form.entries[i].text = hex_of(p.inks[k]) } }
+                }
+            }
+        } else { a.form.entries[said[0]].text = a.palette_asked().told() }
+    }
+    a.mind_board()
+}
+
+/// The board stands where the colour of its field is.
+pub fn App.mind_board(mut a: App) {
+    let .Some(n) = a.painting() else { return }
+    let .Some(c) = color_of(a.form.entries[n].text) else { return }
+    if rgb_of(a.board.hue, a.board.strength, a.board.bright) == c { return }
+    let (h, s, b) = hsv_of(c)
+    // Grey has no hue, so the one before stays; black has no strength either.
+    if s > 0.0 { a.board.hue = h }
+    if b > 0.0 { a.board.strength = s }
+    a.board.bright = b
+}
+
+// ---- a palette ----
+
+/// Whether colours are being tried.
+pub fn App.trying(a: App) -> bool { a.over is .Form && a.form.duty is .Colours { .. } }
+
+/// The palette as the open form has it. What is no colour yet counts as it was.
+pub fn App.palette_asked(a: App) -> Palette {
+    let p = Palette { id: if a.form.duty is .Colours { id } { id } else { 0 }, name: a.form.text("name") }
+    for e in a.form.entries { for k in 0..INKS.len() { if e.key == INKS[k].0 { p.inks[k] = color_of(e.text) ?? color_of(e.hint) ?? 0 } } }
+    p
+}
+
+/// The form for colours of one's own; new ones begin as those that are on.
+pub fn App.palette_form(a: App, id: u8) -> Form {
+    let p = a.prefs.own_palette(id) ?? Palette { name: if a.prefs.own.len() == 0 { "Mine" } else { "Mine ${a.prefs.own.len() + 1}" }, inks: inks_of(a.prefs.skin_in(a.prefs.look, a.prefs.colours)) }
+    let f = Form { title: "Colours of your own", note: "The window wears them while you choose", yes: "Keep them", entries: [Entry { key: "name", label: "Name", text: p.name.clone(), needed: true, long: 24 }] }
+    for k in 0..INKS.len() { f.entries.push(Entry { key: INKS[k].0.clone(), label: INKS[k].1.clone(), kind: .Swatch, text: hex_of(p.inks[k]), hint: hex_of(p.inks[k]), needed: true, long: 7 }) }
+    f.entries.push(Entry { key: TOLD.clone(), label: "To share, or put someone else's here", text: p.told() })
+    f.open = .Some(1)
+    if id != 0 { f.also.push(Item { label: "Delete", icon: .Trash, deed: .DropColours { id } }) }
+    f
+}
+
+/// The colours offered beside a field: in a palette, those that the ones there are have in that place.
+pub fn App.shades(a: App, key: str) -> Vec<u32> {
+    if a.trying() {
+        for k in 0..INKS.len() {
+            if key != INKS[k].0 { continue }
+            let out: Vec<u32> = []
+            for n in COLOUR_ROW { let c = inks_of(skin_of(CLEAR, n))[k]; if !out.contains(c) { out.push(c) } }
+            return out
+        }
+    }
+    [c for c in SWATCHES]
+}
+
+/// What stands beside the name of a colour that can hardly be read. The others are moved until they can.
+pub fn App.murmur(a: App, key: str) -> str {
+    if !a.trying() || key != INKS[WORDS].0 { return "" }
+    let far = a.palette_asked().clearest()
+    if far >= 4.5 { "" } else if far >= LEAST_WORDS { "a little hard to read" } else { "too close to what is behind them" }
+}
+
+// ---- letters ----
+
+pub fn App.letters_asked(a: App) -> Letters { Letters { words: a.form.pick("words"), heads: a.form.pick("heads"), code: a.form.pick("code"), size: std.num.parse_u64(a.form.pick("size")) ?? 0 } }
+
+priv fn font_picks(first: [(str, str, str)], all: Vec<desk.Family>, now: str) -> Vec<Choice> {
+    let out: Vec<Choice> = [Choice { label: f.0.clone(), value: f.1.clone(), note: f.2.clone() } for f in first]
+    for f in all { out.push(Choice { label: f.name.clone(), value: f.name.clone() }) }
+    if is_family(now) && ![f.name.clone() for f in all].contains(now) { out.push(Choice { label: now.clone(), value: now.clone(), note: if all.len() == 0 { "" } else { "not here now" } }) }
+    out
+}
+
+priv fn App.font_choices(a: App, key: str, now: str) -> Vec<Choice> {
+    match key {
+        "words" => font_picks([("The look's own", "", letters_of_look(a.prefs.look)), ("The system's", SYSTEM, "")], a.fonts, now)
+        "heads" => font_picks([(if a.prefs.look == BLOODY { "The look's own" } else { "Like the text" }, "", "")], a.fonts, now)
+        _ => font_picks([("The look's own", "", if a.prefs.look == OFFICE { "" } else { "Open Mono Kinky" }), ("The system's", SYSTEM, "")], even_ones(a.fonts), now)
+    }
+}
+
+pub fn App.letters_form(a: App) -> Form {
+    let l = a.prefs.letters.clone()
+    let f = Form { title: "Letters", note: "Fonts that you install show up here", yes: "Keep them", entries: [] }
+    for (key, label) in [("words", "Text"), ("heads", "Headings"), ("code", "Code")] {
+        let now = l.of(key)
+        f.entries.push(Entry { key: key.clone(), label: label.clone(), kind: .Pick, picks: a.font_choices(key, now), chosen: [now.clone()] })
+    }
+    let sizes: Vec<Choice> = [Choice { label: "As the look has it", value: "0" }]
+    for n in SMALLEST..LARGEST + 1 { sizes.push(Choice { label: "$n", value: "$n" }) }
+    f.entries.push(Entry { key: "size", label: "Size of messages", kind: .Pick, picks: sizes, chosen: ["${l.size}"] })
+    f
+}
+
+/// The fonts are known now: an open form offers them.
+pub fn App.name_fonts(mut a: App) {
+    if !(a.over is .Form && a.form.duty is .Letters) { return }
+    for key in ["words", "heads", "code"] {
+        let picks = a.font_choices(key, a.prefs.letters.of(key))
+        for i in 0..a.form.entries.len() { if a.form.entries[i].key == key { a.form.entries[i].picks = picks.clone() } }
+    }
+}
+
+/// Gives the fonts whose names are in sight in the open list each a place to be shown from.
+pub fn App.mind_samples(mut a: App) {
+    if !(a.over is .Form && a.form.duty is .Letters) { return }
+    let .Some(n) = a.form.open else { return }
+    if a.form.entries[n].key == "size" { return }
+    let all = a.picks(a.form.entries[n], a.form.query)
+    let first = (a.slides[Pane.Picks.ix()] / PICK).to_u64()
+    for k in first..std.num.min(first + SAMPLES - 2, all.len()) {
+        let at = k % SAMPLES
+        if !is_family(all[k].value) || a.samples[at] == all[k].value { continue }
+        a.samples[at] = all[k].value.clone()
+        a.wish(.Sample { slot: SAMPLE + at.to_u8(), family: all[k].value.clone() })
+    }
+}
+
+/// The face that the name of a font is shown in, in an open list of them.
+pub fn App.sample_of(a: App, value: str) -> Option<u8> {
+    if !(a.form.duty is .Letters) || !is_family(value) { return .None }
+    for i in 0..a.samples.len() { if a.samples[i] == value { return .Some(SAMPLE + i.to_u8()) } }
+    .None
+}

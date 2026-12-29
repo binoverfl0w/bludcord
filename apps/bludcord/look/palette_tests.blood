@@ -1,0 +1,133 @@
+namespace bludcord
+
+priv fn moss() -> Palette { Palette { name: "Moss", inks: [0x10180f, 0x0b110a, 0xe4efe0, 0x8fd06a, 0xe5484d, 0xe3b341, 0x5fcf8f, 0x7fb7ff] } }
+
+test "colours of one's own are kept, with what is told of the letters" {
+    let p = Prefs {}
+    p.keep_palette(moss())
+    p.keep_palette(Palette { name: "Say \"hi\"" })
+    p.letters = Letters { words: "Noto Sans", heads: "Some \"Serif\"", code: SYSTEM, size: 17 }
+    let q = prefs_of(prefs_json(p))
+    assert q.own == p.own && q.own.len() == 2 && q.colours == OWN_COLOURS + 1 && q.letters == p.letters
+    // Where the file names colours that are not there, it is those of the look.
+    q.own.clear()
+    assert prefs_of(prefs_json(q)).colours == colours_of_look(q.look)
+    // No more than there is room for, and none twice.
+    assert prefs_of("{\"look\":2,\"colours\":5,\"own\":[{\"id\":100,\"inks\":\"${moss().told()}\"},{\"id\":100,\"inks\":\"${moss().told()}\"},{\"id\":3,\"inks\":\"no\"}],\"font\":{\"size\":900}}").own.len() == 1
+    assert prefs_of("{\"font\":{\"size\":900}}").letters.size == LARGEST
+}
+
+test "who had the system's letters keeps them" {
+    assert prefs_of("{\"look\":0,\"letters\":false}").letters == Letters { words: SYSTEM, code: SYSTEM }
+    assert prefs_of("{\"look\":0,\"letters\":true}").letters == Letters {}
+    // Teams' look never heeded that.
+    assert prefs_of("{\"look\":1,\"letters\":false}").letters == Letters {}
+}
+
+test "a palette is put on when it is kept, and gone when it is let go of" {
+    let p = Prefs { look: BLOODY, colours: 0 }
+    p.keep_palette(moss())
+    p.keep_palette(moss())
+    assert p.own.len() == 2 && p.own[0].id == OWN_COLOURS && p.own[1].id == OWN_COLOURS + 1 && p.colours == OWN_COLOURS + 1
+    p.keep_palette(Palette { id: OWN_COLOURS, name: "Fern" })
+    assert p.own.len() == 2 && p.own[0].name == "Fern" && p.colours == OWN_COLOURS
+    p.drop_palette(OWN_COLOURS)
+    assert p.own.len() == 1 && p.colours == colours_of_look(BLOODY)
+    // Its number is free again.
+    p.keep_palette(moss())
+    assert p.colours == OWN_COLOURS
+}
+
+test "a palette can be sent as a line" {
+    let p = moss()
+    let got = palette_in("look at this ${p.told()} nice?") ?? Palette {}
+    assert got.inks == p.inks
+    assert (palette_in(p.told()) ?? Palette {}) == p
+    assert (palette_in("#10180f, #0b110a, #e4efe0, #8fd06a,\n#e5484d, #e3b341, #5fcf8f, #7fb7ff") ?? Palette {}).inks == p.inks
+    for bad in ["", "Moss", "Moss: 10180f 0b110a", "10180f 0b110a e4efe0 8fd06a e5484d e3b341 5fcf8f nothex", ": : : : : : : :"] { assert palette_in(bad) is .None }
+}
+
+test "whatever is chosen, it can be read" {
+    let some: [u32; 7] = [0x000000, 0xffffff, 0x808080, 0xff0000, 0x00ff00, 0x0000ff, 0x123456]
+    for ground in some { for text in some {
+        let p = Palette { inks: [ground, ground, text, ground, text, ground, 0x808080, ground] }
+        let s = p.skin()
+        // Even the same colour twice, while they are being chosen.
+        assert contrast(s.text, s.ground) > 1.5
+        if p.clearest() < LEAST_WORDS { continue }
+        for c in [s.iris, s.love, s.gold, s.foam, s.link, s.faint, s.dim] { assert contrast(c, s.ground) >= LEAST_WORDS - 0.01 }
+    } }
+    for n in COLOUR_ROW {
+        // One that begins as colours there are looks like them.
+        let s = skin_of(CLEAR, n)
+        let o = Palette { inks: inks_of(s) }.skin()
+        assert o.dark == s.dark && ink_of(o.ground) == ink_of(s.ground) && ink_of(o.text) == ink_of(s.text)
+        if contrast(s.iris, s.ground) >= 3.0 && contrast(s.iris, s.back) >= 3.0 { assert ink_of(o.iris) == ink_of(s.iris) }
+    }
+}
+
+test "a colour is the same after its hue was asked" {
+    for c in [0x000000u32, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xff7a80, 0x123456, 0x8fc1f0, 0x7f7f80, 0x010203] {
+        let (h, s, v) = hsv_of(c)
+        assert rgb_of(h, s, v) == c
+    }
+}
+
+test "colours are worn while they are chosen, and only kept when that is said" {
+    provide { Meter.Fixed } {
+        let a = App { signed: true, w: 1240.0, h: 800.0 }
+        let before = ink_of(a.skin().ground)
+        let no = a.skin_no()
+        a.open_form(.Colours { id: 0 })
+        assert ink_of(a.skin().ground) == before && a.painting() == .Some(1)
+        a.write_field(1, "#202830")
+        assert ink_of(a.skin().ground) == 0xff202830 && a.skin_no() != no
+        // The board went there too, and the line to share says it.
+        assert rgb_of(a.board.hue, a.board.strength, a.board.bright) == 0x202830 && a.form.text("told").contains("202830")
+        // Half a colour is none yet.
+        a.write_field(1, "#2028")
+        assert ink_of(a.skin().ground) == before
+        a.over = .None
+        assert ink_of(a.skin().ground) == before && a.skin_no() == no && a.prefs.own.len() == 0
+
+        a.open_form(.Colours { id: 0 })
+        a.write_field(a.form.entries.len() - 1, moss().told())
+        assert a.palette_asked() == moss()
+        // It can be copied without letting go of it.
+        a.wishes.clear()
+        let _ = a.update(.Do(.Copy(a.palette_asked().told())))
+        let clips: u64 = 0
+        for w in a.wishes { if w is .Clip(t) { if t == moss().told() { clips += 1 } } }
+        assert a.trying() && clips == 1
+        a.submit()
+        assert !(a.over is .Form) && a.prefs.own.len() == 1 && a.prefs.colours == OWN_COLOURS
+        // Clicked again they are opened, and can be made unreadable, but not kept so.
+        let _ = a.update(.Colours(OWN_COLOURS))
+        assert a.trying() && a.palette_asked().id == OWN_COLOURS
+        a.write_field(3, "#10180f")
+        assert a.murmur("text") != ""
+        a.submit()
+        assert a.over is .Form && a.form.wrong != "" && a.prefs.own[0].inks == moss().inks
+        let _ = a.update(.Do(.DropColours { id: OWN_COLOURS }))
+        assert a.prefs.own.len() == 0 && a.prefs.colours == colours_of_look(a.prefs.look)
+    }
+}
+
+test "letters are tried in the open form" {
+    provide { Meter.Fixed } {
+        let a = App { signed: true, own_letters: true, w: 1240.0, h: 800.0 }
+        a.open_form(.Letters)
+        a.fonts = [desk.Family { name: "Aa Sans", even: false }, desk.Family { name: "Aa Mono", even: true }]
+        a.name_fonts()
+        let code = [e.picks.len() for e in a.form.entries if e.key == "code"]
+        assert a.form.entries[0].picks.len() == 4 && code[0] == 3
+        a.form.entries[0].chosen = ["Aa Sans"]
+        assert a.letters_now().words == "Aa Sans" && a.prefs.letters.words == "" && face_in(a.look_no(), ui.FACE_REGULAR) == CHOSEN
+        a.submit()
+        assert a.prefs.letters.words == "Aa Sans"
+        // One that is gone from the computer is still named.
+        a.prefs.letters.words = "Old Sans"
+        a.open_form(.Letters)
+        assert a.form.pick("words") == "Old Sans" && [p.value.clone() for p in a.form.entries[0].picks].contains("Old Sans")
+    }
+}

@@ -7,8 +7,8 @@ pub fn draw_panel(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
     if k is .None { return }
     let pw = a.panel_w()
     let top = HEAD
-    put_in(mut v, "panel", 0, w - pw, top, pw, h - top, ui.Style { bg: .Some(mix(s.ground, s.back, 0.45)), clip_children: true }, { move ev => wheel(.Side2, move ev) }) { mut v =>
-        plate(mut v, 0.0, 0.0, 1.0, h, 0.0, s.line)
+    put_in(mut v, "panel", 0, w - pw, top, pw, h - top, ui.Style { bg: .Some(s.beside(k is .People)), clip_children: true }, { move ev => wheel(.Side2, move ev) }) { mut v =>
+        if !s.vein || !(k is .People) { plate(mut v, 0.0, 0.0, 1.0, h, 0.0, s.line) }
         match k {
             .People => { roll(a, mut v, .Side2, pw, h - top) { mut v => draw_people(a, s, mut v, pw, h - top) }; slider(a, s, mut v, .Side2, pw, 4.0, h - top - 8.0) }
             .Chain => draw_chain(a, s, mut v, pw, h - top)
@@ -25,7 +25,7 @@ priv fn draw_people(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
         // A group: everyone in it.
         let who: Vec<u64> = [a.store.me.id]
         if a.store.channels.get_view(a.open) is .Some(c) { for p in c.people { who.push(p) } }
-        if s.office { say(mut v, "People (${who.len()})", 18.0, y + 8.0, w, 24.0, Pen { size: 13.0, color: s.faint }) } else { say(mut v, "PEOPLE [${who.len()}]", 18.0, y + 8.0, w, 24.0, Pen { size: 15.0, face: FACE_TALL, color: s.faint }) }
+        if s.office { say(mut v, "People (${who.len()})", 18.0, y + 8.0, w, 24.0, Pen { size: 13.0, color: s.faint }) } else { say(mut v, if s.clear { "People  ${who.len()}" } else { "PEOPLE [${who.len()}]" }, 18.0, y + 8.0, w, 24.0, Pen { size: s.small_head(), face: FACE_TALL, color: s.faint }) }
         y += 36.0
         for id in who { person(a, s, mut v, id, y, w); y += 44.0 }
         return
@@ -43,8 +43,8 @@ priv fn draw_people(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
                 .Head { role, count } => {
                     let name = if role == 0 { "Online" } else if role == 1 { "Offline" } else if a.store.guilds.get_view(g) is .Some(x) { if x.role(role) is .Some(y) { y.name.clone() } else { "Role" } } else { "Role" }
                     if s.office { let shown = cut(mut v, name, 13.0, 0, w - 80.0); tell_line(mut v, a, "$shown ($count)", 16.0, y + 10.0, w, 24.0, Pen { size: 13.0, color: s.faint }); y += k; continue }
-                    let shown = cut(mut v, std.text.upper(name), 15.0, FACE_TALL, w - 80.0)
-                    tell_line(mut v, a, "$shown [$count]", 18.0, y + 10.0, w, 24.0, Pen { size: 15.0, face: FACE_TALL, color: s.faint })
+                    let shown = cut(mut v, s.head(name), s.small_head(), FACE_TALL, w - 80.0)
+                    tell_line(mut v, a, if s.clear { "$shown  $count" } else { "$shown [$count]" }, 18.0, y + 10.0, w, 24.0, Pen { size: s.small_head(), face: FACE_TALL, color: s.faint })
                 }
                 .One { user } => person(a, s, mut v, user, y, w)
                 .Gap => {
@@ -62,10 +62,10 @@ priv fn person(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, y: f32, w: f32) {
     let p = a.store.presence(id)
     let gone = p.status is .Offline | .Hidden
     let over = on(mut v, "person", id)
-    let base = mix(s.ground, s.back, 0.45)
+    let base = s.beside(true)
     let mine = id == a.store.me.id
     let st = if mine { Status.of(a.store.status) } else { p.status }
-    tap_in(mut v, "person", id, 8.0, y, w - 16.0, 42.0, ui.Style { radius: 9.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(s.text, 0.05)), opacity: if gone && !over && !mine { 0.45 } else { 1.0 } }, .Card { user: id, x: a.w - w - 320.0, y: y - a.slides[Pane.Side2.ix()] + HEAD + 8.0 }, { move ev => menu_reply(a, .Side2, .User(id), move ev) }) { mut v =>
+    tap_in(mut v, "person", id, 8.0, y, w - 16.0, 42.0, ui.Style { radius: 9.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(s.text, 0.05)), opacity: if gone && !over && !mine { if !s.clear { 0.45 } else if s.dark { 0.6 } else { 0.75 } } else { 1.0 } }, .Card { user: id, x: a.w - w - 320.0, y: y - a.slides[Pane.Side2.ix()] + HEAD + 8.0 }, { move ev => menu_reply(a, .Side2, .User(id), move ev) }) { mut v =>
         let u = a.store.user(id)
         face(mut v, a, s, "f", 0, u, 8.0, 5.0, 32.0, AVATAR)
         if !(st is .Offline | .Hidden) { status_dot(mut v, s, "dot", 0, st, 28.0, 24.0, 15.0, if over { mix(base, s.text, 0.05) } else { base }) }
@@ -81,8 +81,8 @@ priv fn person(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, y: f32, w: f32) {
         if u.bot {
             let x = 56.0 + tagged + width_of(mut v, name, 14.0, ui.FACE_MEDIUM)
             let ty: f32 = if two { 6.0 } else { 13.5 }
-            plate(mut v, x, ty, 28.0, 15.0, 4.0, s.iris)
-            say(mut v, "BOT", x, ty, 28.0, 15.0, Pen { size: 9.0, face: ui.FACE_BOLD, color: s.back, mid: true })
+            plate(mut v, x, ty, 28.0, 15.0, 4.0, if s.clear { s.raise } else { s.iris })
+            say(mut v, "BOT", x, ty, 28.0, 15.0, Pen { size: 9.0, face: ui.FACE_BOLD, color: if s.clear { s.dim } else { s.back }, mid: true })
         }
         if two { let t = cut(mut v, p.doing, 11.5, 0, w - 76.0); tell_line(mut v, a, t, 50.0, 21.0, w - 72.0, 17.0, Pen { size: 11.5, color: s.faint }) }
     }
@@ -137,8 +137,8 @@ priv fn draw_hits(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32, finding:
 pub fn draw_friends(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
     if a.store.bot { nothing(a, s, mut v, w, h, "Signed in as a bot", "Pick a server on the left"); return }
     fold_knob(a, s, mut v, .Friends)
-    if s.office { say(mut v, "Friends", 50.0, 0.0, 100.0, HEAD, Pen { size: 18.0, face: ui.FACE_BOLD, color: s.text }) } else { say(mut v, "FRIENDS", 48.0, 0.0, 100.0, HEAD, Pen { size: 26.0, face: FACE_TALL, color: s.text }) }
-    plate(mut v, 0.0, HEAD - 1.0, w, 1.0, 0.0, s.line)
+    if s.office { say(mut v, "Friends", 50.0, 0.0, 100.0, HEAD, Pen { size: 18.0, face: ui.FACE_BOLD, color: s.text }) } else { say(mut v, s.head("Friends"), 48.0, 0.0, 100.0, HEAD, Pen { size: s.head_size(26.0), face: FACE_TALL, color: s.text }) }
+    if !s.vein { plate(mut v, 0.0, HEAD - 1.0, w, 1.0, 0.0, s.line) }
     let x: f32 = 142.0
     let tabs: [(Tab, str); 4] = [(.Online, "Online"), (.All, "All"), (.Waiting, "Waiting"), (.Blocked, "Blocked")]
     for i in 0..4 {

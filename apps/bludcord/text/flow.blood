@@ -74,6 +74,9 @@ pub enum Fill {
     /// Around what someone says, and around the user's own.
     Said
     Mine
+    /// Around what hangs on the line through the talk, and the line.
+    Gap
+    Vessel
 }
 
 /// What a click does.
@@ -314,10 +317,22 @@ pub struct Scene {
     pub cdn: str = ""
     /// How wide the column of names left of the faces is; without one they stand above what is said.
     pub cast: f32 = 0.0
+    /// In the look that is made to be read (`clear.blood`), and how large what is said is.
+    pub clear: bool = false
+    /// And in the one that goes on from there (`vein.blood`).
+    pub vein: bool = false
+    pub body: f32 = BODY
+    /// How many times as large as the look has it.
+    pub larger: f32 = 1.0
 }
+
+/// A size that goes with that of what is said.
+pub fn Scene.at(g: Scene, size: f32) -> f32 { if g.larger == 1.0 { size } else { size * g.larger } }
 
 pub const BODY: f32 = 14.5
 pub const LINE: f32 = 21.0
+/// How far apart lines of a size are.
+priv fn line_of(size: f32, g: Scene) -> f32 { if g.vein { size * 24.0 / VEIN_BODY } else if g.clear { size * 22.0 / CLEAR_BODY } else { size * LINE / BODY } }
 
 priv fn face_of(l: Look, base: u8) -> u8 {
     if l.code { return ui.FACE_MONO }
@@ -337,9 +352,9 @@ pub fn emoji_pic(e: Emoji, size: f32, g: Scene) -> Pic {
 
 /// Sets Markdown between `left` and `right` from `y` down. Returns the sheet, as high as it came.
 pub fn set_mark(s: Store, g: Scene, mut c: Widths, blocks: Vec<Block>, left: f32, right: f32, y: f32, size: f32, tail: str) -> Sheet needs { Meter } {
-    let jumbo = { let n = only_emoji(blocks); n > 0 && n <= 27 && size == BODY }
-    let t = Setter.new(left, right, y, size * LINE / BODY)
-    t.flat = g.cast < 0.0
+    let jumbo = { let n = only_emoji(blocks); n > 0 && n <= 27 && size == g.body }
+    let t = Setter.new(left, right, y, line_of(size, g))
+    t.flat = g.cast < 0.0 || g.vein
     let in_quote = false
     let quote_from: f32 = 0.0
     for at in 0..blocks.len() {
@@ -348,7 +363,7 @@ pub fn set_mark(s: Store, g: Scene, mut c: Widths, blocks: Vec<Block>, left: f32
         if b.quoted && !in_quote { in_quote = true; quote_from = t.y }
         let from = left + if b.quoted { 13.0 } else { 0.0 }
         let base = Hand { size, body: true }
-        t.lh = size * LINE / BODY
+        t.lh = line_of(size, g)
         match b.shape {
             .Body => if jumbo { t.lh = 46.0 }
             .Head(n) => {
@@ -450,19 +465,19 @@ priv fn Setter.span(mut t: Setter, mut c: Widths, s: Store, g: Scene, sp: Span, 
             } else { t.text(mut c, text, k) }
         }
         .Link { text, url } => t.linked(mut c, text, Hand { ink: .Link, ..k }, url)
-        .User { id } => t.chip(mut c, "@${s.name_in(g.guild, id)}", Hand { ink: if id == s.me.id { .Called } else { .Mention }, face: ui.FACE_MEDIUM, ..k }, .Mention, .Who { user: id })
+        .User { id } => t.chip(mut c, "@${s.name_in(g.guild, id)}", Hand { ink: if id == s.me.id { .Called } else { .Mention }, face: if g.vein { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, ..k }, .Mention, .Who { user: id })
         .Role { id } => {
             let name = "deleted role"
             let hue: u32 = 0
             if s.guilds.get_view(g.guild) is .Some(gu) { if gu.role(id) is .Some(r) { name = r.name.clone(); hue = r.color } }
-            t.chip(mut c, "@$name", Hand { ink: if hue != 0 { .Hue(hue) } else { .Mention }, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
+            t.chip(mut c, "@$name", Hand { ink: if hue != 0 { .Hue(hue) } else { .Mention }, face: if g.vein { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, ..k }, .Mention, .None)
         }
         .Room { id } => {
             let known = s.channels.contains(id)
-            t.chip(mut c, if known { "# ${s.title(id)}" } else { "# unknown" }, Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, if known { .Room { id } } else { .None })
+            t.chip(mut c, if known { "# ${s.title(id)}" } else { "# unknown" }, Hand { ink: .Mention, face: if g.vein { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, ..k }, .Mention, if known { .Room { id } } else { .None })
         }
-        .Everyone(name) => t.chip(mut c, name, Hand { ink: .Called, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
-        .Command(name) => t.chip(mut c, "/$name", Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
+        .Everyone(name) => t.chip(mut c, name, Hand { ink: .Called, face: if g.vein { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, ..k }, .Mention, .None)
+        .Command(name) => t.chip(mut c, "/$name", Hand { ink: .Mention, face: if g.vein { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, ..k }, .Mention, .None)
         .Time { at, style } => t.chip(mut c, told(at, style, g.now, g.zone), k, .Bit, .None)
         .Emoji(e) => {
             t.room(emoji)
