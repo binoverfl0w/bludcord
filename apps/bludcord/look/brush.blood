@@ -26,29 +26,59 @@ pub struct Skin {
     pub link: ui.Color
     /// Drawn as Microsoft Teams is: rounded, with bubbles and other letters and signs (`office.blood`).
     pub office: bool = false
+    /// Teams' own light colours, of which more is known than is written here.
+    pub fluent: bool = false
 }
 
 pub fn hue(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 /// The other way round, for pictures: 0xFFRRGGBB.
 pub fn ink_of(c: ui.Color) -> u32 { 0xFF00_0000 | (ui.linear_to_srgb_u8(c.r).to_u32() << 16) | (ui.linear_to_srgb_u8(c.g).to_u32() << 8) | ui.linear_to_srgb_u8(c.b).to_u32() }
 
-pub const SKINS: [str; 5] = ["Blood", "Teams", "Night", "Moon", "Dawn"]
+/// The looks, which say how everything is drawn: the shapes, the letters, where names stand. Any goes with any colours.
+pub const LOOKS: [str; 2] = ["Blood", "Teams"]
+/// In what order they are offered.
+pub const LOOK_ROW: [u8; 2] = [BLOODY, OFFICE]
+pub const BLOODY: u8 = 0
 
-/// Ink on black is the program's own; the second is Teams' light one, and the others are Rosé Pine in its three moods.
-pub fn skin_of(n: u8) -> Skin {
-    if n == 1 {
-        office_skin()
-    } else if n == 2 {
-        Skin { dark: true, back: hue(0x15131f), ground: hue(0x1d1b2a), card: hue(0x272438), raise: hue(0x373350), line: hue(0x2c2940), faint: hue(0x736e8c), dim: hue(0x9893b5), text: hue(0xe0def4),
+pub const COLOURS: [str; 8] = ["Blood", "Teams", "Night", "Moon", "Dawn", "Ink", "Slate", "Paper"]
+pub const COLOUR_ROW: [u8; 8] = [0, 5, 6, 7, 2, 3, 4, 1]
+
+/// The colours a look was made with. Only who starts with it has them by themselves: choosing a look later leaves the
+/// colours as they are.
+pub fn colours_of_look(look: u8) -> u8 { look }
+
+pub fn App.skin(a: App) -> Skin { skin_of(a.prefs.look, a.prefs.colours) }
+
+/// One number for a look with its colours.
+pub fn App.skin_no(a: App) -> u64 { a.prefs.look.to_u64() * 256 + a.prefs.colours.to_u64() }
+
+pub fn skin_of(look: u8, colours: u8) -> Skin {
+    let s = palette(colours)
+    // White cards on white: there they have an edge.
+    if look == OFFICE && s.fluent { s.card = s.ground }
+    s.office = look == OFFICE
+    s
+}
+
+/// Ink on black is the program's own, the second Teams' light ones, then Rosé Pine in its three moods; the last three
+/// are for long reading.
+priv fn palette(n: u8) -> Skin {
+    match n {
+        1 => Skin { dark: false, fluent: true, back: hue(0xf1f5f9), ground: hue(0xffffff), card: hue(0xf5f5f5), raise: hue(0xebebeb), line: hue(0xe5e9ed), faint: hue(0x707070), dim: hue(0x424242), text: hue(0x242424),
+            love: hue(0xd13438), gold: hue(0xbc4b09), rose: hue(0x5b5fc7), pine: hue(0x038387), foam: hue(0x13a10e), iris: hue(0x5b5fc7), link: hue(0x5b5fc7) }
+        2 => Skin { dark: true, back: hue(0x15131f), ground: hue(0x1d1b2a), card: hue(0x272438), raise: hue(0x373350), line: hue(0x2c2940), faint: hue(0x736e8c), dim: hue(0x9893b5), text: hue(0xe0def4),
             love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xebbcba), pine: hue(0x31748f), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8) }
-    } else if n == 3 {
-        Skin { dark: true, back: hue(0x232136), ground: hue(0x2a273f), card: hue(0x35314f), raise: hue(0x44415a), line: hue(0x3b3757), faint: hue(0x7d789b), dim: hue(0xa19dbd), text: hue(0xe0def4),
+        3 => Skin { dark: true, back: hue(0x232136), ground: hue(0x2a273f), card: hue(0x35314f), raise: hue(0x44415a), line: hue(0x3b3757), faint: hue(0x7d789b), dim: hue(0xa19dbd), text: hue(0xe0def4),
             love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xea9a97), pine: hue(0x3e8fb0), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8) }
-    } else if n == 4 {
-        Skin { dark: false, back: hue(0xf2e9e1), ground: hue(0xfffaf3), card: hue(0xf6eee6), raise: hue(0xe6dcd6), line: hue(0xeae1d9), faint: hue(0x8f8a9e), dim: hue(0x6e6a86), text: hue(0x464261),
+        4 => Skin { dark: false, back: hue(0xf2e9e1), ground: hue(0xfffaf3), card: hue(0xf6eee6), raise: hue(0xe6dcd6), line: hue(0xeae1d9), faint: hue(0x8f8a9e), dim: hue(0x6e6a86), text: hue(0x464261),
             love: hue(0xb4637a), gold: hue(0xc97f16), rose: hue(0xc9655d), pine: hue(0x286983), foam: hue(0x3f7f8a), iris: hue(0x7f679c), link: hue(0x3f7f8a) }
-    } else {
-        Skin { dark: true, back: hue(0x0a0a0a), ground: hue(0x0a0a0a), card: hue(0x161413), raise: hue(0x272322), line: hue(0x2a2625), faint: hue(0x7b7370), dim: hue(0xaaa29e), text: hue(0xefebe8),
+        5 => Skin { dark: true, back: hue(0x141211), ground: hue(0x1b1918), card: hue(0x262322), raise: hue(0x37332f), line: hue(0x2c2927), faint: hue(0x9a918b), dim: hue(0xc2bab4), text: hue(0xeee9e5),
+            love: hue(0xf0485c), gold: hue(0xf2c879), rose: hue(0xff8f85), pine: hue(0x74a7b5), foam: hue(0x8ccf8c), iris: hue(0xff7a80), link: hue(0x8fc1f0) }
+        6 => Skin { dark: true, back: hue(0x15171b), ground: hue(0x1c1f24), card: hue(0x262a31), raise: hue(0x363b44), line: hue(0x2b2f37), faint: hue(0x949ba7), dim: hue(0xbcc2cc), text: hue(0xe9ebef),
+            love: hue(0xf0485c), gold: hue(0xf0c36d), rose: hue(0xff9a90), pine: hue(0x5fa8b8), foam: hue(0x5fcf8f), iris: hue(0x9db4ff), link: hue(0x7fb7ff) }
+        7 => Skin { dark: false, back: hue(0xf1eeea), ground: hue(0xfdfcfa), card: hue(0xf3f0eb), raise: hue(0xe3ded8), line: hue(0xe4dfd9), faint: hue(0x6f6862), dim: hue(0x4c4641), text: hue(0x211d1a),
+            love: hue(0xc4183a), gold: hue(0x8f5a00), rose: hue(0xb3394a), pine: hue(0x1f6f85), foam: hue(0x1f8a4c), iris: hue(0xb3203c), link: hue(0x1a5fb4) }
+        _ => Skin { dark: true, back: hue(0x0a0a0a), ground: hue(0x0a0a0a), card: hue(0x161413), raise: hue(0x272322), line: hue(0x2a2625), faint: hue(0x7b7370), dim: hue(0xaaa29e), text: hue(0xefebe8),
             love: hue(0xe0213d), gold: hue(0xffe6a3), rose: hue(0xff4258), pine: hue(0x6f8a94), foam: hue(0xa9c08f), iris: hue(0xff4258), link: hue(0xffe6a3) }
     }
 }
@@ -90,7 +120,7 @@ pub fn Skin.named(s: Skin, c: u32) -> ui.Color {
 pub fn Skin.ink(s: Skin, i: Ink) -> ui.Color {
     match i {
         .Text => s.text, .Dim => s.dim, .Faint => s.faint, .Link => s.link, .Mention => s.iris, .Hue(c) => s.named(c)
-        .Good => s.foam, .Bad => s.love, .Word => s.iris, .Quoted => s.gold, .Number => s.rose, .Note => s.faint, .OnFill => s.on_fill(), .Bright => hue(0xf2f0fa), .Called => if s.office { hue(CALLED) } else { s.iris }
+        .Good => s.foam, .Bad => s.love, .Word => s.iris, .Quoted => s.gold, .Number => s.rose, .Note => s.faint, .OnFill => s.on_fill(), .Bright => hue(0xf2f0fa), .Called => if s.office { s.called() } else { s.iris }
     }
 }
 
@@ -104,7 +134,7 @@ pub fn Skin.fill(s: Skin, f: Fill) -> ui.Color {
     }
 }
 
-pub fn Skin.status(s: Skin, st: Status) -> ui.Color { match st { .Online => s.foam, .Idle => if s.office { hue(0xeaa300) } else { s.gold }, .Busy => s.love, _ => s.faint } }
+pub fn Skin.status(s: Skin, st: Status) -> ui.Color { match st { .Online => s.foam, .Idle => if s.office && s.fluent { hue(0xeaa300) } else { s.gold }, .Busy => s.love, _ => s.faint } }
 
 /// The hue someone without a picture gets, the same every time.
 pub fn Skin.person(s: Skin, id: u64) -> ui.Color {
@@ -458,7 +488,7 @@ pub fn badge(mut v: ui.View<Msg>, s: Skin, n: u64, right: f32, mid: f32) {
 
 /// What something to be filled in stands in; `lit` while it is.
 pub fn Skin.well(s: Skin, lit: bool) -> ui.Style {
-    if s.office { ui.Style { bg: .Some(s.ground), radius: 4.0, border_w: 1.0, border: .Some(if lit { s.iris } else { hue(0xd1d1d1) }) } }
+    if s.office { ui.Style { bg: .Some(s.ground), radius: 4.0, border_w: 1.0, border: .Some(if lit { s.iris } else { s.edge() }) } }
     else { ui.Style { bg: .Some(s.back), border_w: 1.0, border: .Some(if lit { s.fade(s.iris, 0.5) } else { s.line }) } }
 }
 
@@ -466,7 +496,7 @@ pub fn Skin.well(s: Skin, lit: bool) -> ui.Style {
 pub fn flick(mut v: ui.View<Msg>, s: Skin, x: f32, y: f32, w: f32, h: f32, t: f32) {
     let k = h - if h > 20.0 { 6.0 } else { 4.0 }
     let in_by = (h - k) * 0.5
-    plate(mut v, x, y, w, h, h * 0.5, mix(if s.office { hue(0xa8a8a8) } else { s.raise }, s.mark(), t))
+    plate(mut v, x, y, w, h, h * 0.5, mix(if s.office { s.tone(0xa8a8a8, s.text, 0.4) } else { s.raise }, s.mark(), t))
     plate(mut v, x + in_by + t * (w - h), y + in_by, k, k, k * 0.5, if s.office { s.ground } else { mix(s.dim, s.back, t) })
 }
 

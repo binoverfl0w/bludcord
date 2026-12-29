@@ -208,7 +208,8 @@ pub enum Msg {
     Settings
     Fold
     Status(str)
-    Skin(u8)
+    Look(u8)
+    Colours(u8)
     Flag { n: u8 }
     Token(str)
     TokenGo
@@ -341,8 +342,9 @@ pub struct Toast { pub text: str, pub bad: bool, pub until: i64 }
 pub enum DoorState { Closed, Opening, Page(str), Code(str), Seen(str), Failed(str) }
 
 pub struct Prefs {
-    /// Which of `SKINS`, and whether the words are in the program's own letters.
-    pub skin: u8 = 0
+    /// Which of `LOOKS` and of `COLOURS`, and whether the words are in the program's own letters.
+    pub look: u8 = BLOODY
+    pub colours: u8 = 0
     pub letters: bool = true
     pub people: bool = true
     pub notify: bool = true

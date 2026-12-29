@@ -2,7 +2,7 @@
 namespace bludcord
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
-    let s = skin_of(a.prefs.skin)
+    let s = a.skin()
     v.look = a.look_no()
     if a.barred > 0.0 { draw_office_bar(a, s, mut v) }
     v.stack("all", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h + a.barred }, pad: ui.Insets { top: a.barred } }) { mut v =>
@@ -123,7 +123,7 @@ const BAR_ROOM: f32 = 12.0
 priv fn draw_rail(a: App, s: Skin, mut v: ui.View<Msg>) {
     let h = a.h
     // Letters are cut for the ground they know of: on none they would be cut for a dark one.
-    let clip = v.style(if s.office { ui.Style { clip_children: true, bg: .Some(hue(OFFICE_RAIL)) } } else { ui.Style { clip_children: true } })
+    let clip = v.style(if s.office { ui.Style { clip_children: true, bg: .Some(s.rail()) } } else { ui.Style { clip_children: true } })
     let tip: (u64, str, f32) = (0, "", 0.0)
     v.stack("rail", ui.Box { w: .Fixed { pt: RAIL }, h: .Fixed { pt: h }, style: clip }) { mut v => roll(a, mut v, .Rail, RAIL, h) { mut v => tip = if s.office { office_rail(a, s, mut v, h) } else { rail_rows(a, s, mut v, h) }; draw_berth(a, s, mut v) } }
     v.on_input({ move ev => wheel(.Rail, move ev) })

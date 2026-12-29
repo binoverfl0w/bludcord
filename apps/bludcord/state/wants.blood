@@ -105,8 +105,8 @@ priv fn gather(a: App, mut n: Needs) {
     }
     if a.open != 0 {
         n.channel(a, a.open)
-        n.stamped(a.store.title(a.open), skin_of(a.prefs.skin))
-        if a.store.channels.get_view(a.open) is .Some(c) { if c.kind is .Dm && c.people.len() > 0 { n.stamped(a.store.presence(c.people[0]).doing, skin_of(a.prefs.skin)) } }
+        n.stamped(a.store.title(a.open), a.skin())
+        if a.store.channels.get_view(a.open) is .Some(c) { if c.kind is .Dm && c.people.len() > 0 { n.stamped(a.store.presence(c.people[0]).doing, a.skin()) } }
         if a.store.channels.get_view(a.open) is .Some(c) { n.text(c.topic) }
         for id in a.store.typists(a.open, a.now) { n.text(a.store.name_in(a.guild(), id)) }
         if a.panel_now() is .People {

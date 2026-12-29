@@ -2,6 +2,12 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- Looks and colours are chosen each on their own, in the settings: two looks (Blood, Teams) and eight sets of
+  colours, three of them new (Ink, Slate, Paper). Any goes with any, so Teams can be dark now,
+  and another look leaves the colours as they are.
+
 ## 0.2.4
 
 - On Linux notifications show bludcord's own icon.

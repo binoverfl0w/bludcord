@@ -489,7 +489,8 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             // A person's own status is a setting of the account; over the gateway alone it may not count.
             if !a.store.bot { a.wish(.Ask(Job { tag: .Hush, verb: .Patch, path: "/users/@me/settings", body: "{\"status\":${quoted(s)}}" })) }
         }
-        .Skin(n) => { a.prefs.skin = n; a.measure_anew(); a.wish(.Save) }
+        .Look(n) => { a.prefs.look = n; a.measure_anew(); a.wish(.Save) }
+        .Colours(n) => { a.prefs.colours = n; a.wish(.Save) }
         .Flag { n } => {
             match n { 0 => a.prefs.notify = !a.prefs.notify, 1 => a.prefs.people = !a.prefs.people, 3 => { a.prefs.letters = !a.prefs.letters; a.measure_anew() }, 4 => { a.prefs.past = !a.prefs.past; if !a.prefs.past { a.wish(.NoPast) } }, 5 => a.prefs.fresh = !a.prefs.fresh, _ => a.prefs.calm = !a.prefs.calm }
             a.wish(.Save)

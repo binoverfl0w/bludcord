@@ -8,7 +8,7 @@ pub const OWN_FACES: [(u8, str); 5] = [(19, "regular"), (20, "medium"), (21, "se
 pub const PLAIN: u8 = 128
 
 /// The look things are drawn in, with whether the letters are the program's own.
-pub fn App.look_no(a: App) -> u8 { if a.office() || a.own_letters && a.prefs.letters { a.prefs.skin } else { a.prefs.skin | PLAIN } }
+pub fn App.look_no(a: App) -> u8 { if a.office() || a.own_letters && a.prefs.letters { a.prefs.look } else { a.prefs.look | PLAIN } }
 
 /// The face that stands in for one of the usual ones in a look. Teams has none of middling weight.
 pub fn face_in(look: u8, face: u8) -> u8 {
@@ -18,12 +18,12 @@ pub fn face_in(look: u8, face: u8) -> u8 {
 }
 
 test "each look has letters of its own, and any can do without" {
-    let a = App { own_letters: true }
+    let a = App { own_letters: true, prefs: Prefs { look: BLOODY } }
     assert face_in(a.look_no(), ui.FACE_REGULAR) == 19 && face_in(a.look_no(), ui.FACE_MONO) == 23 && face_in(a.look_no(), FACE_TALL) == FACE_TALL
     a.prefs.letters = false
     assert face_in(a.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR
     // Teams' look is not itself in others.
-    a.prefs.skin = OFFICE
+    a.prefs.look = OFFICE
     assert face_in(a.look_no(), ui.FACE_REGULAR) == 24
     // Without the files there is nothing to choose.
     assert App {}.look_no() == PLAIN

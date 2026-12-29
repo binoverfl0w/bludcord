@@ -29,7 +29,7 @@ pub fn App.pet_turn(mut a: App, px: f32, py: f32) -> bool {
 
 /// Draws it into its picture, as far as it is in the window.
 pub fn App.paint_pet(mut a: App) {
-    let s = skin_of(a.prefs.skin)
+    let s = a.skin()
     let r = a.pet.room()
     let x = std.num.max(r.x, 0.0)
     let y = std.num.max(r.y, 0.0)
@@ -38,7 +38,7 @@ pub fn App.paint_pet(mut a: App) {
 
 /// The one that sleeps where there is nothing else, in a picture of 160 by 130.
 pub fn App.paint_nap(mut a: App) {
-    let s = skin_of(a.prefs.skin)
+    let s = a.skin()
     let p = Pet {}
     p.stand(80.0, 112.0, 28.0, 0.0)
     p.here = false
