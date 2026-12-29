@@ -6,6 +6,7 @@ What people who use bludcord will notice, newest first.
 
 - A GIF of the search moves while the mouse is on it, and so does a sticker. The search has begun to send its GIFs as moving
   WebP pictures, of which bludcord only showed the first frame.
+- Pictures you attach are seen above the box before they are sent, photos the right way up.
 
 ## 0.3.0
 

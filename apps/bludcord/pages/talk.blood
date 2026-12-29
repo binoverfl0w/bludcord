@@ -273,7 +273,7 @@ pub fn draw_compose(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
     put(mut v, "compose", 0, a.box_x(), y, w, a.box_h + extra, if s.office { ui.Style { radius: 4.0, bg: .Some(s.ground), border_w: 1.0, border: .Some(s.tone(0xc7c7c7, s.text, 0.28)), clip_children: true } } else if s.vein { ui.Style { radius: 25.0, bg: .Some(s.raise) } } else { ui.Style { radius: 13.0, bg: .Some(s.card), border_w: 1.0, border: .Some(if a.box_on { if s.clear { s.faint } else { s.fade(s.iris, 0.45) } } else if s.clear { s.raise } else { s.card }) } }) { mut v =>
         let top: f32 = 0.0
         if a.reply_to != 0 || a.editing != 0 { draw_answer(a, s, mut v, w); top += 34.0 }
-        if a.files.len() > 0 { draw_files(a, s, mut v, a.files, a.veils, false, top, w); top += 50.0 }
+        if a.files.len() > 0 { draw_files(a, s, mut v, a.files, a.veils, false, top, w); top += files_h(a.files) }
         if a.gif is .Some(g) { draw_gif(a, s, mut v, g, false, top, w); top += GIF_H }
         let low = top + a.box_h - a.keel()
         knob(mut v, s, "attach", .Plus, if s.office { w - 90.0 } else { 7.0 }, low, 36.0, false, "", .Plus)
@@ -399,23 +399,69 @@ priv fn draw_answer(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
     plate(mut v, 0.0, 33.0, w, 1.0, 0.0, s.line)
 }
 
+/// How much room the files take above the text: more with pictures among them, which can be seen.
+pub fn files_h(files: Vec<str>) -> f32 {
+    if files.len() == 0 { return 0.0 }
+    for f in files { if picture_name(f) { return GIF_H } }
+    50.0
+}
+
+const THUMB: f32 = 70.0
+const THUMB_MOST: f32 = 150.0
+
+/// A picture that goes along, as large as it is shown at most.
+pub fn file_pic(path: str, scale: f32) -> Pic { .Disk { path: path.clone(), w: px(THUMB_MOST, scale), h: px(THUMB, scale) } }
+
+/// What a file lies on, to be told from the box around it.
+priv fn file_ground(s: Skin) -> ui.Color { if s.vein { mix(s.raise, s.text, 0.08) } else { s.raise } }
+
 /// The files that go along; `side` for those of the box beside the messages.
 pub fn draw_files(a: App, s: Skin, mut v: ui.View<Msg>, files: Vec<str>, veils: Vec<str>, side: bool, y: f32, w: f32) {
-    let _ = a
     let x: f32 = 12.0
+    let high = files_h(files)
+    let ground = file_ground(s)
     for i in 0..files.len() {
-        let name = cut(mut v, file_name(files[i]), 12.5, ui.FACE_MEDIUM, 130.0)
-        let k = width_of(mut v, name, 12.5, ui.FACE_MEDIUM) + 62.0
-        if x + k > w - 10.0 { say(mut v, "+${files.len() - i}", x, y + 9.0, 40.0, 34.0, Pen { size: 13.0, face: ui.FACE_BOLD, color: s.dim }); break }
-        put(mut v, "file", i, x, y + 9.0, k, 34.0, ui.Style { radius: 9.0, bg: .Some(s.raise) }) { mut v =>
-            let veiled = veils.contains(files[i])
-            tap(mut v, "veil", 0, 3.0, 3.0, 28.0, 28.0, soft(s, 8.0), if side { .Side(.Veil(i)) } else { .Veil { n: i } }) { mut v => icon(mut v, "i", 0, if veiled { .Lock } else if picture_name(files[i]) { .Eye } else { .File }, 6.0, 5.0, 18.0, if veiled { s.gold } else { s.foam }) }
-            if on(mut v, "veil", 0) { tip(mut v, s, if veiled { "Goes covered" } else { "Cover it" }, 30.0, -30.0) }
-            say(mut v, name, 32.0, 0.0, k, 34.0, Pen { size: 12.5, face: ui.FACE_MEDIUM, color: s.text })
-            knob(mut v, s, "off", .Cross, k - 30.0, 3.0, 28.0, false, "", if side { .Side(.Detach(i)) } else { .Detach { n: i } })
+        let veiled = veils.contains(files[i])
+        let veil: Msg = if side { .Side(.Veil(i)) } else { .Veil { n: i } }
+        let off: Msg = if side { .Side(.Detach(i)) } else { .Detach { n: i } }
+        let pic = picture_name(files[i])
+        let wide = THUMB
+        // One that cannot be read has only its name, as any other file.
+        if pic { if a.pics.get_view(file_pic(files[i], a.scale).key()) is .Some(k) { if k.failed { pic = false } else if k.w > 0 { wide = std.num.min(std.num.max(k.w.to_f32() / a.scale, 58.0), THUMB_MOST) } } }
+        let name = if pic { "" } else { cut(mut v, file_name(files[i]), 12.5, ui.FACE_MEDIUM, 130.0) }
+        let k = if pic { wide } else { width_of(mut v, name, 12.5, ui.FACE_MEDIUM) + 62.0 }
+        if x + k > w - (if i + 1 < files.len() { 50.0 } else { 10.0 }) { say(mut v, "+${files.len() - i}", x, y + (high - 34.0) * 0.5 + 1.0, 40.0, 34.0, Pen { size: 13.0, face: ui.FACE_BOLD, color: s.dim }); break }
+        if pic { draw_thumb(a, s, mut v, i, files[i], veiled, x, y + (high - THUMB) * 0.5 + 2.0, k, veil, off) } else {
+            put(mut v, "file", i, x, y + (high - 34.0) * 0.5 + 1.0, k, 34.0, ui.Style { radius: 9.0, bg: .Some(ground) }) { mut v =>
+                tap(mut v, "veil", 0, 3.0, 3.0, 28.0, 28.0, soft(s, 8.0), veil) { mut v => icon(mut v, "i", 0, if veiled { .Lock } else if picture_name(files[i]) { .Eye } else { .File }, 6.0, 5.0, 18.0, if veiled { s.gold } else { s.foam }) }
+                if on(mut v, "veil", 0) { tip(mut v, s, if veiled { "Goes covered" } else { "Cover it" }, 30.0, -30.0) }
+                say(mut v, name, 32.0, 0.0, k, 34.0, Pen { size: 12.5, face: ui.FACE_MEDIUM, color: s.text })
+                knob(mut v, s, "off", .Cross, k - 30.0, 3.0, 28.0, false, "", off)
+            }
         }
         x += k + 8.0
     }
+}
+
+/// A picture that goes along, with what can be done with it on its corners.
+priv fn draw_thumb(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, path: str, veiled: bool, x: f32, y: f32, w: f32, move veil: Msg, move off: Msg) {
+    let dark = hue(0x08070d)
+    let white = hue(0xf2f0fa)
+    let told = false
+    put(mut v, "thumb", i, x, y, w, THUMB, ui.Style { radius: 9.0, bg: .Some(file_ground(s)), clip_children: true }) { mut v =>
+        if a.pics.get_view(file_pic(path, a.scale).key()) is .Some(k) { if k.w > 0 {
+            let pw = k.w.to_f32() / a.scale
+            let ph = k.h.to_f32() / a.scale
+            let _ = picture(mut v, a, "p", 0, file_pic(path, a.scale), (w - pw) * 0.5, (THUMB - ph) * 0.5, pw, ph, 0.0)
+        } }
+        if veiled { plate(mut v, 0.0, 0.0, w, THUMB, 0.0, fade(dark, 0.78)) }
+        let round = ui.Style { radius: 11.0, bg: .Some(fade(dark, 0.84)), hover_bg: .Some(dark) }
+        tap(mut v, "veil", 0, 4.0, THUMB - 26.0, 22.0, 22.0, round, veil) { mut v => icon(mut v, "i", 0, if veiled { .Lock } else { .Eye }, 4.0, 4.0, 14.0, if veiled { s.gold } else { white }) }
+        tap(mut v, "off", 0, w - 26.0, 4.0, 22.0, 22.0, round, off) { mut v => icon(mut v, "i", 0, .Cross, 4.0, 4.0, 14.0, white) }
+        told = on(mut v, "veil", 0)
+    }
+    // Under it, so that the picture is still seen.
+    if told { tip(mut v, s, if veiled { "Goes covered" } else { "Cover it" }, x + 34.0, y + THUMB + 3.0) }
 }
 
 /// How much room the GIF that goes along takes above the text.

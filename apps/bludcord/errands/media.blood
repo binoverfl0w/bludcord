@@ -43,7 +43,7 @@ pub fn media_worker(site: Site, cache: str, key: std.sync.Shared<std.sync.Mutex<
             }
             .Disk { path, w, h } => {
                 let data: Vec<u8> = std.sys.Fs.read(path) catch { _ => [] }
-                shaped(data, w, h, false, OWN_PIXELS)
+                preview(data, w, h)
             }
         }
         tell(news, .Image { key: p.key(), film })
@@ -149,6 +149,62 @@ pub fn held_film(data: [u8], w: u32, h: u32, cover: bool) -> Option<Film> {
     if is_webp(data) { return webp_film(data, w, h, cover, FAR_PIXELS, HELD_FRAMES, HELD_STEP) }
     if data.len() > 12 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' { return moving(data, image.Caps { max_pixels: FAR_PIXELS }, w, h, cover, HELD_FRAMES, HELD_STEP) }
     .None
+}
+
+/// A file of the user's own to look at before it is sent: only its first frame, and the right way up.
+pub fn preview(data: [u8], w: u32, h: u32) -> Option<Film> {
+    if data.len() < 12 { return .None }
+    let turn = turn_of(data)
+    let img = image.decode(data, image.Caps { max_pixels: OWN_PIXELS }) catch { _ => return .None }
+    let small = (if turn > 4 { sized(img, h, w, false) } else { sized(img, w, h, false) })?
+    .Some(Film { frames: [upright(small, turn)], waits: [0] })
+}
+
+/// How a photo has to be turned, 1 to 8 as cameras write it into their JPEGs; 1 when nothing is said.
+pub fn turn_of(d: [u8]) -> u8 {
+    if d.len() < 4 || d[0] != 0xff || d[1] != 0xd8 { return 1 }
+    let i: u64 = 2
+    while i + 4 <= d.len() && d[i] == 0xff && d[i + 1] != 0xda {
+        let n = (d[i + 2].to_u64() << 8) | d[i + 3].to_u64()
+        if n < 2 || i + 2 + n > d.len() { return 1 }
+        // "Exif", two empty bytes, and then the notes in an order of bytes of their own.
+        if d[i + 1] == 0xe1 && n >= 24 && d[i + 4] == 'E' && d[i + 5] == 'x' && d[i + 6] == 'i' && d[i + 7] == 'f' {
+            let b = d[(i + 10)..(i + 2 + n)]
+            let low = b[0] == 'I'
+            let at = number_at(b, 4, 4, low)
+            if at + 2 > b.len() { return 1 }
+            for k in 0..number_at(b, at, 2, low) {
+                let e = at + 2 + k * 12
+                if e + 12 > b.len() { return 1 }
+                if number_at(b, e, 2, low) == 0x112 { let t = number_at(b, e + 8, 2, low); return if t >= 1 && t <= 8 { t.to_u8() } else { 1 } }
+            }
+            return 1
+        }
+        i += 2 + n
+    }
+    1
+}
+
+priv fn number_at(b: [u8], at: u64, n: u64, low: bool) -> u64 {
+    let out: u64 = 0
+    for k in 0..n { out = (out << 8) | b[if low { at + n - 1 - k } else { at + k }].to_u64() }
+    out
+}
+
+/// The picture turned as `turn_of` says.
+pub fn upright(p: Pixels, turn: u8) -> Pixels {
+    if turn < 2 || turn > 8 { return p.clone() }
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let (nw, nh) = if turn > 4 { (h, w) } else { (w, h) }
+    let out: Vec<u8> = Vec.with_capacity(p.rgba.len())
+    for y in 0..nh { for x in 0..nw {
+        // Where the point here comes from.
+        let (sx, sy) = match turn { 2 => (w - 1 - x, y), 3 => (w - 1 - x, h - 1 - y), 4 => (x, h - 1 - y), 5 => (y, x), 6 => (y, h - 1 - x), 7 => (w - 1 - y, h - 1 - x), _ => (w - 1 - y, x) }
+        let at = (sy * w + sx) * 4
+        for k in at..(at + 4) { out.push(p.rgba[k]) }
+    } }
+    Pixels { w: nw.to_u32(), h: nh.to_u32(), rgba: out }
 }
 
 /// Decodes a picture and makes it the size it is shown at.

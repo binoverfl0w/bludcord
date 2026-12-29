@@ -290,3 +290,19 @@ test "a GIF moves while the mouse is on it, and only that one" {
         assert a.tile_film() is .None
     }
 }
+
+test "pictures that go along are seen, and make room for themselves" {
+    provide { Meter.Fixed } {
+        let a = tray_user()
+        let low = a.compose_more()
+        a.hear(.Picked { paths: ["/tmp/notes.txt"] })
+        a.arrange()
+        assert a.compose_more() == low + 50.0 && !a.pics.contains(file_pic("/tmp/notes.txt", a.scale).key())
+        a.hear(.Picked { paths: ["/tmp/a photo.JPG"] })
+        a.arrange()
+        assert a.compose_more() == low + files_h(a.files) && files_h(a.files) > 50.0
+        assert a.pics.contains(file_pic("/tmp/a photo.JPG", a.scale).key())
+        let _ = a.update(.Detach { n: 1 })
+        assert a.compose_more() == low + 50.0
+    }
+}

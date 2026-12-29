@@ -707,7 +707,7 @@ pub fn App.bar(a: App) -> f32 { if a.office() && !(a.over is .Wide) { OFFICE_BAR
 pub fn App.box_w(a: App) -> f32 { a.log_w - a.box_x() * 2.0 - a.box_in() - a.tools_w() }
 
 /// What stands above the text in the box for writing: what is answered, files, and a GIF.
-pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 { 34.0 } else { 0.0 }) + (if a.files.len() > 0 { 50.0 } else { 0.0 }) + if a.gif is .Some(_) { GIF_H } else { 0.0 } }
+pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 { 34.0 } else { 0.0 }) + files_h(a.files) + if a.gif is .Some(_) { GIF_H } else { 0.0 } }
 
 // ---- arranging ----
 

@@ -98,6 +98,8 @@ class Run:
             os.makedirs(tools)
             self.photo = f"{self.home}/a photo.png"
             open(self.photo, "wb").write(base64.b64decode(DOT))
+            if name == "acts":
+                subprocess.run(["magick", "-size", "300x200", "gradient:#ff2020-#ffe020", self.photo], check=True)
             for name_, more in (("notify-send", ""), ("xdg-open", ""), ("zenity", f"echo '{self.photo}'"), ("wl-paste", "exit 1"), ("wl-copy", f"cat > '{self.home}/clipboard'; sleep 20 &"), ("secret-tool", "exit 1"),
                                 ("google-chrome-stable", f"'{CHROME}' --headless=new \"$@\" 4>&1 | tee -a '{self.home}/heard' >&4" if CHROME else "exit 1")):
                 open(f"{tools}/{name_}", "w").write(f"#!/bin/sh\nfor x in {name_} \"$@\"; do printf '%s|' \"$x\"; done >> '{self.home}/called'\necho >> '{self.home}/called'\n{more}\n")
@@ -239,6 +241,7 @@ def main():
             wait 200
             pick File
             wait 900
+            shot photo.png
             type with a photo
             key enter
             wait 1500
@@ -870,6 +873,8 @@ def main():
 
     if "acts" in out:
         c = out["acts"]
+        inks = subprocess.run(["magick", f"{shots}/acts-photo.png", "-crop", "1x1+400+650", "-format", "%[fx:u.r>.8&&u.g<.4&&u.b<.3]", "info:"], capture_output=True, text=True).stdout
+        check("shows a picture before it is sent", inks == "1", inks)
         sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages")]
         check("answers a message", len(sent) > 1 and "message_reference" in sent[1], sent[1:2])
         check("edits from the menu", [l["body"] for l in c.lines if l.get("rest") == "PATCH"] == [{"content": "an answer of mine"}])
