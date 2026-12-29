@@ -2,7 +2,7 @@
 
 What people who use bludcord will notice, newest first.
 
-## Not released yet
+## 0.3.0
 
 - A new look, **Vein**, easy on the eyes and like nothing else: one thin line runs through the talk and everyone hangs on it
   as a drop, soft rose on dark, with letters made to be told apart. What is meant for you is said in a warmer bubble. Who
