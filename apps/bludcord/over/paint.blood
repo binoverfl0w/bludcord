@@ -1,4 +1,4 @@
-/// Choosing colours: a board to pick one from, and what an open form says of them while they are tried.
+/// Choosing colours and letters: a board to pick a colour from, and what an open form says of either while it is tried.
 namespace bludcord
 
 pub const BOARD_H: f32 = 128.0
@@ -179,4 +179,67 @@ pub fn App.murmur(a: App, key: str) -> str {
     if !a.trying() || key != INKS[WORDS].0 { return "" }
     let far = a.palette_asked().clearest()
     if far >= 4.5 { "" } else if far >= LEAST_WORDS { "a little hard to read" } else { "too close to what is behind them" }
+}
+
+// ---- letters ----
+
+pub fn App.letters_asked(a: App) -> Letters { Letters { words: a.form.pick("words"), heads: a.form.pick("heads"), code: a.form.pick("code"), size: std.num.parse_u64(a.form.pick("size")) ?? 0 } }
+
+priv fn font_picks(first: [(str, str, str)], all: Vec<desk.Family>, now: str) -> Vec<Choice> {
+    let out: Vec<Choice> = [Choice { label: f.0.clone(), value: f.1.clone(), note: f.2.clone() } for f in first]
+    for f in all { out.push(Choice { label: f.name.clone(), value: f.name.clone() }) }
+    if is_family(now) && ![f.name.clone() for f in all].contains(now) { out.push(Choice { label: now.clone(), value: now.clone(), note: if all.len() == 0 { "" } else { "not here now" } }) }
+    out
+}
+
+priv fn App.font_choices(a: App, key: str, now: str) -> Vec<Choice> {
+    match key {
+        "words" => font_picks([("The look's own", "", letters_of_look(a.prefs.look)), ("The system's", SYSTEM, "")], a.fonts, now)
+        "heads" => font_picks([(if a.prefs.look == BLOODY { "The look's own" } else { "Like the text" }, "", "")], a.fonts, now)
+        _ => font_picks([("The look's own", "", if a.prefs.look == OFFICE { "" } else { "Open Mono Kinky" }), ("The system's", SYSTEM, "")], even_ones(a.fonts), now)
+    }
+}
+
+pub fn App.letters_form(a: App) -> Form {
+    let l = a.prefs.letters.clone()
+    let f = Form { title: "Letters", note: "Fonts that you install show up here", yes: "Keep them", entries: [] }
+    for (key, label) in [("words", "Text"), ("heads", "Headings"), ("code", "Code")] {
+        let now = l.of(key)
+        f.entries.push(Entry { key: key.clone(), label: label.clone(), kind: .Pick, picks: a.font_choices(key, now), chosen: [now.clone()] })
+    }
+    let sizes: Vec<Choice> = [Choice { label: "As the look has it", value: "0" }]
+    for n in SMALLEST..LARGEST + 1 { sizes.push(Choice { label: "$n", value: "$n" }) }
+    f.entries.push(Entry { key: "size", label: "Size of messages", kind: .Pick, picks: sizes, chosen: ["${l.size}"] })
+    f
+}
+
+/// The fonts are known now: an open form offers them.
+pub fn App.name_fonts(mut a: App) {
+    if !(a.over is .Form && a.form.duty is .Letters) { return }
+    for key in ["words", "heads", "code"] {
+        let picks = a.font_choices(key, a.prefs.letters.of(key))
+        for i in 0..a.form.entries.len() { if a.form.entries[i].key == key { a.form.entries[i].picks = picks.clone() } }
+    }
+}
+
+/// Gives the fonts whose names are in sight in the open list each a place to be shown from.
+pub fn App.mind_samples(mut a: App) {
+    if !(a.over is .Form && a.form.duty is .Letters) { return }
+    let .Some(n) = a.form.open else { return }
+    if a.form.entries[n].key == "size" { return }
+    let all = a.picks(a.form.entries[n], a.form.query)
+    let first = (a.slides[Pane.Picks.ix()] / PICK).to_u64()
+    for k in first..std.num.min(first + SAMPLES - 2, all.len()) {
+        let at = k % SAMPLES
+        if !is_family(all[k].value) || a.samples[at] == all[k].value { continue }
+        a.samples[at] = all[k].value.clone()
+        a.wish(.Sample { slot: SAMPLE + at.to_u8(), family: all[k].value.clone() })
+    }
+}
+
+/// The face that the name of a font is shown in, in an open list of them.
+pub fn App.sample_of(a: App, value: str) -> Option<u8> {
+    if !(a.form.duty is .Letters) || !is_family(value) { return .None }
+    for i in 0..a.samples.len() { if a.samples[i] == value { return .Some(SAMPLE + i.to_u8()) } }
+    .None
 }

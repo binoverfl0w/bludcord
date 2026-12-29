@@ -9,7 +9,7 @@ pub const CLEAR: u8 = 2
 pub const CLEAR_FACES: [(u8, str); 6] = [(31, "clear/regular"), (32, "clear/medium"), (33, "clear/semibold"), (34, "clear/bold"), (35, "clear/italic"), (36, "clear/bolditalic")]
 
 /// Whether corners are round in a look, and things cast shadows.
-pub fn is_round(look: u8) -> bool { look & 127 != BLOODY }
+pub fn is_round(look: u8) -> bool { look_in(look) != BLOODY }
 
 /// The size of what is said there, and of what is being written.
 pub const CLEAR_BODY: f32 = 15.0

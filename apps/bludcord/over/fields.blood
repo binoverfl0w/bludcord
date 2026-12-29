@@ -46,6 +46,7 @@ pub fn App.arrange_form(mut a: App) needs { Meter } {
     let o = Pane.Picks.ix()
     a.slide_most[o] = if a.form.open is .Some(n) { picks_over(a.picks(a.form.entries[n], a.form.query).len()) } else { 0.0 }
     a.slides[o] = std.num.min(a.slides[o], a.slide_most[o])
+    a.mind_samples()
 }
 
 /// How far `n` open choices can be scrolled.
@@ -167,7 +168,7 @@ pub fn App.unfold(mut a: App, n: u64) {
 }
 
 /// Whether the form changes how the window looks: it stands aside then, and stays where it is when it grows.
-priv fn App.aside(a: App) -> bool { a.form.duty is .Colours { .. } }
+priv fn App.aside(a: App) -> bool { a.form.duty is .Colours { .. } | .Letters }
 pub fn App.form_x(a: App) -> f32 { if a.aside() { std.num.max(a.w - FORM_W - 20.0, 0.0) } else { (a.w - FORM_W) * 0.5 } }
 priv fn App.form_y(a: App, h: f32) -> f32 { std.num.max((if a.aside() { 70.0 } else { a.h - h }) * 0.42, 14.0) }
 
@@ -304,8 +305,12 @@ priv fn choice_row(a: App, s: Skin, mut v: ui.View<Msg>, key: str, k: u64, c: Ch
         let left: f32 = 12.0
         if c.emoji.name != "" { let _ = picture(mut v, a, "e", 0, emoji_pic(c.emoji, 26.0, a.scene()), 9.0, 6.0, 20.0, 20.0, 0.0); left = 36.0 }
         else if c.color != 0 { plate(mut v, 12.0, 11.0, 10.0, 10.0, 5.0, hue(c.color)); left = 30.0 }
-        let label = cut(mut v, c.label, 13.5, ui.FACE_MEDIUM, FIELD_W * 0.6)
-        tell_line(mut v, a, label, left, 0.0, FIELD_W * 0.65, PICK - 2.0, Pen { size: 13.5, face: ui.FACE_MEDIUM, color: s.text })
+        // The name of a font is written in it.
+        let sample = a.sample_of(c.value)
+        let face = sample ?? ui.FACE_MEDIUM
+        let size: f32 = if sample is .Some(_) { 15.0 } else { 13.5 }
+        let label = cut(mut v, c.label, size, face, FIELD_W * 0.6)
+        tell_line(mut v, a, label, left, 0.0, FIELD_W * 0.65, PICK - 2.0, Pen { size, face, color: s.text })
         let note = cut(mut v, c.note, 12.0, 0, FIELD_W * 0.3)
         tell_line(mut v, a, note, FIELD_W * 0.6, 0.0, FIELD_W * 0.4 - if lit { 34.0 } else { 12.0 }, PICK - 2.0, Pen { size: 12.0, color: s.faint, end: true })
         if lit { icon(mut v, "c", 0, .Check, FIELD_W - 26.0, 8.0, 16.0, s.iris) }

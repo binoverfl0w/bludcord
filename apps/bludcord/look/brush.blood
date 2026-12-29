@@ -30,6 +30,8 @@ pub struct Skin {
     pub office: bool = false
     /// Drawn to be read: rounded, with headings as they are written, and red kept for what is new (`clear.blood`).
     pub clear: bool = false
+    /// How much lower fields set what is in them, where the font the user chose stands too high for them.
+    pub settle: f32 = 0.0
 }
 
 pub fn hue(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
@@ -50,7 +52,7 @@ pub const COLOUR_ROW: [u8; 8] = [5, 6, 7, 0, 2, 3, 4, 1]
 pub fn colours_of_look(look: u8) -> u8 { if look == CLEAR { 5 } else { look } }
 
 /// What everything is drawn with now: also colours that are only being tried in an open form.
-pub fn App.skin(a: App) -> Skin { if a.trying() { dressed(a.prefs.look, a.palette_asked().skin()) } else { a.prefs.skin_in(a.prefs.look, a.prefs.colours) } }
+pub fn App.skin(a: App) -> Skin { Skin { settle: a.settle, ..if a.trying() { dressed(a.prefs.look, a.palette_asked().skin()) } else { a.prefs.skin_in(a.prefs.look, a.prefs.colours) } } }
 
 /// One number for a look with its colours.
 pub fn App.skin_no(a: App) -> u64 {
@@ -166,14 +168,19 @@ pub struct Pen { pub size: f32, pub face: u8 = 0, pub color: ui.Color, pub mid: 
 pub fn say(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, p: Pen) {
     if text == "" || w <= 0.0 || h <= 0.0 { return }
     let align: ui.TextAlign = if p.mid { .Center } else if p.end { .Right } else { .Left }
-    let font = ui.Font.aligned(p.size, face_in(v.look, p.face), align)
+    let face = face_in(v.look, p.face)
+    let font = ui.Font.aligned(p.size, face, align)
+    // Fonts leave as much room over and under their letters as they like. One that the user chose is set by its letters
+    // alone, as far down as the program's own stand.
+    let trim_cap = is_theirs(face)
+    let shift_y = if trim_cap { p.size * SINK } else { 0.0 }
     // A taller box would be taken as room for a paragraph, which starts at the top.
     let tall = std.num.min(h, p.size * 2.0)
     let top = y + (h - tall) * 0.5
-    if v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, top, w, tall), color: p.color, font }) { return }
+    if v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, top, w, tall), color: p.color, font, trim_cap, shift_y }) { return }
     let hold = v.open_stack_at("say", spot_key(x, y), ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top } })
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: tall } })
-    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(0.0, 0.0, w, tall), color: p.color, font })
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(0.0, 0.0, w, tall), color: p.color, font, trim_cap, shift_y })
     v.end(move g)
     v.end(move hold)
 }
@@ -245,7 +252,7 @@ priv fn rough(seed: u64, i: u64) -> f32 {
 
 /// A block of ink as a stamp leaves it: its ends are uneven. Goes before what stands on it.
 pub fn stamped(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, ink: ui.Color, seed: u64) {
-    if is_round(v.look) { plate(mut v, x, y, w, h, if h < 20.0 { h * 0.5 } else if v.look == OFFICE { 4.0 } else { 8.0 }, ink); return }
+    if is_round(v.look) { plate(mut v, x, y, w, h, if h < 20.0 { h * 0.5 } else if look_in(v.look) == OFFICE { 4.0 } else { 8.0 }, ink); return }
     let bite = std.num.min(w * 0.06, 3.0)
     plate(mut v, x + bite, y, w - bite * 2.0, h, 0.0, ink)
     let at: f32 = 0.0
@@ -361,7 +368,7 @@ pub fn soft(s: Skin, radius: f32) -> ui.Style {
 }
 
 pub fn icon(mut v: ui.View<Msg>, key: str, ix: u64, i: Icon, x: f32, y: f32, size: f32, color: ui.Color) {
-    if v.look == OFFICE { sign(mut v, key, ix, sign_of(i), x, y, size, color); return }
+    if look_in(v.look) == OFFICE { sign(mut v, key, ix, sign_of(i), x, y, size, color); return }
     let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
     v.canvas_static("i", ui.Size { w: size, h: size }) { mut c => paint_icon(i, mut c, size / 24.0, color) }
     v.end(move hold)
@@ -528,7 +535,7 @@ pub fn text_field(mut v: ui.View<Msg>, s: Skin, key: str, n: u64, i: Option<Icon
     if i is .Some(i) { icon(mut v, "i", 0, i, 11.0, (h - 17.0) * 0.5, 17.0, s.faint); left = 30.0 }
     // A taller field would set its text at the top, so it is kept low and in the middle.
     let low: f32 = 27.0
-    let inner = v.open_stack("room", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets { left, top: (h - low) * 0.5, right: 4.0 } })
+    let inner = v.open_stack("room", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets { left, top: (h - low) * 0.5 + s.settle, right: 4.0 } })
     let fs = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear()), pressed_border: .Some(ui.Color.clear()), color: .Some(if value == "" { s.faint } else { s.text }), caret_ink: .Some(s.rose), font: ui.Font.sized(13.5, face_in(v.look, 0)) })
     v.field("text", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed { pt: low }, style: fs }, send)
     v.end(move inner)

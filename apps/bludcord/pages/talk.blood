@@ -264,7 +264,7 @@ pub fn draw_compose(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
         if a.reply_to != 0 || a.editing != 0 { draw_answer(a, s, mut v, w); top += 34.0 }
         if a.files.len() > 0 { draw_files(a, s, mut v, a.files, a.veils, false, top, w); top += 50.0 }
         if a.gif is .Some(g) { draw_gif(a, s, mut v, g, false, top, w); top += GIF_H }
-        let low = top + a.box_h - 41.0
+        let low = top + a.box_h - a.keel()
         knob(mut v, s, "attach", .Plus, if s.office { w - 90.0 } else { 7.0 }, low, 36.0, false, "", .Plus)
         if s.office {
             plate(mut v, w - 49.0, low + 8.0, 1.0, 20.0, 0.0, s.edge())
@@ -286,10 +286,11 @@ pub fn draw_box(a: App, s: Skin, mut v: ui.View<Msg>, edit: Edit, lines: Vec<Row
     let hold = v.open_stack_at("boxhold", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
     let clip = v.style(ui.Style { clip_children: true, cursor: .Some(.Text) })
     v.stack("box", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clip }) { mut v =>
+        let high = a.row()
         let text = shown_text(edit)
         if text == "" {
             let hint = cut(mut v, said, a.hand(), 0, w - 10.0)
-            tell_line(mut v, a, hint, 0.0, 12.0, w, LINE, Pen { size: a.hand(), color: s.faint })
+            tell_line(mut v, a, hint, 0.0, 12.0, w, high, Pen { size: a.hand(), color: s.faint })
         }
         let first = top_line(lines, edit.at)
         let last = std.num.min(first + 12, lines.len())
@@ -299,7 +300,7 @@ pub fn draw_box(a: App, s: Skin, mut v: ui.View<Msg>, edit: Edit, lines: Vec<Row
         let line_of = row_at(lines, caret)
         for i in first..last {
             let r = lines[i]
-            let ly = 12.0 + (i - first).to_f32() * LINE
+            let ly = 12.0 + (i - first).to_f32() * high
             let to = std.num.min(r.to, text.len())
             let from = std.num.min(r.from, to)
             if edit.draft == "" && x1 > x0 && x1 > from && x0 <= to {
@@ -307,17 +308,17 @@ pub fn draw_box(a: App, s: Skin, mut v: ui.View<Msg>, edit: Edit, lines: Vec<Row
                 let q = std.num.min(x1, to)
                 let sx = width_of(mut v, part(text, from, p), a.hand(), 0)
                 let ex = width_of(mut v, part(text, from, std.num.max(q, p)), a.hand(), 0) + if x1 > to { 5.0 } else { 0.0 }
-                plate(mut v, sx, ly, ex - sx, LINE, 3.0, s.fade(s.iris, 0.35))
+                plate(mut v, sx, ly, ex - sx, high, 3.0, s.fade(s.iris, 0.35))
             }
             if edit.draft != "" && i == line_of {
                 let sx = width_of(mut v, part(text, from, std.num.max(from, std.num.min(x0, to))), a.hand(), 0)
                 let ex = width_of(mut v, part(text, from, std.num.min(caret, to)), a.hand(), 0)
-                plate(mut v, sx, ly + LINE - 3.0, ex - sx, 1.5, 0.0, s.iris)
+                plate(mut v, sx, ly + high - 3.0, ex - sx, 1.5, 0.0, s.iris)
             }
             draw_line(a, s, mut v, stands, part(text, from, to), ly, w)
             if i == line_of && lit && a.focused && ((a.tick - std.num.min(a.caret_at, a.tick)) / 530_000_000) % 2 == 0 {
                 let cx = width_of(mut v, part(text, from, std.num.max(from, std.num.min(caret, to))), a.hand(), 0)
-                plate(mut v, cx, ly + 1.5, 2.0, LINE - 3.0, 1.0, s.rose)
+                plate(mut v, cx, ly + 1.5, 2.0, high - 3.0, 1.0, s.rose)
             }
         }
     }
@@ -327,6 +328,7 @@ pub fn draw_box(a: App, s: Skin, mut v: ui.View<Msg>, edit: Edit, lines: Vec<Row
 
 /// A line of what is being written, with the names that stand for mentions in colour.
 priv fn draw_line(a: App, s: Skin, mut v: ui.View<Msg>, stands: Vec<(str, str)>, text: str, y: f32, w: f32) {
+    let high = a.row()
     let from: u64 = 0
     let x: f32 = 0.0
     loop {
@@ -338,11 +340,11 @@ priv fn draw_line(a: App, s: Skin, mut v: ui.View<Msg>, stands: Vec<(str, str)>,
             if from + hit < best || (from + hit == best && p.0.len() > len && hit < text.len()) { best = from + hit; len = p.0.len() }
         }
         let plain = part(text, from, best)
-        tell_line(mut v, a, plain, x, y, w, LINE, Pen { size: a.hand(), color: s.text })
+        tell_line(mut v, a, plain, x, y, w, high, Pen { size: a.hand(), color: s.text })
         x += width_of(mut v, plain, a.hand(), 0)
         if len == 0 { return }
         let name = part(text, best, best + len)
-        tell_line(mut v, a, name, x, y, w, LINE, Pen { size: a.hand(), color: s.iris })
+        tell_line(mut v, a, name, x, y, w, high, Pen { size: a.hand(), color: s.iris })
         x += width_of(mut v, name, a.hand(), 0)
         from = best + len
     }

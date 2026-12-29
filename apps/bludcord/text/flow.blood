@@ -317,7 +317,12 @@ pub struct Scene {
     /// In the look that is made to be read (`clear.blood`), and how large what is said is.
     pub clear: bool = false
     pub body: f32 = BODY
+    /// How many times as large as the look has it.
+    pub larger: f32 = 1.0
 }
+
+/// A size that goes with that of what is said.
+pub fn Scene.at(g: Scene, size: f32) -> f32 { if g.larger == 1.0 { size } else { size * g.larger } }
 
 pub const BODY: f32 = 14.5
 pub const LINE: f32 = 21.0

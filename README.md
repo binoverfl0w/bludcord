@@ -109,7 +109,7 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
 - notifications
 - three looks: Clear, made for reading; Blood, after [blood-lang.org](https://blood-lang.org); and one after Microsoft Teams.
   Eight sets of colours, dark and light, go with any of them, and so do up to six of your own, which can be sent to a
-  friend as a line of text. The letters are its own or the system's
+  friend as a line of text. The letters are its own or any font on your computer, as large as you like to read them
 - it starts with the page you left, before Discord has answered
 
 What it does not do: Nitro, the shop, quests and boosts, activities (games inside calls), webhooks and AutoMod,
@@ -207,8 +207,9 @@ sight, and in `~/.cache/bludcord` 200 MB of pictures no older than 30 days.
 
 ## Letters
 
-`assets/fonts/` has cuts of Open Mono Kinky (SIL Open Font License, `OFL.txt` in it) and belongs beside `bludcord` as `fonts/`. Without it, or with
-**Its own letters** switched off, the system's fonts are used from the next start on.
+`assets/fonts/` has cuts of Open Mono Kinky (SIL Open Font License, `OFL.txt` in it) and belongs beside `bludcord` as `fonts/`. Without it
+the system's fonts are used. **Letters** in the settings has every other font that is installed on the computer; one that is
+gone again gives way to the system's.
 
 `assets/fonts/clear/` is for the look called Clear: IBM Plex Sans as IBM made it (SIL Open Font License, `OFL.txt` there).
 

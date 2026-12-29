@@ -65,6 +65,8 @@ pub enum News {
     Note { text: str, bad: bool }
     /// The last release of bludcord, or nothing if that could not be learned.
     Release(str)
+    /// The fonts there are.
+    Fonts(Vec<desk.Family>)
     /// The releases of Blood, or none if they could not be learned.
     Versions(Vec<Version>)
 }

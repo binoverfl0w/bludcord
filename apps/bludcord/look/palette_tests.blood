@@ -2,17 +2,26 @@ namespace bludcord
 
 priv fn moss() -> Palette { Palette { name: "Moss", inks: [0x10180f, 0x0b110a, 0xe4efe0, 0x8fd06a, 0xe5484d, 0xe3b341, 0x5fcf8f, 0x7fb7ff] } }
 
-test "colours of one's own are kept" {
+test "colours of one's own are kept, with what is told of the letters" {
     let p = Prefs {}
     p.keep_palette(moss())
     p.keep_palette(Palette { name: "Say \"hi\"" })
+    p.letters = Letters { words: "Noto Sans", heads: "Some \"Serif\"", code: SYSTEM, size: 17 }
     let q = prefs_of(prefs_json(p))
-    assert q.own == p.own && q.own.len() == 2 && q.colours == OWN_COLOURS + 1
+    assert q.own == p.own && q.own.len() == 2 && q.colours == OWN_COLOURS + 1 && q.letters == p.letters
     // Where the file names colours that are not there, it is those of the look.
     q.own.clear()
     assert prefs_of(prefs_json(q)).colours == colours_of_look(q.look)
     // No more than there is room for, and none twice.
-    assert prefs_of("{\"look\":2,\"colours\":5,\"own\":[{\"id\":100,\"inks\":\"${moss().told()}\"},{\"id\":100,\"inks\":\"${moss().told()}\"},{\"id\":3,\"inks\":\"no\"}]}").own.len() == 1
+    assert prefs_of("{\"look\":2,\"colours\":5,\"own\":[{\"id\":100,\"inks\":\"${moss().told()}\"},{\"id\":100,\"inks\":\"${moss().told()}\"},{\"id\":3,\"inks\":\"no\"}],\"font\":{\"size\":900}}").own.len() == 1
+    assert prefs_of("{\"font\":{\"size\":900}}").letters.size == LARGEST
+}
+
+test "who had the system's letters keeps them" {
+    assert prefs_of("{\"look\":0,\"letters\":false}").letters == Letters { words: SYSTEM, code: SYSTEM }
+    assert prefs_of("{\"look\":0,\"letters\":true}").letters == Letters {}
+    // Teams' look never heeded that.
+    assert prefs_of("{\"look\":1,\"letters\":false}").letters == Letters {}
 }
 
 test "a palette is put on when it is kept, and gone when it is let go of" {
@@ -101,5 +110,24 @@ test "colours are worn while they are chosen, and only kept when that is said" {
         assert a.over is .Form && a.form.wrong != "" && a.prefs.own[0].inks == moss().inks
         let _ = a.update(.Do(.DropColours { id: OWN_COLOURS }))
         assert a.prefs.own.len() == 0 && a.prefs.colours == colours_of_look(a.prefs.look)
+    }
+}
+
+test "letters are tried in the open form" {
+    provide { Meter.Fixed } {
+        let a = App { signed: true, own_letters: true, w: 1240.0, h: 800.0 }
+        a.open_form(.Letters)
+        a.fonts = [desk.Family { name: "Aa Sans", even: false }, desk.Family { name: "Aa Mono", even: true }]
+        a.name_fonts()
+        let code = [e.picks.len() for e in a.form.entries if e.key == "code"]
+        assert a.form.entries[0].picks.len() == 4 && code[0] == 3
+        a.form.entries[0].chosen = ["Aa Sans"]
+        assert a.letters_now().words == "Aa Sans" && a.prefs.letters.words == "" && face_in(a.look_no(), ui.FACE_REGULAR) == CHOSEN
+        a.submit()
+        assert a.prefs.letters.words == "Aa Sans"
+        // One that is gone from the computer is still named.
+        a.prefs.letters.words = "Old Sans"
+        a.open_form(.Letters)
+        assert a.form.pick("words") == "Old Sans" && [p.value.clone() for p in a.form.entries[0].picks].contains("Old Sans")
     }
 }

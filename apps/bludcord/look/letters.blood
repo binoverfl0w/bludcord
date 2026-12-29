@@ -1,37 +1,157 @@
-/// Which letters words are drawn in: the look's own, or those the system has for everything.
+/// Which letters words are drawn in: the look's own, those the system has for everything, or a font that the user chose.
 namespace bludcord
 
 /// The program's own letters in place of the usual faces, by their files in `fonts/`.
 pub const OWN_FACES: [(u8, str); 5] = [(19, "regular"), (20, "medium"), (21, "semibold"), (22, "bold"), (23, "mono")]
 
-/// Set in the number of a look whose words are in the system's letters.
+/// The places of fonts the user chose: four weights of the one for words and its slanted ones, headings, and code.
+pub const CHOSEN: u8 = 40
+pub const CHOSEN_ITALIC: u8 = 44
+pub const CHOSEN_HEADS: u8 = 46
+pub const CHOSEN_CODE: u8 = 47
+/// From here on are those that a list of fonts shows their names in.
+pub const SAMPLE: u8 = 48
+pub const SAMPLES: u64 = 10
+
+/// Whether a face is one of the user's.
+pub fn is_theirs(face: u8) -> bool { face >= CHOSEN && face < SAMPLE + SAMPLES.to_u8() }
+/// By how much of their size the program's own letters stand lower than the middle.
+pub const SINK: f32 = 0.027
+
+/// How much lower a font has to be set, by how high it says it is, for its letters to stand where the program's own do.
+pub fn settle_of(m: ui.FontMetrics, size: f32) -> f32 { std.f32.round((SINK * size - (m.ascent - m.descent - m.cap_height) * 0.5) * 2.0) * 0.5 }
+
+/// In place of a family: what the system uses by itself.
+pub const SYSTEM: str = "system"
+
+/// The families that are chosen, "" for the look's own, and how large what is said is, 0 for as large as the look has it.
+@derive(Eq, Show)
+pub struct Letters {
+    pub words: str = ""
+    pub heads: str = ""
+    pub code: str = ""
+    pub size: u64 = 0
+}
+
+/// The font for one of them, by what the form calls it.
+pub fn Letters.of(l: Letters, key: str) -> str { match key { "words" => l.words.clone(), "heads" => l.heads.clone(), _ => l.code.clone() } }
+
+pub const SMALLEST: u64 = 12
+pub const LARGEST: u64 = 22
+
+/// Whether that is the name of a font.
+pub fn is_family(name: str) -> bool { name != "" && name != SYSTEM }
+
+// The number that drawing goes by is that of the look, with these for the letters.
+const LOOK_BITS: u8 = 3
+const HEADS: u8 = 4
+const CODE: u8 = 8
+const PLAIN_CODE: u8 = 16
+const WORDS_TOO: u8 = 32
+/// Words are in the system's letters.
 pub const PLAIN: u8 = 128
 
-/// The look things are drawn in, with whether the letters are the program's own.
-pub fn App.look_no(a: App) -> u8 { if a.office() || a.own_letters && a.prefs.letters { a.prefs.look } else { a.prefs.look | PLAIN } }
+pub fn look_in(n: u8) -> u8 { n & LOOK_BITS }
 
-/// The face that stands in for one of the usual ones in a look. Teams has none of middling weight.
-pub fn face_in(look: u8, face: u8) -> u8 {
-    if look == OFFICE { return match face { 0 | 1 => 24, 2 => 25, 3 | FACE_TALL => 26, FACE_ITALIC => 27, FACE_BOLD_ITALIC => 28, _ => face } }
+/// The letters there are to be now: those of the open form while the user tries some.
+pub fn App.letters_now(a: App) -> Letters { if a.over is .Form && a.form.duty is .Letters { a.letters_asked() } else { a.prefs.letters.clone() } }
+
+/// The look things are drawn in, with the letters.
+pub fn App.look_no(a: App) -> u8 {
+    let l = a.letters_now()
+    let n = a.prefs.look
+    // Without the files of its own there is only what the system has. Teams' look has others.
+    let bare = !a.own_letters && !a.office()
+    if is_family(l.words) { n |= WORDS_TOO } else if l.words == SYSTEM || bare { n |= PLAIN }
+    if is_family(l.heads) { n |= HEADS }
+    if is_family(l.code) { n |= CODE } else if l.code == SYSTEM || bare { n |= PLAIN_CODE }
+    n
+}
+
+/// The face that stands in for one of the usual ones in a look.
+pub fn face_in(n: u8, face: u8) -> u8 {
+    let look = look_in(n)
+    if face == ui.FACE_MONO || face == ui.FACE_TABULAR_MONO { return if n & CODE != 0 { CHOSEN_CODE } else if n & PLAIN_CODE != 0 || look == OFFICE { face } else { 23 } }
+    // Headings go with the words, but for the tall ones of Blood.
+    if face == FACE_TALL { if n & HEADS != 0 { return CHOSEN_HEADS } else if look == BLOODY { return face } }
+    if n & WORDS_TOO != 0 { return match face { 0 | ui.FACE_LIGHT => CHOSEN, 1 => CHOSEN + 1, 2 => CHOSEN + 2, 3 | FACE_TALL => CHOSEN + 3, FACE_ITALIC => CHOSEN_ITALIC, FACE_BOLD_ITALIC => CHOSEN_ITALIC + 1, _ => face } }
     // The narrow one the system has is for capitals.
-    if look >= PLAIN { return if look & 127 == CLEAR && face == FACE_TALL { ui.FACE_BOLD } else { face } }
+    if n & PLAIN != 0 { return if face == FACE_TALL { ui.FACE_BOLD } else { face } }
+    if look == OFFICE { return match face { 0 | 1 => 24, 2 => 25, 3 | FACE_TALL => 26, FACE_ITALIC => 27, FACE_BOLD_ITALIC => 28, _ => face } }
     if look == CLEAR { return clear_face(face) }
-    match face { 0 | ui.FACE_LIGHT => 19, 1 => 20, 2 => 21, 3 => 22, ui.FACE_MONO | ui.FACE_TABULAR_MONO => 23, _ => face }
+    match face { 0 | ui.FACE_LIGHT => 19, 1 => 20, 2 => 21, 3 => 22, _ => face }
+}
+
+/// What the letters of a look are called.
+pub fn letters_of_look(look: u8) -> str { match look { OFFICE => "Selawik", CLEAR => "IBM Plex Sans", _ => "Open Mono Kinky" } }
+
+/// The size of what is said, and how much larger that is than the look has it.
+pub fn App.hand(a: App) -> f32 {
+    let n = if a.over is .Form && a.form.duty is .Letters { a.letters_asked().size } else { a.prefs.letters.size }
+    if n == 0 { body_in(a.prefs.look) } else { n.to_f32() }
+}
+pub fn App.larger(a: App) -> f32 { a.hand() / body_in(a.prefs.look) }
+
+/// In a few words, for the settings.
+pub fn App.letters_said(a: App) -> str {
+    let l = a.prefs.letters
+    "${if is_family(l.words) { l.words.clone() } else if l.words == SYSTEM { "The system's" } else { letters_of_look(a.prefs.look) }}${if l.size == 0 { "" } else { ", ${l.size}" }}"
+}
+
+/// How far apart the lines are of what is being written.
+pub fn App.row(a: App) -> f32 { std.num.max(std.f32.round(LINE * a.larger()), 17.0) }
+
+/// How far above the box's lower edge its signs begin, so that they stand beside the last line.
+pub fn App.keel(a: App) -> f32 { a.row() * 0.5 + 30.5 }
+
+/// Those of the fonts that code can be in. Where no system says which are for that, all.
+pub fn even_ones(all: Vec<desk.Family>) -> Vec<desk.Family> {
+    let some = [f.clone() for f in all if f.even]
+    if some.len() > 0 { some } else { all.clone() }
 }
 
 test "each look has letters of its own, and any can do without" {
     let a = App { own_letters: true, prefs: Prefs { look: BLOODY } }
     assert face_in(a.look_no(), ui.FACE_REGULAR) == 19 && face_in(a.look_no(), ui.FACE_MONO) == 23 && face_in(a.look_no(), FACE_TALL) == FACE_TALL
-    a.prefs.letters = false
-    assert face_in(a.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR
-    // Teams' look is not itself in others.
+    a.prefs.letters = Letters { words: SYSTEM, code: SYSTEM }
+    assert face_in(a.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR && face_in(a.look_no(), ui.FACE_MONO) == ui.FACE_MONO
     a.prefs.look = CLEAR
     assert face_in(a.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR && face_in(a.look_no(), FACE_TALL) == ui.FACE_BOLD
-    a.prefs.letters = true
+    a.prefs.letters = Letters {}
     assert face_in(a.look_no(), ui.FACE_REGULAR) == 31 && face_in(a.look_no(), FACE_TALL) == 34 && face_in(a.look_no(), ui.FACE_MONO) == 23
-    a.prefs.letters = false
     a.prefs.look = OFFICE
-    assert face_in(a.look_no(), ui.FACE_REGULAR) == 24
+    assert face_in(a.look_no(), ui.FACE_REGULAR) == 24 && face_in(a.look_no(), ui.FACE_MONO) == ui.FACE_MONO
     // Without the files there is nothing to choose.
-    assert App {}.look_no() == PLAIN | CLEAR
+    let bare = App {}
+    assert face_in(bare.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR && face_in(bare.look_no(), ui.FACE_MONO) == ui.FACE_MONO
+}
+
+test "a font that was chosen goes with every look, and leaves the look as it is" {
+    for look in LOOK_ROW {
+        let a = App { own_letters: true, prefs: Prefs { look, letters: Letters { words: "Some Sans" } } }
+        let n = a.look_no()
+        assert look_in(n) == look
+        assert face_in(n, ui.FACE_REGULAR) == CHOSEN && face_in(n, ui.FACE_BOLD) == CHOSEN + 3 && face_in(n, FACE_BOLD_ITALIC) == CHOSEN_ITALIC + 1
+        // Headings go along, but where they are what the look is known by.
+        assert face_in(n, FACE_TALL) == (if look == BLOODY { FACE_TALL } else { CHOSEN + 3 })
+        a.prefs.letters.heads = "Some Serif"
+        a.prefs.letters.code = "Some Mono"
+        assert face_in(a.look_no(), FACE_TALL) == CHOSEN_HEADS && face_in(a.look_no(), ui.FACE_MONO) == CHOSEN_CODE
+        // Signs stay what they are.
+        assert face_in(a.look_no(), 30) == 30
+    }
+}
+
+test "a font that stands high is set lower" {
+    // As Nimbus Sans has it, and as IBM Plex Sans.
+    assert settle_of(ui.FontMetrics { ascent: 9.84, descent: 3.66, leading: 0.0, cap_height: 9.69 }, 13.5) == 2.0
+    assert settle_of(ui.FontMetrics { ascent: 13.84, descent: 3.71, leading: 0.0, cap_height: 9.42 }, 13.5) == 0.0
+    assert is_theirs(CHOSEN) && is_theirs(CHOSEN_CODE) && is_theirs(SAMPLE) && !is_theirs(36) && !is_theirs(ui.FACE_REGULAR)
+}
+
+test "what is said can be larger, and the lines with it" {
+    let a = App { prefs: Prefs { look: CLEAR } }
+    assert a.hand() == CLEAR_BODY && a.larger() == 1.0 && a.row() == LINE && a.keel() == 41.0
+    a.prefs.letters.size = 20
+    assert a.hand() == 20.0 && a.row() == 28.0 && a.scene().body == 20.0
 }

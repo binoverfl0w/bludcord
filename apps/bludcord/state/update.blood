@@ -65,6 +65,7 @@ pub fn App.hear(mut a: App, move n: News) {
         .Renewed { old, new } => if a.signed && a.token == old { a.token = new.clone(); a.wish(.Renew(new)) }
         .Note { text, bad } => a.say(text, bad)
         .Release(version) => a.heard_release(version)
+        .Fonts(all) => { a.fonts = move all; a.name_fonts() }
         .Versions(all) => a.heard_versions(all)
         .Av(x) => { let _ = a.heard_av(x) }
         .Dropped { paths } => {
@@ -110,7 +111,7 @@ pub fn App.sign_in(mut a: App, token: str, keep: bool) {
 }
 
 /// Other letters are as wide as they are: nothing that was measured holds.
-priv fn App.measure_anew(mut a: App) {
+pub fn App.measure_anew(mut a: App) {
     a.widths = Widths {}
     a.laid.clear()
     a.hit_sheets.clear()
@@ -494,7 +495,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Colours(n) => if n >= OWN_COLOURS && n == a.prefs.colours { a.open_form(.Colours { id: n }) } else { a.prefs.colours = n; a.wish(.Save) }
         .Board { n, strip, ev } => a.board_input(n, strip, ev)
         .Flag { n } => {
-            match n { 0 => a.prefs.notify = !a.prefs.notify, 1 => a.prefs.people = !a.prefs.people, 3 => { a.prefs.letters = !a.prefs.letters; a.measure_anew() }, 4 => { a.prefs.past = !a.prefs.past; if !a.prefs.past { a.wish(.NoPast) } }, 5 => a.prefs.fresh = !a.prefs.fresh, _ => a.prefs.calm = !a.prefs.calm }
+            match n { 0 => a.prefs.notify = !a.prefs.notify, 1 => a.prefs.people = !a.prefs.people, 4 => { a.prefs.past = !a.prefs.past; if !a.prefs.past { a.wish(.NoPast) } }, 5 => a.prefs.fresh = !a.prefs.fresh, _ => a.prefs.calm = !a.prefs.calm }
             a.wish(.Save)
         }
         .Token(t) => a.token_text = t.clone()
@@ -974,7 +975,7 @@ pub fn App.box_input(mut a: App, ev: ui.InputEvent) -> bool needs { Meter } {
 
 priv fn App.box_offset(a: App, x: f32, y: f32) -> u64 needs { Meter } {
     let first = a.first_line()
-    let n = first + (std.num.max(y - 12.0, 0.0) / LINE).to_u64()
+    let n = first + (std.num.max(y - 12.0, 0.0) / a.row()).to_u64()
     let r = a.lines[std.num.min(n, a.lines.len() - 1)]
     // The lines may be those of a text that something is being composed into, so their ends need not
     // fall between two characters of this one.

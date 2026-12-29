@@ -23,7 +23,7 @@ pub fn prefs_json(p: Prefs) -> str {
     let handy = std.text.join(["{\"id\":\"${e.id}\",\"name\":${quoted(e.name)},\"animated\":${e.animated}}" for e in p.handy], ",")
     let stickers = std.text.join(["{\"id\":\"${k.id}\",\"name\":${quoted(k.name)},\"format_type\":${k.format}}" for k in p.handy_stickers], ",")
     let own = std.text.join(["{\"id\":${o.id},\"name\":${quoted(o.name)},\"inks\":\"${std.text.join([hex_of(c) for c in o.inks], " ")}\"}" for o in p.own], ",")
-    "{\"look\":${p.look},\"colours\":${p.colours},\"own\":[$own],\"letters\":${p.letters},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"ears\":${ears_json(p.ears)}}\n"
+    "{\"look\":${p.look},\"colours\":${p.colours},\"own\":[$own],\"font\":{\"words\":${quoted(p.letters.words)},\"heads\":${quoted(p.letters.heads)},\"code\":${quoted(p.letters.code)},\"size\":${p.letters.size}},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"ears\":${ears_json(p.ears)}}\n"
 }
 
 priv fn ears_json(e: Ears) -> str {
@@ -74,7 +74,9 @@ pub fn prefs_of(text: str) -> Prefs {
     if jget(n, "people") is .Some(_) { p.people = jbool(n, "people") }
     if jget(n, "notify") is .Some(_) { p.notify = jbool(n, "notify") }
     p.calm = jbool(n, "calm")
-    if jget(n, "letters") is .Some(_) { p.letters = jbool(n, "letters") }
+    if jget(n, "font") is .Some(f) { let size = jnum(f, "size"); p.letters = Letters { words: jstr(f, "words"), heads: jstr(f, "heads"), code: jstr(f, "code"), size: if size == 0 { 0 } else { std.num.min(std.num.max(size, SMALLEST), LARGEST) } } }
+    // Until 0.2.4 there was a switch for the system's letters, which Teams' look did not heed.
+    else if jget(n, "letters") is .Some(_) && !jbool(n, "letters") && p.look != OFFICE { p.letters = Letters { words: SYSTEM, code: SYSTEM } }
     if jget(n, "past") is .Some(_) { p.past = jbool(n, "past") }
     if jget(n, "faces") is .Some(_) { p.faces = jbool(n, "faces") }
     if jget(n, "fresh") is .Some(_) { p.fresh = jbool(n, "fresh") }

@@ -11,7 +11,9 @@
 #include <hb.h>
 #include <malloc.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/prctl.h>
 
 // The C libraries here, the graphics driver first among them, free much of what they take while
@@ -63,6 +65,82 @@ uint64_t desk_font(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap
         memcpy(out, file, n);
     }
     if (m) FcPatternDestroy(m);
+    return n;
+}
+
+static int by_name(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+
+uint64_t desk_families(uint8_t *out, uint64_t cap) {
+    if (!out || !FcInit()) return 0;
+    // Those with Latin letters: the rest are signs, or stand in by themselves where they are needed.
+    FcPattern   *pat = FcNameParse((const FcChar8 *)":lang=en");
+    FcObjectSet *what = FcObjectSetBuild(FC_FAMILY, FC_SPACING, (char *)NULL);
+    FcFontSet   *all = pat && what ? FcFontList(NULL, pat, what) : NULL;
+    uint64_t     n = 0;
+    char       **names = all && all->nfont > 0 ? calloc((size_t)all->nfont, sizeof *names) : NULL;
+    int          count = 0;
+    for (int i = 0; names && i < all->nfont; i++) {
+        FcChar8 *name = NULL;
+        int      spacing = FC_PROPORTIONAL;
+        if (FcPatternGetString(all->fonts[i], FC_FAMILY, 0, &name) != FcResultMatch || !name || name[0] == '.') continue;
+        if (FcPatternGetInteger(all->fonts[i], FC_SPACING, 0, &spacing) != FcResultMatch) spacing = FC_PROPORTIONAL;
+        const size_t len = strlen((const char *)name);
+        char        *kept = malloc(len + 2);
+        if (!kept) continue;
+        memcpy(kept, name, len + 1);
+        // The sign stands behind the name while they are put in order.
+        kept[len + 1] = spacing >= FC_DUAL ? '=' : ' ';
+        names[count++] = kept;
+    }
+    if (count > 1) qsort(names, (size_t)count, sizeof *names, by_name);
+    for (int i = 0; i < count; i++) {
+        const size_t len = strlen(names[i]);
+        if (i + 1 < count && strcasecmp(names[i], names[i + 1]) == 0) {
+            if (names[i][len + 1] == '=') names[i + 1][strlen(names[i + 1]) + 1] = '=';
+        } else if (n + len + 2 <= cap) {
+            out[n++] = (uint8_t)names[i][len + 1];
+            memcpy(out + n, names[i], len);
+            n += len;
+            out[n++] = '\n';
+        }
+        free(names[i]);
+    }
+    free(names);
+    if (all) FcFontSetDestroy(all);
+    if (what) FcObjectSetDestroy(what);
+    if (pat) FcPatternDestroy(pat);
+    return n;
+}
+
+uint64_t desk_slanted(const uint8_t *name, uint64_t len, uint64_t bold, uint8_t *out, uint64_t cap) {
+    char family[256];
+    if (!name || len == 0 || len >= sizeof family || !out || !FcInit()) return 0;
+    memcpy(family, name, len);
+    family[len] = 0;
+    FcPattern *pat = FcPatternCreate();
+    if (!pat) return 0;
+    FcPatternAddString(pat, FC_FAMILY, (const FcChar8 *)family);
+    FcPatternAddInteger(pat, FC_SLANT, FC_SLANT_ITALIC);
+    FcPatternAddInteger(pat, FC_WEIGHT, bold ? FC_WEIGHT_BOLD : FC_WEIGHT_REGULAR);
+    FcConfigSubstitute(NULL, pat, FcMatchPattern);
+    FcDefaultSubstitute(pat);
+    FcResult   res = FcResultNoMatch;
+    FcPattern *m = FcFontMatch(NULL, pat, &res);
+    FcChar8   *got = NULL, *file = NULL;
+    int        slant = FC_SLANT_ROMAN, index = 0;
+    uint64_t   n = 0;
+    bool       same = false;
+    for (int i = 0; m && !same && FcPatternGetString(m, FC_FAMILY, i, &got) == FcResultMatch; i++) same = strcasecmp((const char *)got, family) == 0;
+    // A file is named by its path alone, so only the first font in it will do.
+    if (same && FcPatternGetInteger(m, FC_SLANT, 0, &slant) == FcResultMatch && slant != FC_SLANT_ROMAN &&
+        FcPatternGetInteger(m, FC_INDEX, 0, &index) == FcResultMatch && (index & 0xffff) == 0 &&
+        FcPatternGetString(m, FC_FILE, 0, &file) == FcResultMatch && file) {
+        n = strlen((const char *)file);
+        if (n > cap) n = 0;
+        memcpy(out, file, n);
+    }
+    if (m) FcPatternDestroy(m);
+    FcPatternDestroy(pat);
     return n;
 }
 

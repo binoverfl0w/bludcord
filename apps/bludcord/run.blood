@@ -129,6 +129,21 @@ priv fn slant(mut r: ui.app.Runner<ui.app.Main, Msg>, own: bool) needs { ui.Wind
     }
 }
 
+/// Loads the fonts that the user chose, where another one was before.
+priv fn chosen(mut r: ui.app.Runner<ui.app.Main, Msg>, was: Letters, now: Letters) needs { ui.WindowHost, desk.Native, std.sys.Fs } {
+    if is_family(now.words) && now.words != was.words {
+        for w in 0..4 { r.font(CHOSEN + w.to_u8(), now.words, w.to_u8()) }
+        for k in 0..2 {
+            // One that has no slanted letters, or none that can be told apart, borrows some.
+            let spec = desk.slanted(now.words, k == 1)
+            if spec == "" { spec = letter_file(if k == 0 { "clear/italic" } else { "clear/bolditalic" }) }
+            if spec != "" { r.font(CHOSEN_ITALIC + k.to_u8(), spec, 0) }
+        }
+    }
+    if is_family(now.heads) && now.heads != was.heads { r.font(CHOSEN_HEADS, now.heads, 3) }
+    if is_family(now.code) && now.code != was.code { r.font(CHOSEN_CODE, now.code, 0) }
+}
+
 /// How long until the window has something new to show by itself.
 priv fn App.beat(a: App) -> i64 {
     if a.pet.lively() && (a.focused || a.signed) { return FRAME }
@@ -166,8 +181,10 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
     a.own_letters = true
     for (face, file) in CLEAR_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
     for (face, file) in OWN_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
-    let lettered = a.own_letters && a.prefs.letters
-    slant(mut r, lettered)
+    let lettered = a.letters_now()
+    let own = a.own_letters && lettered.words != SYSTEM
+    slant(mut r, own)
+    chosen(mut r, Letters {}, lettered)
     a.scratch = desk.scratch_dir()
     let helper = std.sys.Env.var_non_empty("BLUDCORD_AV") ?? desk.beside("bludcord-av")
     // Said at once then, and films are opened in the browser.
@@ -195,6 +212,8 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
     let dropped: f32 = 0.0
     let stirs = false
     let saved = prefs_json(a.prefs)
+    // Whether it is known how high the font stands that the user chose.
+    let settled = false
     let told: Option<(f32, f32)> = .None
     // Starting, and an account's first message, take much memory for a moment.
     let trim_at = a.tick + TRIM_AFTER
@@ -360,6 +379,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
                 .Note { text, bad } => a.hear(.Note { text, bad })
                 .Release(version) => a.hear(.Release(version))
                 .Versions(all) => a.hear(.Versions(all))
+                .Fonts(all) => a.hear(.Fonts(all))
                 .Renewed { old, new } => a.hear(.Renewed { old, new })
             }
         }
@@ -387,6 +407,8 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
                 .Notify { title, body } => { let _ = k.chores.try_send(.Notify { title: title.clone(), body: body.clone() }) }
                 .SeekRelease => { let _ = k.chores.try_send(.SeekRelease) }
                 .SeekVersions => { let _ = k.chores.try_send(.SeekVersions) }
+                .SeekFonts => { let _ = k.chores.try_send(.SeekFonts) }
+                .Sample { slot, family } => r.font(slot, family, 0)
                 .Enter { token, keep } => if demo { a.play_along() } else {
                     k.enter(home, token, a.store.status)
                     if keep { let _ = k.secrets.try_send(.Keep(token.clone())) }
@@ -416,9 +438,23 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
                 .Full => { let _ = ui.WindowHost.toggle_fullscreen(known) }
             }
         }
-        if (a.own_letters && a.prefs.letters) != lettered { lettered = !lettered; slant(mut r, lettered); fresh = true }
-        if drops >= TRIM_DROPS && trim_at == 0 { trim_at = a.tick + TRIM_AFTER; drops = 0 }
+        let letters = a.letters_now()
+        if letters != lettered {
+            let o = a.own_letters && letters.words != SYSTEM
+            if o != own { own = o; slant(mut r, own) }
+            chosen(mut r, lettered, letters)
+            lettered = letters.clone()
+            a.measure_anew()
+            fresh = true
+            settled = false
+        }
+        if !settled && known != 0 {
+            settled = true
+            a.settle = 0.0
+            if is_family(lettered.words) { let _ = r.with_window(FAR) { mut win => if win.font_metrics(13.5, CHOSEN) is .Some(m) { a.settle = settle_of(m, 13.5) } } }
+        }
         if known != 0 { let _ = r.with_window(FAR) { mut win => if a.board_turn(mut win) { fresh = true } } }
+        if drops >= TRIM_DROPS && trim_at == 0 { trim_at = a.tick + TRIM_AFTER; drops = 0 }
         if fresh {
             provide { Meter.Host(handle, a.look_no()) } { a.arrange() }
             if stirs || a.pet.here && a.scale != dropped {

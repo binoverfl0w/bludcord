@@ -7,15 +7,15 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
     // Everything behind goes darker for what wants all attention, and a click beside it closes it.
     let seen = a.looking()
     let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .Wide | .View { .. } | .Settings | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
-    // Colours are seen where they will be.
-    if a.over is .Form && a.form.duty is .Colours { .. } { heavy = false }
+    // Colours and letters are seen where they will be.
+    if a.over is .Form && a.form.duty is .Colours { .. } | .Letters { heavy = false }
     let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else { 0.55 }
     let veil = v.style(ui.Style { overlay: true, bg: .Some(if heavy { if s.office && deep < 0.8 { fade(hue(0x000000), if a.over is .Quick { 0.0 } else { 0.4 }) } else { s.fade(hue(0x08070d), deep) } } else { ui.Color.clear() }), fade_enter: heavy })
     v.stack("over", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h }, style: veil }) { mut v =>
         tap(mut v, "beside", 0, 0.0, 0.0, a.w, a.h, ui.Style { cursor: .Some(.Default) }, .Close) { mut _ => }
         if a.tray_now() is .Some(_) { draw_reach(a, s, mut v) }
         // A second click on the plus picks files at once.
-        if a.plus && a.over is .Menu { .. } { tap(mut v, "again", 0, a.main_x() + a.plus_x(), 8.0 + a.log_top() + a.log_h + a.compose_more() + a.box_h - 41.0, 36.0, 36.0, ui.Style {}, .Do(.Files)) { mut _ => } }
+        if a.plus && a.over is .Menu { .. } { tap(mut v, "again", 0, a.main_x() + a.plus_x(), 8.0 + a.log_top() + a.log_h + a.compose_more() + a.box_h - a.keel(), 36.0, 36.0, ui.Style {}, .Do(.Files)) { mut _ => } }
         // What was opened from a shelf stands before it.
         if a.under && a.over is .Menu { .. } | .Ask { .. } { draw_shelf(a, s, mut v); tap(mut v, "above", 0, 0.0, 0.0, a.w, a.h, ui.Style { bg: .Some(s.fade(hue(0x08070d), 0.25)), cursor: .Some(.Default) }, .Close) { mut _ => } }
         if a.over is .Menu { .. } { if seen is .Some(look) { draw_view(a, s, mut v, look.0, look.1); tap(mut v, "above", 0, 0.0, 0.0, a.w, a.h, ui.Style { cursor: .Some(.Default) }, .Close) { mut _ => } } }
@@ -353,23 +353,24 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
             (.Bell, "Notifications", "For messages meant for you", a.prefs.notify, 0)
             (.People, "List of people", "Beside a server's messages", a.prefs.people, 1)
             (.Moon, "Calm", "No moving pictures, no gliding", a.prefs.calm, 2)
-            (.Edit, "Its own letters", "Otherwise the system's", a.prefs.letters, 3)
+            (.Edit, "Letters", "", false, 3)
             (.Dots, "Start where you left", "Keeps the last page on this disk", a.prefs.past, 4)
             (.Download, "New versions", "Of bludcord and Blood, on GitHub", a.prefs.fresh, 5)
         ]
         let half = (w - 48.0 - 10.0) * 0.5
         // Closer together where the window leaves no room.
-        let step = if h < 440.0 { 49.0 } else { 56.0 }
+        let step = if h < 456.0 { 49.0 } else { 56.0 }
         for i in 0..6 {
             let (ic, label, note, lit, n) = rows[i]
             let t = ui.clamp01(v.spring("flag$i", if lit { 1.0 } else { 0.0 }, ui.motion.SETTLE))
-            tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), 168.0 - (56.0 - step) + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), .Flag { n }) { mut v =>
+            tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), 168.0 - (56.0 - step) + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), if n == 3 { .Do(.Fill(.Letters)) } else { .Flag { n } }) { mut v =>
+                let note = if n == 3 { a.letters_said() } else { note }
                 plate(mut v, 0.0, step - 5.0, half, 1.0, 0.0, s.line)
                 icon(mut v, "i", 0, ic, 6.0, 16.0, 19.0, mix(s.faint, s.iris, t))
                 say(mut v, label, 34.0, 6.0, half - 80.0, 21.0, Pen { size: 13.5, face: ui.FACE_BOLD, color: s.text })
                 let small = cut(mut v, note, 11.0, 0, half - 82.0)
                 say(mut v, small, 34.0, 26.0, half - 78.0, 18.0, Pen { size: 11.0, color: s.faint })
-                flick(mut v, s, half - 42.0, 17.0, 36.0, 18.0, t)
+                if n == 3 { icon(mut v, "go", 0, .Right, half - 28.0, 18.0, 16.0, s.faint) } else { flick(mut v, s, half - 42.0, 17.0, 36.0, 18.0, t) }
             }
         }
         let me = a.store.me.clone()

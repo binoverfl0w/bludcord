@@ -12,6 +12,8 @@ What people who use bludcord will notice, newest first.
 - Colours of your own: the plus beside the others opens a board to pick them from, and the window wears them while you
   choose. Eight are chosen and the rest follows from them; words that could not be read on what is behind them are not
   accepted. You can keep six sets, and each can be copied as one line of text, which a friend can paste into theirs.
+- Letters of your own: any font on your computer, for the text, the headings and the code, and messages from 12 to 22 points
+  large. It is **Letters** in the settings, where the switch between bludcord's letters and the system's was.
 
 ## 0.2.4
 
