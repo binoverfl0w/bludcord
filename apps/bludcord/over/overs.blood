@@ -387,7 +387,7 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
             word_button(mut v, s, "out", 0, "Sign out", w - 48.0 - 104.0, 13.0, 92.0, 34.0, s.fade(s.love, 0.18), s.love, .Do(.SignOut))
         }
         let newer = a.newer()
-        if newer == "" { say(mut v, "bludcord ${VERSION}, written in Blood. Not made by Discord.", 24.0, h - 46.0, w - 52.0, 26.0, Pen { size: 12.0, color: s.faint }) } else {
+        if newer == "" { say(mut v, "bludcord ${VERSION}, written in Blood. Not affiliated with Discord.", 24.0, h - 46.0, w - 52.0, 26.0, Pen { size: 12.0, color: s.faint }) } else {
             say(mut v, "bludcord ${VERSION}", 24.0, h - 46.0, 100.0, 26.0, Pen { size: 12.0, color: s.faint })
             word_button(mut v, s, "newer", 0, "$newer is out: what is new", 124.0, h - 50.0, 216.0, 34.0, s.fade(s.iris, 0.18), s.iris, .PassRelease { look: true })
         }

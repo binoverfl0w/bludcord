@@ -13,6 +13,7 @@ window, one 14 MB program without a browser in it. Calls, films and voice messag
 ![The page for signing in, with its drop](docs/drop.png)
 
 The pictures show `bludcord --demo`, a made-up account that works without a network.
+bludcord is not affiliated with Discord.
 
 ## Systems
 
@@ -219,7 +220,7 @@ made to keep letters apart that are easily mixed up (SIL Open Font License, `OFL
 
 `assets/fonts/teams/` is for the Teams look only and is used there either way: Selawik, which Microsoft made to take the same
 room as Segoe UI (SIL Open Font License, `OFL.txt` there), a slanted cut of it under a name of its own, and
-signs from Fluent UI System Icons (MIT, `LICENSE-signs`). bludcord is not made or approved by Microsoft.
+signs from Fluent UI System Icons (MIT, `LICENSE-signs`). bludcord is not affiliated with Microsoft.
 
 ## Starting
 
