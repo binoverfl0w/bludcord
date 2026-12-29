@@ -977,7 +977,7 @@ priv fn App.box_offset(a: App, x: f32, y: f32) -> u64 needs { Meter } {
     // The lines may be those of a text that something is being composed into, so their ends need not
     // fall between two characters of this one.
     let b = std.bytes.of_str(a.edit.text)
-    back(b, offset_at(a.edit.text, Row { from: back(b, r.from), to: back(b, r.to) }, x, COMPOSE, 0))
+    back(b, offset_at(a.edit.text, Row { from: back(b, r.from), to: back(b, r.to) }, x, a.hand(), 0))
 }
 
 /// The first line of the box in view, when it holds more than it can show.
@@ -1016,14 +1016,15 @@ priv fn App.box_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool needs { Meter }
         }
     }
     if a.global_key(k, m) { return false }
+    let size = a.hand()
     match k {
         .Enter => if m.shift || m.opt { a.typed("\n") } else { a.send() }
         .Backspace => { a.edit.erase(false, m.cmd); a.suggest() }
         .Delete => { a.edit.erase(true, m.cmd); a.suggest() }
         .Left => { a.edit.left(m.cmd, m.shift); a.suggest() }
         .Right => { a.edit.right(m.cmd, m.shift); a.suggest() }
-        .Up => if a.edit.text == "" && !m.shift { if !a.side { a.edit_last() } } else if !a.edit.climb(mut a.widths, a.lines, -1, COMPOSE, m.shift) { a.edit.at = 0; if !m.shift { a.edit.mark = 0 } }
-        .Down => if !a.edit.climb(mut a.widths, a.lines, 1, COMPOSE, m.shift) { a.edit.at = a.edit.text.len(); if !m.shift { a.edit.mark = a.edit.at } }
+        .Up => if a.edit.text == "" && !m.shift { if !a.side { a.edit_last() } } else if !a.edit.climb(mut a.widths, a.lines, -1, size, m.shift) { a.edit.at = 0; if !m.shift { a.edit.mark = 0 } }
+        .Down => if !a.edit.climb(mut a.widths, a.lines, 1, size, m.shift) { a.edit.at = a.edit.text.len(); if !m.shift { a.edit.mark = a.edit.at } }
         .Home => a.edit.edge(a.lines, false, m.shift)
         .End => a.edit.edge(a.lines, true, m.shift)
         .Char { ch } if m.cmd => match ch {

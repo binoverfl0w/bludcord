@@ -365,7 +365,7 @@ pub fn App.chain_came(mut a: App, channel: u64, from: u64, got: Vec<Message>) {
 pub fn App.arrange_chain(mut a: App) needs { Meter } {
     if !(a.panel_now() is .Chain) { return }
     let w = std.num.max(a.side_box_w(), 60.0)
-    a.chain.desk.lines = rows_of(mut a.widths, shown_text(a.chain.desk.edit), COMPOSE, w)
+    a.chain.desk.lines = rows_of(mut a.widths, shown_text(a.chain.desk.edit), body_in(a.prefs.look), w)
     a.chain.box_h = std.num.min(a.chain.desk.lines.len(), 12).to_f32() * LINE + 25.0
     let held = if a.store.logs.get_view(a.open) is .Some(l) { l.msgs.len() } else { 0 }
     let now = (a.store.rev, a.store.epoch, held, a.chain.turn)
@@ -453,7 +453,7 @@ pub fn App.side_caret(mut a: App) -> Option<(f32, f32)> needs { Meter } {
     let r = a.chain.desk.lines[row]
     let before = part(text, std.num.min(r.from, text.len()), std.num.min(std.num.max(caret, r.from), text.len()))
     let first = top_line(a.chain.desk.lines, a.chain.desk.edit.at)
-    let x = a.main_x() + a.main_w() - a.panel_w() + SIDE_PAD + 14.0 + a.widths.of(before, COMPOSE, 0)
+    let x = a.main_x() + a.main_w() - a.panel_w() + SIDE_PAD + 14.0 + a.widths.of(before, body_in(a.prefs.look), 0)
     let y = a.h - FOOT - 8.0 - a.chain.box_h + 12.0 + (row - std.num.min(first, row)).to_f32() * LINE
     .Some((x, y))
 }

@@ -164,6 +164,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
     // only opened when something is written in it.
     for (face, file) in OFFICE_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } }
     a.own_letters = true
+    for (face, file) in CLEAR_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
     for (face, file) in OWN_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
     let lettered = a.own_letters && a.prefs.letters
     slant(mut r, lettered)

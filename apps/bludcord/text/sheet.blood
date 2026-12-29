@@ -100,7 +100,7 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
     let out = Sheet {}
     let y: f32 = 0.0
     if top.day != "" || top.fresh {
-        divider(mut out, mut c, width, gutter(g.cast), top)
+        divider(mut out, mut c, width, gutter(g.cast), top, g.clear)
         y = if top.day != "" { 36.0 } else { 18.0 }
     }
     let left = gutter(g.cast)
@@ -139,7 +139,7 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
     }
     let edited = if m.edited { "(edited)" } else { "" }
     if body != "" {
-        let t = set_mark(s, g, mut c, read_mark(body), left, right, y, BODY, edited)
+        let t = set_mark(s, g, mut c, read_mark(body), left, right, y, g.body, edited)
         let h = t.h
         out.lay(move t, 0.0, 0.0)
         y += h
@@ -262,7 +262,7 @@ priv fn avatar_below(line: bool, top: Top) -> f32 {
     (if top.day != "" { 36.0 } else if top.fresh { 18.0 } else { 0.0 }) + 14.0 + if line { 22.0 } else { 0.0 }
 }
 
-priv fn divider(mut out: Sheet, mut c: Widths, width: f32, left: f32, top: Top) needs { Meter } {
+priv fn divider(mut out: Sheet, mut c: Widths, width: f32, left: f32, top: Top, clear: bool) needs { Meter } {
     let fill: Fill = if top.fresh { .New } else { .Line }
     let y = if top.day != "" { 20.0 } else { 9.0 }
     let x = SEAT_X
@@ -280,10 +280,11 @@ priv fn divider(mut out: Sheet, mut c: Widths, width: f32, left: f32, top: Top) 
         return
     }
     if top.day != "" {
-        let day = std.text.upper(top.day)
-        let w = c.of(day, 17.0, FACE_TALL)
+        let day = if clear { top.day.clone() } else { std.text.upper(top.day) }
+        let ds: f32 = if clear { 12.5 } else { 17.0 }
+        let w = c.of(day, ds, FACE_TALL)
         out.plates.push(Plate { x, y, w: left - x - 10.0, h: 1.0, fill })
-        out.words.push(Word { x: left, y: y - 12.0, w, h: 24.0, text: day, size: 17.0, face: FACE_TALL, ink: if top.fresh { .Bad } else { .Dim } })
+        out.words.push(Word { x: left, y: y - 12.0, w, h: 24.0, text: day, size: ds, face: FACE_TALL, ink: if top.fresh { .Bad } else { .Dim } })
         x = left + w + 10.0
     }
     let end = if top.fresh { right - 44.0 } else { right }
@@ -445,10 +446,10 @@ priv fn reply_line(s: Store, g: Scene, mut c: Widths, m: Message, q: Quote, mut 
     let x = left
     if avatar_pic(q.author, 16.0, g) is .Some(p) { out.pics.push(Shown { x, y: y + 1.5, w: 16.0, h: 16.0, radius: 8.0, what: .Pic(p.clone()) }); x += 21.0 }
     // The user's own words, answered: a stamp says so.
-    if mine { label = "YOU"; x += 5.0 }
+    if mine { label = if g.clear { "You" } else { "YOU" }; x += 5.0 }
     let w = c.of(label, 12.0, ui.FACE_BOLD)
-    if mine { out.plates.push(Plate { x: x - 5.0, y: y + 1.5, w: w + 10.0, h: 16.0, fill: .Stamp }) }
-    out.words.push(Word { x, y, w, h: 19.0, text: label, size: 12.0, face: ui.FACE_BOLD, ink: if mine { .OnFill } else { ink } })
+    if mine { out.plates.push(Plate { x: x - 5.0, y: y + 1.5, w: w + 10.0, h: 16.0, radius: 5.0, fill: if g.clear { .Bit } else { .Stamp } }) }
+    out.words.push(Word { x, y, w, h: 19.0, text: label, size: 12.0, face: ui.FACE_BOLD, ink: if mine { if g.clear { .Text } else { .OnFill } } else { ink } })
     if mine { x += 5.0 }
     let flat = flat_text(s, m.guild, q.text)
     let text = c.fit(if flat == "" { "a picture or a file" } else { flat }, 12.0, 0, right - x - w - 8.0)

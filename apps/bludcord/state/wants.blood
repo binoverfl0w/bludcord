@@ -44,7 +44,7 @@ priv fn Needs.text(mut n: Needs, t: str) {
 
 /// The emoji of a line that stands on full ink, in the colour of its letters.
 priv fn Needs.stamped(mut n: Needs, t: str, s: Skin) {
-    if !may_glyph(t) || s.office { return }
+    if !may_glyph(t) || s.office || s.clear { return }
     for (glyph, bit) in pieces(t) { if glyph { n.pics.push(inked_glyph(bit, n.g, s.back)) } }
 }
 

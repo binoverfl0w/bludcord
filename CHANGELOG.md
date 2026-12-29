@@ -4,7 +4,9 @@ What people who use bludcord will notice, newest first.
 
 ## Not released yet
 
-- Looks and colours are chosen each on their own, in the settings: two looks (Blood, Teams) and eight sets of
+- A new look, **Clear**, plain and made for reading: names over what people wrote, larger letters, calmer lists. Who installs
+  bludcord now begins with it; who has it already keeps what they chose.
+- Looks and colours are chosen each on their own, in the settings: three looks (Clear, Blood, Teams) and eight sets of
   colours, three of them new (Ink, Slate, Paper). Any goes with any, so Teams can be dark now,
   and another look leaves the colours as they are.
 

@@ -9,7 +9,7 @@ pub fn lay_parts(mut out: Sheet, mut c: Widths, s: Store, g: Scene, m: Message, 
     for p in parts {
         match p {
             .Say(text) => {
-                let t = set_mark(s, g, mut c, read_mark(text), left, right, y + 2.0, BODY, "")
+                let t = set_mark(s, g, mut c, read_mark(text), left, right, y + 2.0, g.body, "")
                 let h = t.h
                 out.lay(move t, 0.0, 0.0)
                 y += h + 4.0
@@ -33,7 +33,7 @@ pub fn lay_parts(mut out: Sheet, mut c: Widths, s: Store, g: Scene, m: Message, 
                     end = right - w - 14.0
                     low = y + 41.0
                 }
-                let t = set_mark(s, g, mut c, read_mark(text), left, end, y + 2.0, BODY, "")
+                let t = set_mark(s, g, mut c, read_mark(text), left, end, y + 2.0, g.body, "")
                 let h = t.h
                 out.lay(move t, 0.0, 0.0)
                 y = std.num.max(low, y + h + 4.0)

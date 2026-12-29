@@ -40,6 +40,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
 /// The look of everything that floats.
 pub fn sheet_style(s: Skin, radius: f32) -> ui.Style {
     if s.office { return ui.Style { bg: .Some(s.card), radius: std.num.min(radius, 8.0), border_w: 1.0, border: .Some(s.tone(0xe0e0e0, s.text, 0.16)), shadow_blur: 28.0, shadow_dy: 14.0, shadow_alpha: 0.24, fade_enter: true, clip_children: true, cursor: .Some(.Default) } }
+    if s.clear { return ui.Style { bg: .Some(s.card), radius: if radius > 0.0 { std.num.min(radius, 12.0) } else { 12.0 }, border_w: 1.0, border: .Some(s.raise), shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: if s.dark { 0.45 } else { 0.2 }, fade_enter: true, clip_children: true, cursor: .Some(.Default) } }
     ui.Style { bg: .Some(s.card), border_w: 1.0, border: .Some(s.faint), fade_enter: true, clip_children: true, cursor: .Some(.Default) }
 }
 
@@ -276,7 +277,7 @@ priv fn draw_looks(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
             v.look = was
         }
     }
-    let left = 24.0 + 2.0 * (k + 8.0) + 10.0
+    let left = 24.0 + 3.0 * (k + 8.0) + 10.0
     let one = (w + 24.0 - left - 3.0 * 8.0) / 4.0
     for i in 0..COLOUR_ROW.len() {
         let n = COLOUR_ROW[i]
@@ -304,10 +305,17 @@ priv fn draw_sample(t: Skin, mut v: ui.View<Msg>, w: f32) {
     for j in 0..2 {
         let y = 10.0 + j.to_f32() * 26.0
         let long = if j == 0 { 0.0 } else { 9.0 }
-        plate(mut v, 9.0 + long, y + 1.0, 18.0 - long, 4.0, 0.0, inks[j])
-        stamped(mut v, 31.0, y, 12.0, 12.0, if j == 0 { t.love } else { t.raise }, j)
-        plate(mut v, 48.0, y + 1.0, w - 58.0 - long, 3.0, 0.0, t.text)
-        plate(mut v, 48.0, y + 8.0, 18.0 + long, 3.0, 0.0, t.text)
+        if t.clear {
+            plate(mut v, 9.0, y, 13.0, 13.0, 6.5, t.raise)
+            plate(mut v, 27.0, y, 20.0 + long, 4.0, 2.0, inks[j])
+            plate(mut v, 27.0, y + 8.0, w - 38.0 - long, 3.0, 1.5, t.text)
+            plate(mut v, 27.0, y + 14.0, 26.0 + long, 3.0, 1.5, t.text)
+        } else {
+            plate(mut v, 9.0 + long, y + 1.0, 18.0 - long, 4.0, 0.0, inks[j])
+            stamped(mut v, 31.0, y, 12.0, 12.0, if j == 0 { t.love } else { t.raise }, j)
+            plate(mut v, 48.0, y + 1.0, w - 58.0 - long, 3.0, 0.0, t.text)
+            plate(mut v, 48.0, y + 8.0, 18.0 + long, 3.0, 0.0, t.text)
+        }
     }
 }
 

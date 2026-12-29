@@ -597,10 +597,10 @@ def main():
             wait 1500
             click 40 105
             wait 1800
-            move 456 688
+            move 400 688
             wait 900
             shot 1.png
-            right 456 688
+            right 400 688
             wait 600
             shot 2.png
             key esc
@@ -706,7 +706,12 @@ def main():
 
     def shift():
         # In a server of one's own a channel goes under another category, where the rights are others, and takes them over. Then the
-        # category goes over the first; and the channel is opened, with its emoji in black.
+        # category goes over the first; and the channel is opened, with its emoji in black,
+        # which is so where the open one lies on red: in the look called Blood.
+        def blood(home):
+            os.makedirs(f"{home}/config/bludcord")
+            open(f"{home}/config/bludcord/prefs.json", "w").write('{"look": 0, "colours": 0}')
+
         out["shift"] = Run("shift", """
             wait 3200
             click 36 105
@@ -734,7 +739,7 @@ def main():
             click 150 183
             wait 700
             shot 7.png
-        """, token="test-token", controls=[
+        """, token="test-token", before=blood, controls=[
             (2.2, {"event": "GUILD_CREATE", "d": {"id": "6000", "name": "Own Hall", "icon": None, "owner_id": "1000001", "member_count": 1,
                                                   "roles": [{"id": "6000", "name": "@everyone", "permissions": str(1 << 10 | 1 << 11 | 1 << 16), "position": 0, "color": 0, "hoist": False, "mentionable": False}],
                                                   "channels": [{"id": i, "type": t, "name": n, "position": p, "parent_id": u, "permission_overwrites": o, "last_message_id": None} for i, t, n, p, u, o in (

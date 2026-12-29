@@ -1,4 +1,4 @@
-/// Which letters words are drawn in: the program's own, Teams', or those the system has for everything.
+/// Which letters words are drawn in: the look's own, or those the system has for everything.
 namespace bludcord
 
 /// The program's own letters in place of the usual faces, by their files in `fonts/`.
@@ -13,7 +13,9 @@ pub fn App.look_no(a: App) -> u8 { if a.office() || a.own_letters && a.prefs.let
 /// The face that stands in for one of the usual ones in a look. Teams has none of middling weight.
 pub fn face_in(look: u8, face: u8) -> u8 {
     if look == OFFICE { return match face { 0 | 1 => 24, 2 => 25, 3 | FACE_TALL => 26, FACE_ITALIC => 27, FACE_BOLD_ITALIC => 28, _ => face } }
-    if look >= PLAIN { return face }
+    // The narrow one the system has is for capitals.
+    if look >= PLAIN { return if look & 127 == CLEAR && face == FACE_TALL { ui.FACE_BOLD } else { face } }
+    if look == CLEAR { return clear_face(face) }
     match face { 0 | ui.FACE_LIGHT => 19, 1 => 20, 2 => 21, 3 => 22, ui.FACE_MONO | ui.FACE_TABULAR_MONO => 23, _ => face }
 }
 
@@ -23,8 +25,13 @@ test "each look has letters of its own, and any can do without" {
     a.prefs.letters = false
     assert face_in(a.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR
     // Teams' look is not itself in others.
+    a.prefs.look = CLEAR
+    assert face_in(a.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR && face_in(a.look_no(), FACE_TALL) == ui.FACE_BOLD
+    a.prefs.letters = true
+    assert face_in(a.look_no(), ui.FACE_REGULAR) == 31 && face_in(a.look_no(), FACE_TALL) == 34 && face_in(a.look_no(), ui.FACE_MONO) == 23
+    a.prefs.letters = false
     a.prefs.look = OFFICE
     assert face_in(a.look_no(), ui.FACE_REGULAR) == 24
     // Without the files there is nothing to choose.
-    assert App {}.look_no() == PLAIN
+    assert App {}.look_no() == PLAIN | CLEAR
 }

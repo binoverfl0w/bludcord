@@ -314,10 +314,15 @@ pub struct Scene {
     pub cdn: str = ""
     /// How wide the column of names left of the faces is; without one they stand above what is said.
     pub cast: f32 = 0.0
+    /// In the look that is made to be read (`clear.blood`), and how large what is said is.
+    pub clear: bool = false
+    pub body: f32 = BODY
 }
 
 pub const BODY: f32 = 14.5
 pub const LINE: f32 = 21.0
+/// How far apart lines of a size are.
+priv fn line_of(size: f32, g: Scene) -> f32 { if g.clear { size * 22.0 / CLEAR_BODY } else { size * LINE / BODY } }
 
 priv fn face_of(l: Look, base: u8) -> u8 {
     if l.code { return ui.FACE_MONO }
@@ -337,8 +342,8 @@ pub fn emoji_pic(e: Emoji, size: f32, g: Scene) -> Pic {
 
 /// Sets Markdown between `left` and `right` from `y` down. Returns the sheet, as high as it came.
 pub fn set_mark(s: Store, g: Scene, mut c: Widths, blocks: Vec<Block>, left: f32, right: f32, y: f32, size: f32, tail: str) -> Sheet needs { Meter } {
-    let jumbo = { let n = only_emoji(blocks); n > 0 && n <= 27 && size == BODY }
-    let t = Setter.new(left, right, y, size * LINE / BODY)
+    let jumbo = { let n = only_emoji(blocks); n > 0 && n <= 27 && size == g.body }
+    let t = Setter.new(left, right, y, line_of(size, g))
     t.flat = g.cast < 0.0
     let in_quote = false
     let quote_from: f32 = 0.0
@@ -348,7 +353,7 @@ pub fn set_mark(s: Store, g: Scene, mut c: Widths, blocks: Vec<Block>, left: f32
         if b.quoted && !in_quote { in_quote = true; quote_from = t.y }
         let from = left + if b.quoted { 13.0 } else { 0.0 }
         let base = Hand { size, body: true }
-        t.lh = size * LINE / BODY
+        t.lh = line_of(size, g)
         match b.shape {
             .Body => if jumbo { t.lh = 46.0 }
             .Head(n) => {
