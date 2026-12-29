@@ -10,7 +10,7 @@ test "settings survive a round trip" {
     // A broken file is as good as none.
     assert prefs_of("{oops").people == Prefs {}.people
     let far = prefs_of("{\"look\":99,\"colours\":99}")
-    assert far.look == CLEAR && far.colours == colours_of_look(CLEAR)
+    assert far.look == VEIN && far.colours == colours_of_look(VEIN)
 }
 
 test "settings from before looks and colours were two things stay as they were" {
@@ -19,7 +19,7 @@ test "settings from before looks and colours were two things stay as they were" 
         assert p.look == look && p.colours == colours
     }
     let new = prefs_of("")
-    assert new.look == CLEAR && new.colours == colours_of_look(CLEAR)
+    assert new.look == VEIN && new.colours == colours_of_look(VEIN)
 }
 
 test "another look leaves the colours as they are, and other colours the look" {

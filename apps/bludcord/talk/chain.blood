@@ -552,11 +552,11 @@ priv fn draw_knots(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, room: f32) {
 priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
     let fw = w - SIDE_PAD * 2.0
     if !a.store.can_send(a.open) {
-        put(mut v, "sideshut", 0, SIDE_PAD, y, fw, 46.0, ui.Style { bg: .Some(s.card) }) { mut v => icon(mut v, "i", 0, .Lock, 14.0, 14.0, 18.0, s.faint); say(mut v, "You may read here, but not write", 40.0, 0.0, fw, 46.0, Pen { size: 13.0, color: s.faint }) }
+        put(mut v, "sideshut", 0, SIDE_PAD, y, fw, 46.0, ui.Style { radius: 13.0, bg: .Some(s.card) }) { mut v => icon(mut v, "i", 0, .Lock, 14.0, 14.0, 18.0, s.faint); say(mut v, "You may read here, but not write", 40.0, 0.0, fw, 46.0, Pen { size: 13.0, color: s.faint }) }
         return
     }
     let d = a.chain.desk.on
-    put(mut v, "sidefield", 0, SIDE_PAD, y, fw, a.field_h(), ui.Style { bg: .Some(s.card), border_w: 1.0, border: .Some(if d { s.fade(s.iris, 0.45) } else { s.card }) }) { mut v =>
+    put(mut v, "sidefield", 0, SIDE_PAD, y, fw, a.field_h(), if s.vein { ui.Style { radius: 20.0, bg: .Some(s.raise) } } else { ui.Style { radius: if s.office { 0.0 } else { 13.0 }, bg: .Some(s.card), border_w: 1.0, border: .Some(if d { s.fade(s.iris, 0.45) } else { s.card }) } }) { mut v =>
         let to = a.chain_target()
         let m = a.find_message(to)
         let own = m.author.id == a.store.me.id
@@ -579,6 +579,6 @@ priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
         let low = top + a.chain.box_h - a.keel()
         knob(mut v, s, "smile", .Smile, fw - 77.0, low, 36.0, a.over is .Emoji { .. } && a.beside(), "", .Side(.Tray))
         let ready = std.text.trim(a.chain.desk.edit.text) != "" || a.chain.desk.laden()
-        tap(mut v, "send", 0, fw - 41.0, low, 36.0, 36.0, ui.Style { bg: .Some(if ready { s.iris } else { ui.Color.clear() }), hover_bg: .Some(if ready { mix(s.iris, s.text, 0.2) } else { ui.Color.clear() }) }, .Side(.Send)) { mut v => icon(mut v, "i", 0, .Send, 8.0, 8.0, 20.0, if ready { s.back } else { s.faint }) }
+        tap(mut v, "send", 0, fw - 41.0, low, 36.0, 36.0, ui.Style { radius: if s.vein { 18.0 } else if s.office { 0.0 } else { 11.0 }, bg: .Some(if ready { if s.clear { s.love } else { s.iris } } else { ui.Color.clear() }), hover_bg: .Some(if ready { mix(s.iris, s.text, 0.2) } else { ui.Color.clear() }) }, .Side(.Send)) { mut v => icon(mut v, "i", 0, .Send, 8.0, 8.0, 20.0, if ready { if s.clear { s.on_love() } else { s.back } } else { s.faint }) }
     }
 }

@@ -22,7 +22,7 @@ const SHIP: u64 = 8_000_002
 const PARTS: u64 = 8_000_004
 const DIRECT: u64 = 8_100_001
 /// The channel of the Blood server that has something in it.
-const VEIN: u64 = 8_200_001
+const VENULE: u64 = 8_200_001
 
 priv fn room(id: u64, guild: u64, kind: ChannelKind, name: str, position: i64, parent: u64) -> Channel {
     Channel { id, guild, kind, name: name.clone(), position, parent }
@@ -73,7 +73,7 @@ pub fn demo_start(now: i64) -> Event {
         channels: [
             room(8_200_000, HOME_OF_BLOOD, .News, "releases", 0, 0)
             room(8_200_010, HOME_OF_BLOOD, .Category, "Blood", 1, 0)
-            Channel { last, topic: "Fast, and red.", ..room(VEIN, HOME_OF_BLOOD, .Text, "compiler", 1, 8_200_010) }
+            Channel { last, topic: "Fast, and red.", ..room(VENULE, HOME_OF_BLOOD, .Text, "compiler", 1, 8_200_010) }
             Channel { last, ..room(8_200_002, HOME_OF_BLOOD, .Text, "show-your-work", 2, 8_200_010) }
             Channel { last, ..room(8_200_003, HOME_OF_BLOOD, .Text, "help", 3, 8_200_010) }
             room(8_200_004, HOME_OF_BLOOD, .Text, "ui", 4, 8_200_010)
@@ -136,7 +136,7 @@ pub fn demo_page(channel: u64, before: u64, now: i64) -> Vec<Message> {
         return out
     }
     if before == 0 && channel == PARTS { return demo_parts(now) }
-    if channel == VEIN { return if before == 0 { demo_vein(now) } else { [] } }
+    if channel == VENULE { return if before == 0 { demo_vein(now) } else { [] } }
     let from = if before == 0 { now - 26 * 3_600_000 } else { made_at(before) - 7 * 60_000 }
     if now - from > 12 * DAY { return out }
     for i in 0..50 {
@@ -170,7 +170,7 @@ pub fn demo_vein(now: i64) -> Vec<Message> {
         (6u64, 12, "Scheduler stream moved to eight, my cat is on the keyboard", 99u64)
     ]
     for (who, ago, text, up) in say {
-        let m = Message { channel: VEIN, guild: HOME_OF_BLOOD, ..wrote(u[who], at, ago, text) }
+        let m = Message { channel: VENULE, guild: HOME_OF_BLOOD, ..wrote(u[who], at, ago, text) }
         m.id += out.len()
         if up < out.len() { m.kind = 19; m.reply = .Some(Quote { id: out[up].id, author: out[up].author.clone(), text: out[up].text.clone() }) }
         out.push(move m)
@@ -256,7 +256,7 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
             if (flags & FLAG_VOICE) != 0 { jeach(doc.root(), "attachments") { f => files.push(File { name: "voice-message.ogg", mime: "audio/ogg", url: "demo:voice", ms: 3200, wave: jstr(f, "waveform") }) } }
             let reply: Option<Quote> = .None
             if jget(doc.root(), "message_reference") is .Some(r) { for m in demo_page(channel, 0, now) { if m.id == jid(r, "message_id") { reply = .Some(Quote { id: m.id, author: m.author.clone(), text: m.text.clone() }) } } }
-            [.Reply(.Sent { channel, id, message: Message { kind: if reply is .Some(_) { 19 } else { 0 }, reply: reply.clone(), id: id_at(now) + 1, channel, guild: if channel >= DIRECT && channel < DIRECT + 100 { 0 } else if channel == VEIN { HOME_OF_BLOOD } else { GARAGE }, author: me.clone(), text, at: now, flags, files } })]
+            [.Reply(.Sent { channel, id, message: Message { kind: if reply is .Some(_) { 19 } else { 0 }, reply: reply.clone(), id: id_at(now) + 1, channel, guild: if channel >= DIRECT && channel < DIRECT + 100 { 0 } else if channel == VENULE { HOME_OF_BLOOD } else { GARAGE }, author: me.clone(), text, at: now, flags, files } })]
         }
         .Pins { channel } => { let all = demo_page(channel, 0, now); [.Reply(.Pins { channel, messages: [Message { pinned: true, ..all[0].clone() }] })] }
         .Find { turn } => { let all = demo_page(SHIP, 0, now); [.Reply(.Found { turn, messages: [all[1].clone(), all[2].clone(), all[4].clone()], total: 3 })] }

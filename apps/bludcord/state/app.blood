@@ -350,8 +350,8 @@ pub enum DoorState { Closed, Opening, Page(str), Code(str), Seen(str), Failed(st
 
 pub struct Prefs {
     /// Which of `LOOKS`, and which of `COLOURS` or, from `OWN_COLOURS` on, of `own`.
-    pub look: u8 = CLEAR
-    pub colours: u8 = 5
+    pub look: u8 = VEIN
+    pub colours: u8 = 8
     pub own: Vec<Palette> = []
     pub letters: Letters = Letters {}
     pub people: bool = true
@@ -640,7 +640,7 @@ pub fn App.say(mut a: App, text: str, bad: bool) {
     a.toasts.push(Toast { text: text.clone(), bad, until: a.now + if bad { 7_000 } else { 3_000 } })
 }
 
-pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, cdn: a.site.cdn.clone(), clear: a.prefs.look == CLEAR, body: a.hand(), larger: a.larger() } }
+pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, cdn: a.site.cdn.clone(), clear: a.prefs.look == CLEAR || a.prefs.look == VEIN, vein: a.prefs.look == VEIN, body: a.hand(), larger: a.larger() } }
 
 /// The server the open channel belongs to, 0 for private ones.
 pub fn App.guild(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { c.guild } else { 0 } }

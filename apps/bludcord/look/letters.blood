@@ -79,11 +79,12 @@ pub fn face_in(n: u8, face: u8) -> u8 {
     if n & PLAIN != 0 { return if face == FACE_TALL { ui.FACE_BOLD } else { face } }
     if look == OFFICE { return match face { 0 | 1 => 24, 2 => 25, 3 | FACE_TALL => 26, FACE_ITALIC => 27, FACE_BOLD_ITALIC => 28, _ => face } }
     if look == CLEAR { return clear_face(face) }
+    if look == VEIN { return vein_face(face) }
     match face { 0 | ui.FACE_LIGHT => 19, 1 => 20, 2 => 21, 3 => 22, _ => face }
 }
 
 /// What the letters of a look are called.
-pub fn letters_of_look(look: u8) -> str { match look { OFFICE => "Selawik", CLEAR => "IBM Plex Sans", _ => "Open Mono Kinky" } }
+pub fn letters_of_look(look: u8) -> str { match look { OFFICE => "Selawik", CLEAR => "IBM Plex Sans", VEIN => "Atkinson Hyperlegible", _ => "Open Mono Kinky" } }
 
 /// The size of what is said, and how much larger that is than the look has it.
 pub fn App.hand(a: App) -> f32 {
@@ -119,6 +120,8 @@ test "each look has letters of its own, and any can do without" {
     assert face_in(a.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR && face_in(a.look_no(), FACE_TALL) == ui.FACE_BOLD
     a.prefs.letters = Letters {}
     assert face_in(a.look_no(), ui.FACE_REGULAR) == 31 && face_in(a.look_no(), FACE_TALL) == 34 && face_in(a.look_no(), ui.FACE_MONO) == 23
+    a.prefs.look = VEIN
+    assert face_in(a.look_no(), ui.FACE_REGULAR) == 37 && face_in(a.look_no(), FACE_TALL) == 58 && face_in(a.look_no(), ui.FACE_MONO) == 23
     a.prefs.look = OFFICE
     assert face_in(a.look_no(), ui.FACE_REGULAR) == 24 && face_in(a.look_no(), ui.FACE_MONO) == ui.FACE_MONO
     // Without the files there is nothing to choose.
@@ -146,7 +149,7 @@ test "a font that stands high is set lower" {
     // As Nimbus Sans has it, and as IBM Plex Sans.
     assert settle_of(ui.FontMetrics { ascent: 9.84, descent: 3.66, leading: 0.0, cap_height: 9.69 }, 13.5) == 2.0
     assert settle_of(ui.FontMetrics { ascent: 13.84, descent: 3.71, leading: 0.0, cap_height: 9.42 }, 13.5) == 0.0
-    assert is_theirs(CHOSEN) && is_theirs(CHOSEN_CODE) && is_theirs(SAMPLE) && !is_theirs(36) && !is_theirs(ui.FACE_REGULAR)
+    assert is_theirs(CHOSEN) && is_theirs(CHOSEN_CODE) && is_theirs(SAMPLE) && !is_theirs(37) && !is_theirs(58) && !is_theirs(60) && !is_theirs(ui.FACE_REGULAR)
 }
 
 test "what is said can be larger, and the lines with it" {

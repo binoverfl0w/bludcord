@@ -34,7 +34,7 @@ pub fn office_fill(s: Skin, f: Fill) -> ui.Color {
         .Code => s.ground, .Bit => s.tone(0xe6e6e6, s.text, 0.13), .Chip => s.ground, .ChipMine => s.pale(), .Card => s.ground, .Quote => s.tone(0xb8bbe8, s.iris, 0.45)
         .Bar(c) => if c == 0 { s.iris } else { s.named(c) }
         .Mention => ui.Color.clear(), .Veil => s.tone(0xc7c7c7, s.text, 0.26), .Tag => s.iris, .Stamp => s.love, .Rest => s.raise, .Share => s.tone(0xc7c7c7, s.text, 0.4), .ShareMine => s.iris, .Line => s.line, .New => s.iris
-        .Push(k) => match k { 1 => s.iris, 3 => s.good(), 4 => s.love, _ => s.lesser() }, .Wave => s.faint, .Said => s.tone(0xf5f5f5, s.text, 0.07), .Mine => s.pale()
+        .Push(k) => match k { 1 => s.iris, 3 => s.good(), 4 => s.love, _ => s.lesser() }, .Wave => s.faint, .Said => s.tone(0xf5f5f5, s.text, 0.07), .Mine => s.pale(), .Gap => s.ground, .Vessel => s.line
     }
 }
 

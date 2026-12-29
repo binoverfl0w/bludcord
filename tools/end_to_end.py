@@ -786,7 +786,7 @@ def main():
             shot 1.png
             key ctrl+,
             wait 500
-            click 832 297
+            click 890 297
             wait 600
             wheel 990 550 900
             wait 400

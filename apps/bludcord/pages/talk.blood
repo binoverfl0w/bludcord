@@ -31,6 +31,7 @@ pub fn draw_log(a: App, s: Skin, mut v: ui.View<Msg>) {
             return
         }
         if a.rows.len() > 0 {
+            if s.vein { draw_vein(a, s, mut v, l) }
             let first = a.rows[0]
             let n = a.rows.len()
             v.list("rows", ui.Box { w: .Fill, h: .Fill }, ui.ListAt { first: first.ix, end: first.ix + n, anchor: first.ix, top: first.y, sticky: .None, count: l.msgs.len() + 1 }) { mut v =>
@@ -65,6 +66,15 @@ priv fn skeleton(s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
         let left = gutter(cast)
         let one = std.num.min(180.0 + ((n * 131) % 320).to_f32(), w - left - 40.0)
         let k = 34.0 + ((n * 37) % 30).to_f32()
+        if s.clear {
+            // Names stand above there.
+            plate(mut v, seat(0.0), y + 2.0, SEAT_W, SEAT_W, SEAT_W * 0.5, c)
+            plate(mut v, gutter(0.0), y + 5.0, k * 1.6, 10.0, 5.0, c)
+            plate(mut v, gutter(0.0), y + 24.0, one, 10.0, 5.0, c)
+            y -= 66.0
+            n += 1
+            continue
+        }
         tally(mut v, cast_end(cast) - k, y + 5.0, k, 10.0, 1.0, c, c)
         plate(mut v, seat(cast), y + 2.0, SEAT_W, SEAT_W, SEAT_W * 0.5, c)
         tally(mut v, left, y + 5.0, one, 10.0, 1.0, c, c)
@@ -95,11 +105,10 @@ priv fn draw_message(a: App, s: Skin, mut v: ui.View<Msg>, m: Message, k: Laid, 
     let h = r.h
     let lit = a.hover == m.id || (a.over is .Menu { .. } && a.menu_of == m.id)
     let from = if k.top.day != "" { 36.0 } else if k.top.fresh { 18.0 } else { 0.0 }
-    if a.flash == m.id && a.now < a.flash_until { plate(mut v, 0.0, from, a.log_w, h - from, 0.0, s.fade(s.iris, 0.16)) }
-    else if m.id == a.reply_to || m.id == a.editing { plate(mut v, 0.0, from, a.log_w, h - from, 0.0, s.fade(s.iris, 0.09)) }
-    else if lit && !s.office { plate(mut v, 0.0, from, a.log_w, h - from, 0.0, s.fade(s.text, 0.025)) }
+    let tint = if a.flash == m.id && a.now < a.flash_until { s.fade(s.iris, 0.16) } else if m.id == a.reply_to || m.id == a.editing { s.fade(s.iris, 0.09) } else if lit && !s.office { s.fade(s.text, 0.025) } else { ui.Color.clear() }
+    if tint.a > 0.0 { plate(mut v, 0.0, from, a.log_w, h - from, 0.0, tint) }
     // What is meant for the user stands out from everything else on the page.
-    if a.store.to_me(m) && !s.office {
+    if a.store.to_me(m) && !s.office && !s.vein {
         plate(mut v, 0.0, from, a.log_w, h - from, 0.0, s.fade(if s.clear { s.gold } else { s.love }, if s.clear { if s.dark { 0.085 } else { 0.08 } } else if s.dark { 0.15 } else { 0.1 }))
         plate(mut v, 0.0, from, if s.clear { 3.0 } else { 4.0 }, h - from, 0.0, if s.clear { s.gold } else { s.love })
     }
@@ -110,6 +119,8 @@ priv fn draw_message(a: App, s: Skin, mut v: ui.View<Msg>, m: Message, k: Laid, 
         let low = if k.top.first { avatar_top(m, k.top) + SEAT_W + 5.0 } else { std.num.max(from, r.foot) }
         if s.clear {} else if h - low > 16.0 || h > low && (r.on || r.foot == 0.0 && !k.top.first) { plate(mut v, spine(a.cast), low, 1.0, h - low, 0.0, if a.mark != 0 && m.id > a.mark { s.love } else { s.line }) }
         // Not over what the writer's own column has there.
+        if s.vein && k.top.first { let y = avatar_top(m, k.top); leaf(mut v, seat(a.cast) - 5.0, y - 5.0, SEAT_W + 10.0, SEAT_W + 10.0, 22.0, laid_on(s.ground, tint)) }
+        if s.vein && lit && !k.top.first && r.over < 6.0 { plate(mut v, SEAT_X - 2.0, from + 2.0, SEAT_W + 6.0, LINE - 3.0, 0.0, laid_on(s.ground, tint)) }
         if lit && !k.top.first && r.over < 6.0 { say(mut v, clock_of(m.at, a.zone), 0.0, from + 1.0, if s.clear { gutter(0.0) - 10.0 } else { cast_end(a.cast) }, LINE, Pen { size: 11.0, color: s.faint, end: true }) }
     }
     if a.grab is .Some(g) { if g.id == m.id { draw_grab(s, mut v, k.sheet, g) } }
@@ -259,7 +270,7 @@ pub fn draw_compose(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
     if a.rec.on || a.rec.path != "" { draw_recorder(a, s, mut v, y, w); return }
     if a.hints.len() > 0 && !a.hint_side { draw_hints(a, s, mut v, a.box_x(), y, w) }
     let extra = a.compose_more()
-    put(mut v, "compose", 0, a.box_x(), y, w, a.box_h + extra, if s.office { ui.Style { radius: 4.0, bg: .Some(s.ground), border_w: 1.0, border: .Some(s.tone(0xc7c7c7, s.text, 0.28)), clip_children: true } } else { ui.Style { radius: 13.0, bg: .Some(s.card), border_w: 1.0, border: .Some(if a.box_on { if s.clear { s.faint } else { s.fade(s.iris, 0.45) } } else if s.clear { s.raise } else { s.card }) } }) { mut v =>
+    put(mut v, "compose", 0, a.box_x(), y, w, a.box_h + extra, if s.office { ui.Style { radius: 4.0, bg: .Some(s.ground), border_w: 1.0, border: .Some(s.tone(0xc7c7c7, s.text, 0.28)), clip_children: true } } else if s.vein { ui.Style { radius: 25.0, bg: .Some(s.raise) } } else { ui.Style { radius: 13.0, bg: .Some(s.card), border_w: 1.0, border: .Some(if a.box_on { if s.clear { s.faint } else { s.fade(s.iris, 0.45) } } else if s.clear { s.raise } else { s.card }) } }) { mut v =>
         let top: f32 = 0.0
         if a.reply_to != 0 || a.editing != 0 { draw_answer(a, s, mut v, w); top += 34.0 }
         if a.files.len() > 0 { draw_files(a, s, mut v, a.files, a.veils, false, top, w); top += 50.0 }
@@ -274,7 +285,7 @@ pub fn draw_compose(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
         draw_box(a, s, mut v, a.edit, a.lines, a.stands, a.box_on, false, a.box_in(), top, a.box_w() + 8.0, a.box_h, hint)
         draw_tools(a, s, mut v, w, low)
         let ready = std.text.trim(a.edit.text) != "" || a.laden()
-        tap(mut v, "send", 0, w - 43.0, low, 36.0, 36.0, ui.Style { radius: 11.0, bg: .Some(if ready && !s.office { if s.clear { s.love } else { s.iris } } else { ui.Color.clear() }), hover_bg: .Some(if s.office { s.fade(s.text, 0.05) } else if ready { mix(s.iris, s.text, 0.2) } else { ui.Color.clear() }) }, .Send) { mut v => icon(mut v, "i", 0, if a.editing != 0 { .Check } else { .Send }, 8.5, 8.0, 20.0, if s.office { if ready { s.iris } else { s.faint } } else if ready { if s.clear { hue(0xffffff) } else { s.back } } else { s.fade(s.faint, 0.6) }) }
+        tap(mut v, "send", 0, w - 43.0, low, 36.0, 36.0, ui.Style { radius: if s.vein { 18.0 } else { 11.0 }, bg: .Some(if ready && !s.office { if s.clear { s.love } else { s.iris } } else if s.vein { mix(s.raise, s.love, 0.22) } else { ui.Color.clear() }), hover_bg: .Some(if s.office { s.fade(s.text, 0.05) } else if ready { mix(if s.vein { s.love } else { s.iris }, s.text, 0.2) } else { ui.Color.clear() }) }, .Send) { mut v => icon(mut v, "i", 0, if a.editing != 0 { .Check } else { .Send }, 8.5, 8.0, 20.0, if s.office { if ready { s.iris } else { s.faint } } else if ready { if s.vein { s.on_love() } else if s.clear { hue(0xffffff) } else { s.back } } else { s.fade(s.faint, 0.6) }) }
     }
 }
 

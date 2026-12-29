@@ -242,3 +242,22 @@ test "no row is left out between two that are drawn" {
         }
     }
 }
+
+test "what is meant for the user is said in a bubble in Vein, and what follows it is not" {
+    provide { Meter.Fixed } {
+        let s = ready()
+        s.me = User { id: 1, name: "me" }
+        let c = Widths {}
+        let g = Scene { guild: 100, now: 1767323045678, clear: true, vein: true, body: VEIN_BODY }
+        let m = Message { id: 11, channel: 201, guild: 100, author: User { id: 7, name: "someone" }, text: "look at this", mentions: [User { id: 1, name: "me" }] }
+        let k = lay_message(s, g, mut c, m, 700.0, Top {})
+        let all = [p for p in k.plates if p.fill is .Said]
+        assert all.len() == 1
+        let bubble = all[0]
+        for w in k.words { if w.body { assert w.x >= bubble.x && w.x + w.w <= bubble.x + bubble.w && w.y >= bubble.y && w.y + w.h <= bubble.y + bubble.h } }
+        assert bubble.y + bubble.h <= k.h
+        m.mentions = []
+        assert [p for p in lay_message(s, g, mut c, m, 700.0, Top {}).plates if p.fill is .Said].len() == 0
+        assert [p for p in lay_message(s, Scene { vein: false, cdn: "", ..g }, mut c, Message { mentions: [User { id: 1, name: "me" }], ..m }, 700.0, Top {}).plates if p.fill is .Said].len() == 0
+    }
+}
