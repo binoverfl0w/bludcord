@@ -6,7 +6,7 @@ What people who use bludcord will notice, newest first.
 
 - A new look, **Vein**, easy on the eyes and like nothing else: one thin line runs through the talk and everyone hangs on it
   as a drop, soft rose on dark, with letters made to be told apart. What is meant for you is said in a warmer bubble. Who
-  installs bludcord now begins with it; who has it already keeps what they chose.
+  installs bludcord now begins with it; who has it already keeps what they chose. The page for signing in stays as it was.
 - Another new look, **Clear**, plain and made for reading: names over what people wrote, larger letters, calmer lists.
 - Looks and colours are chosen each on their own, in the settings: four looks (Vein, Clear, Blood, Teams) and nine sets of
   colours, four of them new (Dusk, Ink, Slate, Paper). Any goes with any, so Teams can be dark now,

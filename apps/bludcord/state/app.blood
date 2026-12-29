@@ -698,7 +698,7 @@ pub fn App.side_w(a: App) -> f32 { if a.office() { std.num.min(std.num.max(std.f
 /// How far down in the rail the first face is, and the first server.
 pub fn App.face_first(a: App) -> f32 { 66.0 }
 pub fn App.rail_first(a: App) -> f32 { (if a.office() { 66.0 } else { 78.0 }) + a.faces.len().to_f32() * RUNG }
-pub fn App.bar(a: App) -> f32 { if a.office() && a.signed && !(a.over is .Wide) { OFFICE_BAR } else { 0.0 } }
+pub fn App.bar(a: App) -> f32 { if a.office() && !(a.over is .Wide) { OFFICE_BAR } else { 0.0 } }
 
 pub fn App.box_w(a: App) -> f32 { a.log_w - a.box_x() * 2.0 - a.box_in() - a.tools_w() }
 

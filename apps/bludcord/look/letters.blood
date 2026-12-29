@@ -58,6 +58,7 @@ pub fn App.letters_now(a: App) -> Letters { if a.over is .Form && a.form.duty is
 
 /// The look things are drawn in, with the letters.
 pub fn App.look_no(a: App) -> u8 {
+    if !a.signed { return if a.own_letters { BLOODY } else { BLOODY | PLAIN | PLAIN_CODE } }
     let l = a.letters_now()
     let n = a.prefs.look
     // Without the files of its own there is only what the system has. Teams' look has others.
@@ -112,7 +113,7 @@ pub fn even_ones(all: Vec<desk.Family>) -> Vec<desk.Family> {
 }
 
 test "each look has letters of its own, and any can do without" {
-    let a = App { own_letters: true, prefs: Prefs { look: BLOODY } }
+    let a = App { signed: true, own_letters: true, prefs: Prefs { look: BLOODY } }
     assert face_in(a.look_no(), ui.FACE_REGULAR) == 19 && face_in(a.look_no(), ui.FACE_MONO) == 23 && face_in(a.look_no(), FACE_TALL) == FACE_TALL
     a.prefs.letters = Letters { words: SYSTEM, code: SYSTEM }
     assert face_in(a.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR && face_in(a.look_no(), ui.FACE_MONO) == ui.FACE_MONO
@@ -125,13 +126,13 @@ test "each look has letters of its own, and any can do without" {
     a.prefs.look = OFFICE
     assert face_in(a.look_no(), ui.FACE_REGULAR) == 24 && face_in(a.look_no(), ui.FACE_MONO) == ui.FACE_MONO
     // Without the files there is nothing to choose.
-    let bare = App {}
+    let bare = App { signed: true }
     assert face_in(bare.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR && face_in(bare.look_no(), ui.FACE_MONO) == ui.FACE_MONO
 }
 
 test "a font that was chosen goes with every look, and leaves the look as it is" {
     for look in LOOK_ROW {
-        let a = App { own_letters: true, prefs: Prefs { look, letters: Letters { words: "Some Sans" } } }
+        let a = App { signed: true, own_letters: true, prefs: Prefs { look, letters: Letters { words: "Some Sans" } } }
         let n = a.look_no()
         assert look_in(n) == look
         assert face_in(n, ui.FACE_REGULAR) == CHOSEN && face_in(n, ui.FACE_BOLD) == CHOSEN + 3 && face_in(n, FACE_BOLD_ITALIC) == CHOSEN_ITALIC + 1
@@ -143,6 +144,19 @@ test "a font that was chosen goes with every look, and leaves the look as it is"
         // Signs stay what they are.
         assert face_in(a.look_no(), 30) == 30
     }
+}
+
+test "the page for signing in is Blood's, whatever was chosen" {
+    let plain = App { own_letters: true }
+    for look in LOOK_ROW {
+        let a = App { own_letters: true, settle: 2.0, prefs: Prefs { look, colours: 7, letters: Letters { words: "Some Sans", code: SYSTEM } } }
+        assert a.look_no() == BLOODY && !a.office() && a.skin_no() == plain.skin_no()
+        assert ink_of(a.skin().ground) == ink_of(skin_of(BLOODY, 0).ground) && !a.skin().clear && a.skin().settle == 0.0
+        a.signed = true
+        assert look_in(a.look_no()) == look && ink_of(a.skin().ground) == ink_of(skin_of(look, 7).ground)
+    }
+    let bare = App {}
+    assert face_in(bare.look_no(), ui.FACE_REGULAR) == ui.FACE_REGULAR
 }
 
 test "a font that stands high is set lower" {

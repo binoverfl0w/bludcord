@@ -53,11 +53,13 @@ pub const COLOUR_ROW: [u8; 9] = [8, 5, 6, 7, 0, 2, 3, 4, 1]
 /// colours as they are.
 pub fn colours_of_look(look: u8) -> u8 { match look { CLEAR => 5, VEIN => 8, _ => look } }
 
-/// What everything is drawn with now: also colours that are only being tried in an open form.
-pub fn App.skin(a: App) -> Skin { Skin { settle: a.settle, ..if a.trying() { dressed(a.prefs.look, a.palette_asked().skin()) } else { a.prefs.skin_in(a.prefs.look, a.prefs.colours) } } }
+/// What everything is drawn with now: also colours that are only being tried in an open form. The page for signing in is
+/// always Blood's, whatever was chosen for the rest.
+pub fn App.skin(a: App) -> Skin { if !a.signed { return skin_of(BLOODY, colours_of_look(BLOODY)) }; Skin { settle: a.settle, ..if a.trying() { dressed(a.prefs.look, a.palette_asked().skin()) } else { a.prefs.skin_in(a.prefs.look, a.prefs.colours) } } }
 
 /// One number for a look with its colours.
 pub fn App.skin_no(a: App) -> u64 {
+    if !a.signed { return 0 }
     let n = a.prefs.look.to_u64() * 256 + a.prefs.colours.to_u64()
     let own = if a.trying() { Option.Some(a.palette_asked()) } else { a.prefs.own_palette(a.prefs.colours) }
     if own is .Some(p) { for c in p.inks { n = ((n << 7) | (n >> 57)) ^ c.to_u64() } }

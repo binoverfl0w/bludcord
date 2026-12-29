@@ -103,6 +103,8 @@ pub fn App.sign_in(mut a: App, token: str, keep: bool) {
     a.token_text = ""
     a.trouble = ""
     a.signed = true
+    // The page for signing in has letters of its own.
+    a.measure_anew()
     a.link = .Joining
     a.cold = false
     a.store = Store.new()

@@ -12,7 +12,7 @@ const FACE_SIGNS: u8 = 30
 /// The files of its faces, in fonts/teams.
 pub const OFFICE_FACES: [(u8, str); 6] = [(24, "teams/regular"), (25, "teams/semibold"), (26, "teams/bold"), (27, "teams/italic"), (28, "teams/bolditalic"), (30, "teams/signs")]
 
-pub fn App.office(a: App) -> bool { a.prefs.look == OFFICE }
+pub fn App.office(a: App) -> bool { a.signed && a.prefs.look == OFFICE }
 
 /// A colour as Teams has it, or in other colours what stands in for it: `t` of the way from the ground to `to`.
 pub fn Skin.tone(s: Skin, own: u32, to: ui.Color, t: f32) -> ui.Color { if s.fluent { hue(own) } else { mix(s.ground, to, t) } }
