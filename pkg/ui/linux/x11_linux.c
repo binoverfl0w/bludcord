@@ -181,6 +181,10 @@ typedef struct X11ClipState {
     uint8_t          *read_buf;
     size_t            read_len;
     size_t            read_cap;
+    // Files dragged over the window (the XDND protocol).
+    xcb_atom_t        dnd_enter, dnd_position, dnd_status, dnd_leave, dnd_drop, dnd_finished, dnd_selection, dnd_types, dnd_copy, dnd_uris, dnd_prop;
+    xcb_window_t      dnd_from;
+    bool              dnd_files;
 } X11ClipState;
 
 static pthread_mutex_t g_x11_clip_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -338,6 +342,74 @@ static void x11_clip_read_prop(LinuxShell *s, X11ClipState *cs, xcb_atom_t prop)
     } else {
         xcb_flush(s->xcb);
     }
+}
+
+static void x11_dnd_send(LinuxShell *s, X11ClipState *cs, xcb_atom_t type, uint32_t flag, uint32_t action4, uint32_t action2) {
+    xcb_client_message_event_t m = { .response_type = XCB_CLIENT_MESSAGE, .format = 32u, .window = cs->dnd_from, .type = type };
+    m.data.data32[0] = s->xwin;
+    m.data.data32[1] = flag;
+    m.data.data32[2] = action2;
+    m.data.data32[4] = action4;
+    xcb_send_event(s->xcb, 0, cs->dnd_from, XCB_EVENT_MASK_NO_EVENT, (const char *)&m);
+    xcb_flush(s->xcb);
+}
+
+static void x11_dnd_over(X11ClipState *cs, bool files) {
+    if (cs->dnd_files != files) ui_drops_hang(files);
+    cs->dnd_files = files;
+}
+
+/// What the program that something is dragged from says. True when it was about dragging.
+static bool x11_dnd_message(LinuxShell *s, X11ClipState *cs, const xcb_client_message_event_t *cm) {
+    if (!cs || cm->format != 32u || cm->type == XCB_ATOM_NONE) return false;
+    const uint32_t *v = cm->data.data32;
+    if (cm->type == cs->dnd_enter) {
+        cs->dnd_from = v[0];
+        bool files = false;
+        if (v[1] & 1u) {
+            xcb_get_property_reply_t *r = xcb_get_property_reply(s->xcb, xcb_get_property(s->xcb, 0, v[0], cs->dnd_types, XCB_ATOM_ATOM, 0u, 256u), NULL);
+            if (r && r->format == 32u) {
+                const xcb_atom_t *all = (const xcb_atom_t *)xcb_get_property_value(r);
+                for (int i = 0; i < xcb_get_property_value_length(r) / 4; i++) if (all[i] == cs->dnd_uris) files = true;
+            }
+            free(r);
+        } else {
+            for (int i = 2; i < 5; i++) if (v[i] == cs->dnd_uris) files = true;
+        }
+        x11_dnd_over(cs, files && ui_drops_wanted());
+    } else if (cm->type == cs->dnd_position) {
+        if (v[0] == cs->dnd_from) x11_dnd_send(s, cs, cs->dnd_status, cs->dnd_files ? 3u : 0u, cs->dnd_files ? cs->dnd_copy : XCB_ATOM_NONE, 0u);
+    } else if (cm->type == cs->dnd_leave) {
+        x11_dnd_over(cs, false);
+        cs->dnd_from = XCB_WINDOW_NONE;
+    } else if (cm->type == cs->dnd_drop) {
+        if (v[0] != cs->dnd_from) return true;
+        if (cs->dnd_files) {
+            xcb_convert_selection(s->xcb, s->xwin, cs->dnd_selection, cs->dnd_uris, cs->dnd_prop, v[2]);
+            xcb_flush(s->xcb);
+        } else {
+            x11_dnd_send(s, cs, cs->dnd_finished, 0u, 0u, XCB_ATOM_NONE);
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/// The list of files is there.
+static void x11_dnd_take(LinuxShell *s, X11ClipState *cs, xcb_atom_t prop) {
+    bool good = false;
+    if (prop != XCB_ATOM_NONE) {
+        xcb_get_property_reply_t *r = xcb_get_property_reply(s->xcb, xcb_get_property(s->xcb, 1, s->xwin, prop, XCB_GET_PROPERTY_TYPE_ANY, 0u, UI_DROP_MAX / 4u), NULL);
+        if (r && r->format == 8u && r->bytes_after == 0u && xcb_get_property_value_length(r) > 0) {
+            ui_drops_give((const uint8_t *)xcb_get_property_value(r), (uint64_t)xcb_get_property_value_length(r));
+            good = true;
+        }
+        free(r);
+    }
+    x11_dnd_send(s, cs, cs->dnd_finished, good ? 1u : 0u, 0u, good ? cs->dnd_copy : XCB_ATOM_NONE);
+    x11_dnd_over(cs, false);
+    cs->dnd_from = XCB_WINDOW_NONE;
 }
 
 static bool x11_clip_is_text_target(const X11ClipState *cs, xcb_atom_t tgt) {
@@ -1418,6 +1490,20 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
         cs->atom_text_plain = intern(s->xcb, "text/plain");
         cs->atom_prop = intern(s->xcb, "BLOOD_UI_CLIPBOARD");
         cs->atom_incr = intern(s->xcb, "INCR");
+        cs->dnd_enter = intern(s->xcb, "XdndEnter");
+        cs->dnd_position = intern(s->xcb, "XdndPosition");
+        cs->dnd_status = intern(s->xcb, "XdndStatus");
+        cs->dnd_leave = intern(s->xcb, "XdndLeave");
+        cs->dnd_drop = intern(s->xcb, "XdndDrop");
+        cs->dnd_finished = intern(s->xcb, "XdndFinished");
+        cs->dnd_selection = intern(s->xcb, "XdndSelection");
+        cs->dnd_types = intern(s->xcb, "XdndTypeList");
+        cs->dnd_copy = intern(s->xcb, "XdndActionCopy");
+        cs->dnd_uris = intern(s->xcb, UI_DROP_MIME);
+        cs->dnd_prop = intern(s->xcb, "BLOOD_UI_DROP");
+        xcb_atom_t aware = intern(s->xcb, "XdndAware");
+        uint32_t level = 5u;
+        if (aware != XCB_ATOM_NONE) xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, aware, XCB_ATOM_ATOM, 32, 1, &level);
     }
     if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE) {
         xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, s->wm_protocols, XCB_ATOM_ATOM, 32, 1, &s->wm_delete);
@@ -1495,6 +1581,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
             if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
                 && cm->type == s->wm_protocols && cm->data.data32[0] == s->wm_delete) {
                 ui_linux_push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() });
+            } else {
+                (void)x11_dnd_message(s, cs, cm);
             }
         } else if (type == XCB_CONFIGURE_NOTIFY) {
             const xcb_configure_notify_event_t *cn = (const xcb_configure_notify_event_t *)ev;
@@ -1601,7 +1689,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
             x11_clip_handle_request(s, cs, (const xcb_selection_request_event_t *)ev);
         } else if (type == XCB_SELECTION_NOTIFY) {
             const xcb_selection_notify_event_t *sn = (const xcb_selection_notify_event_t *)ev;
-            if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {
+            if (cs && cs->dnd_from != XCB_WINDOW_NONE && sn->selection == cs->dnd_selection) x11_dnd_take(s, cs, sn->property);
+            else if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {
                 if (sn->property == XCB_ATOM_NONE) {
                     cs->read_done = true;
                     cs->read_ok = false;

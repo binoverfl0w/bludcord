@@ -45,6 +45,7 @@
 #include "../ui_shell_core.h"
 #include "../ui_ime.h"
 #include "../ui_inbox.h"
+#include "../ui_drops.h"
 
 #define INBOX_CAP 256
 #define BENCH_MAX 512
@@ -1568,6 +1569,29 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
         }
     }
 }
+// ---- files dragged in from other programs ----
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    NSDictionary *only = @{ NSPasteboardURLReadingFileURLsOnlyKey: @YES };
+    if (!ui_drops_wanted() || ![sender.draggingPasteboard canReadObjectForClasses:@[[NSURL class]] options:only]) return NSDragOperationNone;
+    ui_drops_hang(true);
+    return NSDragOperationCopy;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender { (void)sender; return ui_drops_wanted() ? NSDragOperationCopy : NSDragOperationNone; }
+- (void)draggingExited:(id<NSDraggingInfo>)sender { (void)sender; ui_drops_hang(false); }
+- (void)draggingEnded:(id<NSDraggingInfo>)sender { (void)sender; ui_drops_hang(false); }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    NSDictionary *only = @{ NSPasteboardURLReadingFileURLsOnlyKey: @YES };
+    NSArray<NSURL *> *all = [sender.draggingPasteboard readObjectsForClasses:@[[NSURL class]] options:only];
+    NSMutableString *text = [NSMutableString string];
+    for (NSURL *u in all) [text appendFormat:@"%@\n", u.filePathURL.absoluteString];
+    NSData *d = [text dataUsingEncoding:NSUTF8StringEncoding];
+    ui_drops_hang(false);
+    if (d.length == 0) return NO;
+    ui_drops_give((const uint8_t *)d.bytes, (uint64_t)d.length);
+    return YES;
+}
+
 - (void)mouseDown:(NSEvent *)e {
     [self pushNonPanelMouseDown:e button:UI_BUTTON_LEFT];
     [super mouseDown:e];
@@ -2997,6 +3021,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
         // contentsGravity to top-left instead of kCAGravityResize (preventing frame stretch).
         UiMetalView *mv = [[UiMetalView alloc] initWithFrame:rect];
         mv.shellHandle = handle;
+        [mv registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         mv.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
         mv.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
         mv.wantsLayer = YES;

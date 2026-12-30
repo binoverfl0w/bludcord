@@ -10,6 +10,7 @@
 #if UI_LINUX_HAS_SHELL
 #include "third_party/xdg-shell-client-protocol.h"
 #include "third_party/xdg-decoration-unstable-v1-client-protocol.h"
+#include "../ui_drops.h"
 #include "third_party/cursor-shape-v1-client-protocol.h"
 #if UI_LINUX_HAS_TEXT_INPUT
 #include "third_party/text-input-unstable-v3-client-protocol.h"
@@ -353,6 +354,7 @@ UI_LINUX_INTERNAL void     configure_x11_window_size(LinuxShell *s);
 UI_LINUX_INTERNAL bool     x11_panel_origin(LinuxShell *s, float *xy);
 UI_LINUX_INTERNAL bool     x11_set_panel_origin(LinuxShell *s, float x, float y);
 UI_LINUX_INTERNAL void     sync_x11_min_size(LinuxShell *s);
+#define UI_DROP_MIME "text/uri-list"
 UI_LINUX_INTERNAL bool     open_x11(LinuxShell *s);
 UI_LINUX_INTERNAL void     teardown_x11(LinuxShell *s);
 UI_LINUX_INTERNAL void     pump_x11(LinuxShell *s);

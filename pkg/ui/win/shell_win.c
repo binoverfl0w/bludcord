@@ -27,6 +27,7 @@
 #include <objbase.h>
 #include <dwmapi.h>
 #include <imm.h>
+#include <shellapi.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -40,6 +41,7 @@
 #include "../ui_ime.h"
 #include "../ui_inbox.h"
 #include "../ui_clips.h"
+#include "../ui_drops.h"
 #include "ui_win.h"
 
 // -----------------------------------------------------------------------------
@@ -2488,6 +2490,32 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return 0;
         }
 
+        case WM_DROPFILES: {
+            HDROP drop = (HDROP)wp;
+            uint8_t *list = ui_drops_wanted() ? malloc(UI_DROP_MAX) : NULL;
+            size_t   n = 0u;
+            UINT     count = list ? DragQueryFileW(drop, 0xFFFFFFFFu, NULL, 0u) : 0u;
+            for (UINT i = 0u; i < count; i++) {
+                wchar_t path[4096];
+                UINT    len = DragQueryFileW(drop, i, path, 4096u);
+                if (len == 0u || len >= 4096u) continue;
+                char name[4096 * 3];
+                int  got = WideCharToMultiByte(CP_UTF8, 0, path, (int)len, name, (int)sizeof name, NULL, NULL);
+                if (got <= 0 || n + (size_t)got * 3u + 16u > UI_DROP_MAX) break;
+                memcpy(list + n, "file:///", 8u);
+                n += 8u;
+                for (int k = 0; k < got; k++) {
+                    if (name[k] == '%') { memcpy(list + n, "%25", 3u); n += 3u; }
+                    else list[n++] = (uint8_t)name[k];
+                }
+                list[n++] = (uint8_t)'\n';
+            }
+            DragFinish(drop);
+            if (n > 0u) ui_drops_give(list, n);
+            free(list);
+            return 0;
+        }
+
         case WM_MOUSEWHEEL: {
             uint32_t mods = win_current_mods();
             uint64_t ts = mono_ns();
@@ -3159,6 +3187,7 @@ static bool init_windowed_surface(WinShell *s) {
         (void)ImmAssociateContextEx(hwnd, NULL, 0u);
         s->hwnd = hwnd;
         tl_win_creating_hwnd = hwnd;
+        DragAcceptFiles(hwnd, TRUE);
 
         UINT dpi = GetDpiForWindow(hwnd);
         s->scale = dpi >= 48u ? (float)dpi / 96.0f : 1.0f;

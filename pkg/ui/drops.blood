@@ -1,0 +1,48 @@
+/// Files dragged onto a window from other programs.
+namespace ui
+
+/// What `ui_drops.c` keeps of them. Only for the thread that has the window.
+pub extern service FileDrops {
+    /// Files can be dropped from now on, and wake this window; 0 ends it.
+    fn listen(host: u64) -> u64 = "blood_ui_drops_listen"
+    /// Whether some are over the window right now.
+    fn over() -> u64 = "blood_ui_drops_over"
+    fn size() -> u64 = "blood_ui_drops_size"
+    fn take(mut out: [u8]) -> u64 = "blood_ui_drops_take"
+}
+
+/// The paths of the files that were let go of since the last time; none if there were none.
+pub fn dropped_files() -> Vec<str> needs { FileDrops } {
+    let n = FileDrops.size()
+    if n == 0u64 { return [] }
+    let room: Vec<u8> = Vec.filled(n, 0u8)
+    let got = FileDrops.take(mut room)
+    file_list(std.text.from_utf8_lossy(room.view_of()[0u64..got]))
+}
+
+/// The paths in a `text/uri-list`, which is also how a file manager copies files; none if the text is anything else.
+pub fn file_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let head = if std.path.host_flavor() is .Windows { "file:///" } else { "file://" }
+    for l in text.split("\n") {
+        let t = std.text.trim(l)
+        if t == "" || t == "copy" || t.starts_with("#") { continue }
+        if !t.starts_with("file:///") { return [] }
+        let path = ""
+        std.enc.push_percent_decode_lossy(mut path, std.text.strip_prefix(t, head) catch { _ => return [] })
+        out.push(path)
+    }
+    out
+}
+
+test "files from a file manager" {
+    if std.path.host_flavor() is .Windows {
+        assert file_list("file:///C:/one%20two.png\n") == ["C:/one two.png"]
+        return
+    }
+    assert file_list("file:///home/a/one%20two.png\r\nfile:///b.txt\n") == ["/home/a/one two.png", "/b.txt"]
+    assert file_list("copy\nfile:///b.txt") == ["/b.txt"]
+    // Plain words, and an address among words, are not files.
+    assert file_list("hello").len() == 0
+    assert file_list("file:///b.txt\nand more").len() == 0
+}
