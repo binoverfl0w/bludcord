@@ -25,6 +25,13 @@ pub fn cornered(look: u8, st: ui.Style, w: f32, h: f32) -> ui.Style {
     if is_vein(look) { tipped(st, w, h) } else { st }
 }
 
+/// What lights up under the mouse on something that `plate` drew. It has the corners of that plate: in Vein a button with
+/// round ends gets a tip, a plate does not.
+pub fn glow(look: u8, radius: f32, w: f32, h: f32, fill: ui.Color) -> ui.Style {
+    let round = is_vein(look) && !is_card(radius, w, h)
+    ui.Style { radius, corners: if round { .Capsule } else { .Rounded }, bg: .Some(ui.Color.clear()), hover_bg: .Some(fill) }
+}
+
 // ---- what lies over the page ----
 
 @derive(Copy, Eq, Show)

@@ -22,3 +22,11 @@ test "whatever floats has the corners of its look and can be told from the page"
         assert (w.radius > 0.0) == (look != BLOODY)
     }
 }
+
+test "what lights up on a reaction has the corners of the reaction" {
+    for look in LOOK_ROW {
+        let pill = cornered(look, glow(look, 13.5, 46.0, 27.0, ui.Color.clear()), 46.0, 27.0)
+        assert pill.radii is .None
+        assert cornered(look, glow(look, 10.0, 200.0, 34.0, ui.Color.clear()), 200.0, 34.0).radii is .Some(_) == (look == VEIN)
+    }
+}

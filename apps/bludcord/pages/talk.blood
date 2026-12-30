@@ -198,8 +198,8 @@ pub fn draw_sheet(a: App, s: Skin, mut v: ui.View<Msg>, k: Sheet, id: u64, pale:
             .Who { user } => .Card { user, x: a.card_x(std.num.min(at.x + p.x, at.left), std.num.max(at.x + p.x + p.w, at.right)), y: at.y + p.y }
             _ => .Act { id, act: p.act.clone() }
         }
-        let glow = if p.touch is .Glow { s.fade(s.text, 0.09) } else { ui.Color.clear() }
-        tap(mut v, "spot", i, p.x, p.y, p.w, p.h, ui.Style { radius: p.radius, bg: .Some(ui.Color.clear()), hover_bg: .Some(glow) }, does) { mut v =>
+        let fill = if p.touch is .Glow { s.fade(s.text, 0.09) } else { ui.Color.clear() }
+        tap(mut v, "spot", i, p.x, p.y, p.w, p.h, glow(v.look, p.radius, p.w, p.h, fill), does) { mut v =>
             if over && p.touch is .Under { plate(mut v, 0.0, p.h * 0.5 + 8.0, p.w, 1.0, 0.0, s.fade(s.text, 0.6)) }
         }
         if p.act is .React(_) { continue }
