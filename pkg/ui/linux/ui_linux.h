@@ -150,6 +150,8 @@ uint64_t blood_linux_window_display(uint64_t host, UiDisplayMetrics *out, uint64
 #define UI_RUN_OVERLAY  0x80u
 // QuadInst.flags, ImageInst.flags and StrokeInst.meta[2]: this bit puts the instance on the overlay layer.
 #define UI_FLAG_OVERLAY 4u
+// The atlas starts at the first side and doubles up to the second when a frame does not fit.
+#define UI_ATLAS_START  512u
 #define UI_ATLAS_DIM    2048u
 // The most pixels a side the Linux host asks a GPU for, in an image or a window.
 #define UI_MAX_IMAGE_DIM 16384u
@@ -178,6 +180,10 @@ void           ui_text_set_scale(UiText *t, float scale);
 // Starts the atlas over, and answers true, when a glyph has not fit or the scale or a face has changed
 // since the last call; every glyph shaped before it must be shaped again.
 bool           ui_text_begin_frame(UiText *t);
+// When glyphs found no room and the atlas can grow: makes it twice the side, empty, and answers true.
+// The frame must then be shaped anew.
+bool           ui_text_grow(UiText *t);
+uint32_t       ui_text_atlas_dim(const UiText *t);
 bool           ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
 // Shapes the runs of one layer into glyphs from out[start], each glyph clipped by a rect this
 // appends to clips; answers how many glyphs it wrote.

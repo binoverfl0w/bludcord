@@ -116,6 +116,7 @@ struct UiGpu {
     WGPUBuffer          stroke_buf;
     WGPUBuffer          image_buf;
     WGPUTexture         atlas_tex;
+    uint32_t            atlas_dim;
     WGPUTextureView     atlas_view;
     WGPUSampler         nearest;
     WGPUSampler         linear;
@@ -562,6 +563,38 @@ static WGPUBindGroup make_frame_group(UiGpu *g) {
     return wgpuDeviceCreateBindGroup(g->device, &bgd);
 }
 
+// Makes the atlas's texture as large as the atlas has become.
+static bool fit_atlas(UiGpu *g) {
+    uint32_t dim = ui_text_atlas_dim(g->text);
+    if (dim == g->atlas_dim) return true;
+    WGPUTextureDescriptor ad = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    ad.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    ad.size = (WGPUExtent3D){ dim, dim, 1 };
+    ad.format = WGPUTextureFormat_R8Unorm;
+    WGPUTexture old_tex = g->atlas_tex;
+    WGPUTextureView old_view = g->atlas_view;
+    bool failed = false;
+    push_scopes(g);
+    g->atlas_tex = wgpuDeviceCreateTexture(g->device, &ad);
+    g->atlas_view = g->atlas_tex ? wgpuTextureCreateView(g->atlas_tex, NULL) : NULL;
+    WGPUBindGroup group = g->atlas_view ? make_frame_group(g) : NULL;
+    pop_scopes(g, &failed);
+    if (failed || !group) {
+        if (group) wgpuBindGroupRelease(group);
+        if (g->atlas_view) wgpuTextureViewRelease(g->atlas_view);
+        if (g->atlas_tex) wgpuTextureRelease(g->atlas_tex);
+        g->atlas_tex = old_tex;
+        g->atlas_view = old_view;
+        return false;
+    }
+    wgpuBindGroupRelease(g->frame_bg);
+    g->frame_bg = group;
+    wgpuTextureViewRelease(old_view);
+    wgpuTextureRelease(old_tex);
+    g->atlas_dim = dim;
+    return true;
+}
+
 // Doubles the storage buffer in *buf until `need` instances fit, points the frame's bind group at it
 // and returns a CPU copy of the same size, which the caller owns. Returns NULL with nothing changed
 // when they already fit or there is no memory; past the device's limit it grows as far as that.
@@ -706,10 +739,11 @@ static bool make_resources(UiGpu *g) {
 
     WGPUTextureDescriptor ad = WGPU_TEXTURE_DESCRIPTOR_INIT;
     ad.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-    ad.size = (WGPUExtent3D){ UI_ATLAS_DIM, UI_ATLAS_DIM, 1 };
+    ad.size = (WGPUExtent3D){ UI_ATLAS_START, UI_ATLAS_START, 1 };
     ad.format = WGPUTextureFormat_R8Unorm;
     g->atlas_tex = wgpuDeviceCreateTexture(g->device, &ad);
     g->atlas_view = g->atlas_tex ? wgpuTextureCreateView(g->atlas_tex, NULL) : NULL;
+    g->atlas_dim = UI_ATLAS_START;
 
     WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT;
     sd.addressModeU = WGPUAddressMode_ClampToEdge;
@@ -1426,7 +1460,7 @@ uint64_t ui_gpu_render_scene(
     const TextRun *caller_runs = runs ? (runs + ic_prefix) : NULL;
     uint32_t caller_rn = run_count - ic_prefix;
     uint32_t cn, base_g, ov_g, base_ig, ov_ig;
-    // When earlier frames' glyphs leave no room for this one's, start the atlas over and shape the
+    // When earlier frames' glyphs leave no room for this one's, make the atlas larger or start the atlas over and shape the
     // whole frame again: nothing of it is uploaded yet. A frame too big for an empty atlas draws
     // what fits, since another try would end the same way.
     do {
@@ -1446,7 +1480,8 @@ uint64_t ui_gpu_render_scene(
                 g->glyphs, base_g + ov_g + base_ig, g->clips, &cn, fb_cn, ov_max_band, ov_ig_mask,
                 ov_max_band ? ov_ig_first : NULL, ov_max_band ? ov_ig_count : NULL);
         }
-    } while (!fresh && (fresh = ui_text_begin_frame(g->text)));
+    } while (ui_text_grow(g->text) || (!fresh && (fresh = ui_text_begin_frame(g->text))));
+    if (!fit_atlas(g)) return 0;
     uint32_t gn = base_g + ov_g + base_ig + ov_ig;
     uint32_t upload_cn = cn;
     if (cn < g->prev_clip_count) {
@@ -1479,10 +1514,10 @@ uint64_t ui_gpu_render_scene(
         dst.texture = g->atlas_tex;
         dst.origin = (WGPUOrigin3D){ 0, dy0, 0 };
         WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-        lay.bytesPerRow = UI_ATLAS_DIM;
+        lay.bytesPerRow = g->atlas_dim;
         lay.rowsPerImage = dy1 - dy0;
-        WGPUExtent3D ext = { UI_ATLAS_DIM, dy1 - dy0, 1 };
-        wgpuQueueWriteTexture(g->queue, &dst, ui_text_atlas(g->text) + (size_t)dy0 * UI_ATLAS_DIM, (size_t)(dy1 - dy0) * UI_ATLAS_DIM, &lay, &ext);
+        WGPUExtent3D ext = { g->atlas_dim, dy1 - dy0, 1 };
+        wgpuQueueWriteTexture(g->queue, &dst, ui_text_atlas(g->text) + (size_t)dy0 * g->atlas_dim, (size_t)(dy1 - dy0) * g->atlas_dim, &lay, &ext);
     }
     FrameUniforms u = { .viewport_pt = { (float)g->width_pt, (float)g->height_pt }, .scale = g->scale, .frame_ix = g->frame_ix++ };
     wgpuQueueWriteBuffer(g->queue, g->uni_buf, 0, &u, sizeof(u));

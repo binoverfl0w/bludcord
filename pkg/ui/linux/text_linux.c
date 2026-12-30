@@ -115,10 +115,13 @@ struct UiText {
     uint64_t     clock;
     GlyphEntry   glyphs[GLYPH_CAP];
     uint8_t     *atlas;
+    uint32_t     dim;
     uint32_t     shelf_x, shelf_y, shelf_h;
     uint32_t     dirty_y0, dirty_y1;
     // Set when a glyph did not fit: ui_text_begin_frame starts the atlas over.
     bool         atlas_full;
+    // Set with it when that was for want of room.
+    bool         atlas_short;
     hb_buffer_t *buf;
     Shaped      *shaped;
     uint32_t     shaped_cap;
@@ -146,10 +149,25 @@ static bool fc_find_family(const char *name, int weight, bool exact, FaceFile *o
 
 static void forget_glyphs(UiText *t) {
     memset(t->glyphs, 0, sizeof(t->glyphs));
-    memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
+    memset(t->atlas, 0, (size_t)t->dim * t->dim);
     t->shelf_x = 1; t->shelf_y = 1; t->shelf_h = 0;
-    t->dirty_y0 = 0; t->dirty_y1 = UI_ATLAS_DIM;
-    t->atlas_full = false;
+    t->dirty_y0 = 0; t->dirty_y1 = t->dim;
+    t->atlas_full = t->atlas_short = false;
+}
+
+// An empty atlas of side 'dim'. Its texture starts empty too, so nothing is dirty and rows no
+// glyph reaches never take memory.
+static bool new_atlas(UiText *t, uint32_t dim) {
+    uint8_t *atlas = calloc((size_t)dim * dim, 1);
+    if (!atlas) return false;
+    free(t->atlas);
+    t->atlas = atlas;
+    t->dim = dim;
+    memset(t->glyphs, 0, sizeof(t->glyphs));
+    t->shelf_x = 1; t->shelf_y = 1; t->shelf_h = 0;
+    t->dirty_y0 = dim; t->dirty_y1 = 0;
+    t->atlas_full = t->atlas_short = false;
+    return true;
 }
 
 static void forget_shapes(UiText *t) {
@@ -169,12 +187,11 @@ static void drop_font(SizedFont *f) {
 UiText *ui_text_create(float scale) {
     UiText *t = calloc(1, sizeof(UiText));
     if (!t) return NULL;
-    t->atlas = calloc((size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, 1);
     t->buf = hb_buffer_create();
     pthread_mutex_lock(&ui_faces_mu);
     t->ft = ui_faces_library();
     pthread_mutex_unlock(&ui_faces_mu);
-    if (!t->atlas || !hb_buffer_allocation_successful(t->buf) || !t->ft || !FcInit()) {
+    if (!new_atlas(t, UI_ATLAS_START) || !hb_buffer_allocation_successful(t->buf) || !t->ft || !FcInit()) {
         ui_text_destroy(t);
         return NULL;
     }
@@ -192,7 +209,6 @@ UiText *ui_text_create(float scale) {
         ui_text_destroy(t);
         return NULL;
     }
-    forget_glyphs(t);
     return t;
 }
 
@@ -228,6 +244,12 @@ bool ui_text_begin_frame(UiText *t) {
     forget_glyphs(t);
     return true;
 }
+
+bool ui_text_grow(UiText *t) {
+    return t && t->atlas_short && t->dim < UI_ATLAS_DIM && new_atlas(t, t->dim * 2u);
+}
+
+uint32_t ui_text_atlas_dim(const UiText *t) { return t ? t->dim : 0u; }
 
 bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
     if (!t || face < UI_FACE_USER || face >= UI_FACE_SLOTS || !spec || spec_len == 0 || spec_len >= PATH_CAP) return false;
@@ -338,7 +360,7 @@ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t 
         if (t->glyphs[i].key == key) return &t->glyphs[i];
     }
     // 64 occupied probes is a saturated map, not a missing glyph: start over.
-    if (ix == GLYPH_CAP) { t->atlas_full = true; return NULL; }
+    if (ix == GLYPH_CAP) { t->atlas_full = t->atlas_short = true; return NULL; }
     GlyphEntry *e = &t->glyphs[ix];
 
     FT_Vector delta = { (FT_Pos)(subbin * 16u), 0 };
@@ -361,21 +383,21 @@ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t 
         return e;
     }
     uint32_t ax = t->shelf_x, ay = t->shelf_y, sh = t->shelf_h;
-    if (ax + gw + 1u >= UI_ATLAS_DIM) {
+    if (ax + gw + 1u >= t->dim) {
         ax = 1u;
         ay += sh + 1u;
         sh = 0u;
     }
-    if (ay + gh + 1u >= UI_ATLAS_DIM) {
+    if (gw + 2u >= t->dim || ay + gh + 1u >= t->dim) {
         // Never wipe here: glyphs this frame already placed name these texels.
-        t->atlas_full = true;
+        t->atlas_full = t->atlas_short = true;
         return NULL;
     }
     for (uint32_t r = 0; r < gh; r++) {
         // A negative pitch is FreeType's bottom-up flow: the buffer holds the last row first, so
         // top row r sits (gh - 1 - r) rows of |pitch| bytes past the buffer, never before it.
         size_t row = (size_t)(bm->pitch >= 0 ? r : gh - 1u - r) * stride;
-        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, bm->buffer + row, gw);
+        memcpy(t->atlas + (size_t)(ay + r) * t->dim + ax, bm->buffer + row, gw);
     }
     t->shelf_x = ax + gw + 1u;
     t->shelf_y = ay;
@@ -535,7 +557,7 @@ static void emit_glyph(UiText *t, Emit *em, SizedFont *f, uint32_t gid, float gx
     uint32_t subbin = single_bin ? 0u : ((uint32_t)floorf((gx - fl) * 4.0f) & 3u);
     const GlyphEntry *e = raster(t, f, gid, subbin);
     if (!e || e->w == 0 || e->h == 0) return;
-    float inv = 1.0f / (float)UI_ATLAS_DIM;
+    float inv = 1.0f / (float)t->dim;
     GlyphInst *g = &em->out[em->n++];
     // At rest a glyph is the raster of its quarter-pixel bin on a whole pixel, and its baseline is
     // on a whole pixel. A run in motion is that same raster moved by its shift, between pixels
@@ -843,8 +865,8 @@ uint32_t ui_text_shape_band(
 bool ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1) {
     if (!t || t->dirty_y1 <= t->dirty_y0) return false;
     *y0 = t->dirty_y0;
-    *y1 = t->dirty_y1 > UI_ATLAS_DIM ? UI_ATLAS_DIM : t->dirty_y1;
-    t->dirty_y0 = UI_ATLAS_DIM;
+    *y1 = t->dirty_y1 > t->dim ? t->dim : t->dirty_y1;
+    t->dirty_y0 = t->dim;
     t->dirty_y1 = 0;
     return true;
 }
@@ -909,6 +931,9 @@ bool ui_text_begin_frame(UiText *t) {
     (void)t;
     return false;
 }
+
+bool ui_text_grow(UiText *t) { (void)t; return false; }
+uint32_t ui_text_atlas_dim(const UiText *t) { (void)t; return 0u; }
 
 bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
     (void)t; (void)face; (void)spec; (void)spec_len; (void)weight;
