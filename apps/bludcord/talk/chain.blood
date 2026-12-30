@@ -438,7 +438,7 @@ pub fn App.chain_more(a: App) -> f32 { if a.chain.busy || a.chain.missing != 0 {
 
 pub fn App.side_box_w(a: App) -> f32 { a.panel_w() - SIDE_PAD * 2.0 - 14.0 - 76.0 }
 
-priv fn App.field_h(a: App) -> f32 { if a.store.can_send(a.open) { a.chain.box_h + ANSWER_H + (if a.chain.desk.files.len() > 0 { 50.0 } else { 0.0 }) + if a.chain.desk.gif is .Some(_) { GIF_H } else { 0.0 } } else { 46.0 } }
+priv fn App.field_h(a: App) -> f32 { if a.store.can_send(a.open) { a.chain.box_h + ANSWER_H + files_h(a.chain.desk.files) + if a.chain.desk.gif is .Some(_) { GIF_H } else { 0.0 } } else { 46.0 } }
 
 /// The height its messages have.
 pub fn App.chain_room(a: App) -> f32 { std.num.max(a.h - 8.0 - HEAD - CHAIN_TOP - a.field_h() - FOOT - 16.0, 40.0) }
@@ -573,7 +573,7 @@ priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
         if !own { knob(mut v, s, "ring", if a.chain.ping { .Bell } else { .BellOff }, fw - 33.0, 2.0, 26.0, a.chain.ping, if a.chain.ping { "Pings" } else { "No ping" }, .Side(.Ping)) }
         plate(mut v, 0.0, ANSWER_H - 1.0, fw, 1.0, 0.0, s.line)
         let top = ANSWER_H
-        if a.chain.desk.files.len() > 0 { draw_files(a, s, mut v, a.chain.desk.files, a.chain.desk.veils, true, top, fw); top += 50.0 }
+        if a.chain.desk.files.len() > 0 { draw_files(a, s, mut v, a.chain.desk.files, a.chain.desk.veils, true, top, fw); top += files_h(a.chain.desk.files) }
         if a.chain.desk.gif is .Some(g) { draw_gif(a, s, mut v, g, true, top, fw); top += GIF_H }
         draw_box(a, s, mut v, a.chain.desk.edit, a.chain.desk.lines, a.chain.desk.stands, d, true, 14.0, top, a.side_box_w() + 8.0, a.chain.box_h, if a.chain.desk.gif is .Some(_) { WITH_GIF } else if own { "Go on" } else { "Answer $name" })
         let low = top + a.chain.box_h - a.keel()

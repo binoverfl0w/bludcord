@@ -153,7 +153,9 @@ priv fn App.beat(a: App) -> i64 {
     let lively = !a.signed && !a.prefs.calm || a.store.typists(a.open, a.now).len() > 0
     if lively && a.focused { return FRAME * 2 }
     if a.moving && a.focused && !a.prefs.calm { return FRAME * 2 }
+    if a.focused && a.tile_moves() { return FRAME * 2 }
     if a.ooze.moving && a.focused { return FRAME * a.ooze.pace() }
+    if a.tile_waits() { return 60_000_000 }
     if a.react_due != 0 { return 60_000_000 }
     if a.wide_waits() { return 200_000_000 }
     if (a.box_on || a.chain.desk.on) && a.focused { return 265_000_000 }

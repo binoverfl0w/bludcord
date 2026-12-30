@@ -21,6 +21,9 @@ pub fn Pic.key(p: Pic) -> str {
 }
 
 const MOST_FRAMES: u64 = 40
+/// Of the one the mouse is on there may be more, as there is only ever one.
+const HELD_FRAMES: u64 = 90
+const HELD_STEP: u32 = 45
 pub const FETCH_LIMIT: u64 = 26_214_400
 /// The largest picture that is decoded: one from elsewhere, and one of the user's own. Each pixel
 /// takes four bytes until it has been made smaller.
@@ -40,7 +43,7 @@ pub fn media_worker(site: Site, cache: str, key: std.sync.Shared<std.sync.Mutex<
             }
             .Disk { path, w, h } => {
                 let data: Vec<u8> = std.sys.Fs.read(path) catch { _ => [] }
-                shaped(data, w, h, false, OWN_PIXELS)
+                preview(data, w, h)
             }
         }
         tell(news, .Image { key: p.key(), film })
@@ -104,8 +107,7 @@ pub fn lasting(url: str) -> str {
 }
 
 priv fn fetched(site: Site, cache: str, face: Face, named: str, w: u32, h: u32, cover: bool) -> Option<Film> needs { http.Client, std.sys.Clock, std.sys.Fs, desk.Native } {
-    let still = named.ends_with(STILL)
-    let url = if still { part(named, 0, named.len() - STILL.len()) } else { named.clone() }
+    let url = bare(named)
     if !trusted(site, url) { return .None }
     let digest = std.crypto.sha256(std.bytes.of_str(lasting(url)))
     let name = ""
@@ -113,7 +115,7 @@ priv fn fetched(site: Site, cache: str, face: Face, named: str, w: u32, h: u32, 
     let path = "$cache/$name"
     if cache != "" {
         let kept: Vec<u8> = std.sys.Fs.read(path) catch { _ => [] }
-        if kept.len() > 0 { return played(url, kept, w, h, cover, still) }
+        if kept.len() > 0 { return played(named, kept, w, h, cover) }
     }
     for _ in 0..3 {
         let req = http.ClientRequest.get(url).with_max_response_bytes(FETCH_LIMIT)
@@ -122,7 +124,7 @@ priv fn fetched(site: Site, cache: str, face: Face, named: str, w: u32, h: u32, 
         let resp = http.Client.execute(req) catch { _ => { std.sys.Clock.sleep(std.time.millis(700)); continue } }
         if resp.status == 429 || resp.status >= 500 { std.sys.Clock.sleep(std.time.millis(1_000)); continue }
         if resp.status != 200 { return .None }
-        let film = played(url, resp.body, w, h, cover, still)
+        let film = played(named, resp.body, w, h, cover)
         if cache != "" && film is .Some(_) { std.sys.Fs.write_atomic(path, resp.body) catch { _ => {} } }
         return move film
     }
@@ -130,8 +132,10 @@ priv fn fetched(site: Site, cache: str, face: Face, named: str, w: u32, h: u32, 
 }
 
 /// What came from an address, as pictures.
-priv fn played(url: str, data: [u8], w: u32, h: u32, cover: bool, still: bool) -> Option<Film> needs { desk.Native, std.sys.Fs } {
-    if url.ends_with(".json") { return vector_film(data, w, still) }
+priv fn played(named: str, data: [u8], w: u32, h: u32, cover: bool) -> Option<Film> needs { desk.Native, std.sys.Fs } {
+    let still = named.ends_with(STILL)
+    if bare(named).ends_with(".json") { return vector_film(data, w, still) }
+    if named.ends_with(MOVES) { if held_film(data, w, h, cover) is .Some(f) { return .Some(f.clone()) } }
     let made = shaped(data, w, h, cover, FAR_PIXELS)
     if !still { return move made }
     let .Some(f) = move made else { return .None }
@@ -140,11 +144,74 @@ priv fn played(url: str, data: [u8], w: u32, h: u32, cover: bool, still: bool) -
     .Some(Film { frames: move first, waits: [0] })
 }
 
+/// The frames of a GIF or a WebP that the mouse is on.
+pub fn held_film(data: [u8], w: u32, h: u32, cover: bool) -> Option<Film> {
+    if is_webp(data) { return webp_film(data, w, h, cover, FAR_PIXELS, HELD_FRAMES, HELD_STEP) }
+    if data.len() > 12 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' { return moving(data, image.Caps { max_pixels: FAR_PIXELS }, w, h, cover, HELD_FRAMES, HELD_STEP) }
+    .None
+}
+
+/// A file of the user's own to look at before it is sent: only its first frame, and the right way up.
+pub fn preview(data: [u8], w: u32, h: u32) -> Option<Film> {
+    if data.len() < 12 { return .None }
+    let turn = turn_of(data)
+    let img = image.decode(data, image.Caps { max_pixels: OWN_PIXELS }) catch { _ => return .None }
+    let small = (if turn > 4 { sized(img, h, w, false) } else { sized(img, w, h, false) })?
+    .Some(Film { frames: [upright(small, turn)], waits: [0] })
+}
+
+/// How a photo has to be turned, 1 to 8 as cameras write it into their JPEGs; 1 when nothing is said.
+pub fn turn_of(d: [u8]) -> u8 {
+    if d.len() < 4 || d[0] != 0xff || d[1] != 0xd8 { return 1 }
+    let i: u64 = 2
+    while i + 4 <= d.len() && d[i] == 0xff && d[i + 1] != 0xda {
+        let n = (d[i + 2].to_u64() << 8) | d[i + 3].to_u64()
+        if n < 2 || i + 2 + n > d.len() { return 1 }
+        // "Exif", two empty bytes, and then the notes in an order of bytes of their own.
+        if d[i + 1] == 0xe1 && n >= 24 && d[i + 4] == 'E' && d[i + 5] == 'x' && d[i + 6] == 'i' && d[i + 7] == 'f' {
+            let b = d[(i + 10)..(i + 2 + n)]
+            let low = b[0] == 'I'
+            let at = number_at(b, 4, 4, low)
+            if at + 2 > b.len() { return 1 }
+            for k in 0..number_at(b, at, 2, low) {
+                let e = at + 2 + k * 12
+                if e + 12 > b.len() { return 1 }
+                if number_at(b, e, 2, low) == 0x112 { let t = number_at(b, e + 8, 2, low); return if t >= 1 && t <= 8 { t.to_u8() } else { 1 } }
+            }
+            return 1
+        }
+        i += 2 + n
+    }
+    1
+}
+
+priv fn number_at(b: [u8], at: u64, n: u64, low: bool) -> u64 {
+    let out: u64 = 0
+    for k in 0..n { out = (out << 8) | b[if low { at + n - 1 - k } else { at + k }].to_u64() }
+    out
+}
+
+/// The picture turned as `turn_of` says.
+pub fn upright(p: Pixels, turn: u8) -> Pixels {
+    if turn < 2 || turn > 8 { return p.clone() }
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let (nw, nh) = if turn > 4 { (h, w) } else { (w, h) }
+    let out: Vec<u8> = Vec.with_capacity(p.rgba.len())
+    for y in 0..nh { for x in 0..nw {
+        // Where the point here comes from.
+        let (sx, sy) = match turn { 2 => (w - 1 - x, y), 3 => (w - 1 - x, h - 1 - y), 4 => (x, h - 1 - y), 5 => (y, x), 6 => (y, h - 1 - x), 7 => (w - 1 - y, h - 1 - x), _ => (w - 1 - y, x) }
+        let at = (sy * w + sx) * 4
+        for k in at..(at + 4) { out.push(p.rgba[k]) }
+    } }
+    Pixels { w: nw.to_u32(), h: nh.to_u32(), rgba: out }
+}
+
 /// Decodes a picture and makes it the size it is shown at.
 pub fn shaped(data: [u8], w: u32, h: u32, cover: bool, most: u64) -> Option<Film> {
     if data.len() < 12 { return .None }
     let caps = image.Caps { max_pixels: most }
-    if data[0] == 'G' && data[1] == 'I' && data[2] == 'F' { return moving(data, caps, w, h, cover) }
+    if data[0] == 'G' && data[1] == 'I' && data[2] == 'F' { return moving(data, caps, w, h, cover, MOST_FRAMES, 60) }
     if png_film(data, w, h, cover, most) is .Some(f) { return .Some(f.clone()) }
     let img = image.decode(data, caps) catch { _ => return .None }
     match move sized(img, w, h, cover) {
@@ -153,12 +220,12 @@ pub fn shaped(data: [u8], w: u32, h: u32, cover: bool, most: u64) -> Option<Film
     }
 }
 
-priv fn moving(data: [u8], caps: image.Caps, w: u32, h: u32, cover: bool) -> Option<Film> {
-    let (film, span) = frames_of(data, caps, w, h, cover, 60)?
+priv fn moving(data: [u8], caps: image.Caps, w: u32, h: u32, cover: bool, most: u64, least: u32) -> Option<Film> {
+    let (film, span) = frames_of(data, caps, w, h, cover, most, least)?
     if span == 0 { return .Some(film) }
     // Too long to keep all of it: what is kept is spread over the whole of it.
-    let gap = std.num.max(span / MOST_FRAMES.to_u32() + 1, 60)
-    let (spread, _) = frames_of(data, caps, w, h, cover, gap)?
+    let gap = std.num.max(span / most.to_u32() + 1, least)
+    let (spread, _) = frames_of(data, caps, w, h, cover, most, gap)?
     // The helper knows no glass.
     spread.long = true
     for p in spread.frames { let i: u64 = 3; while i < p.rgba.len() { if p.rgba[i] < 250 { spread.long = false; break }; i += 4 }; if !spread.long { break } }
@@ -166,7 +233,7 @@ priv fn moving(data: [u8], caps: image.Caps, w: u32, h: u32, cover: bool) -> Opt
 }
 
 /// The frames of a GIF at least `least` ms apart; and when they were too many, how long all of it is.
-priv fn frames_of(data: [u8], caps: image.Caps, w: u32, h: u32, cover: bool, least: u32) -> Option<(Film, u32)> {
+priv fn frames_of(data: [u8], caps: image.Caps, w: u32, h: u32, cover: bool, most: u64, least: u32) -> Option<(Film, u32)> {
     let film = Film {}
     let r = image.gif_open(data, caps) catch { _ => return .None }
     let span: u32 = 0
@@ -182,7 +249,7 @@ priv fn frames_of(data: [u8], caps: image.Caps, w: u32, h: u32, cover: bool, lea
         // Frames closer together than the eye can follow are joined.
         if n > 0 && film.waits[n - 1] < least { film.waits[n - 1] += wait; continue }
         if more { continue }
-        if n >= MOST_FRAMES { more = true; continue }
+        if n >= most { more = true; continue }
         match move sized(r.frame, w, h, cover) { .Some(p) => film.frames.push(move p), .None => return .None }
         film.waits.push(wait)
     }

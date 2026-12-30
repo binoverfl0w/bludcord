@@ -258,3 +258,51 @@ test "a sticker answers too, and so does its second try" {
         assert posted(a).len() == 2 && posted(a)[1].contains("\"message_id\":\"$to\"") && posted(a)[1].contains("\"replied_user\":false")
     }
 }
+
+priv fn still_cat(n: u64) -> Pic { .Net { url: "https://media.tenor.com/$n.webp$STILL", w: 308, h: 200, cover: true } }
+priv fn moving_asked(a: App) -> Vec<str> { let out: Vec<str> = []; for w in a.wishes { if w is .Want(p) { if p.key().contains(MOVES) { out.push(p.key()) } } }; out }
+
+test "a GIF moves while the mouse is on it, and only that one" {
+    provide { Meter.Fixed } {
+        let a = tray_user()
+        a.focused = true
+        let _ = a.update(.Tray(.Gifs))
+        a.shelf.rows = [Slip { label: "one", icon: .Gif, w: 154.0, h: 100.0, pic: .Some(still_cat(1)) }, Slip { label: "two", icon: .Gif, w: 154.0, h: 100.0, pic: .Some(still_cat(2)) }]
+        a.sift()
+        a.arrange()
+        assert a.pics.contains(still_cat(1).key()) && a.pics.contains(still_cat(2).key()) && moving_asked(a).len() == 0
+        let (n, x, y, w, _) = a.shelf.view[1]
+        let _ = a.update(.TileOn { x: a.tray_at().0 + x + w * 0.5, y: a.shelf_top() + y + 5.0 })
+        a.arrange()
+        // On the way across it is left alone.
+        assert a.shelf.on == .Some(n) && a.tile_waits() && moving_asked(a).len() == 0
+        a.now += 200
+        a.arrange()
+        let .Some(p) = a.tile_film() else { assert false; return }
+        assert moving_asked(a) == [p.key()] && p.key().starts_with("https://media.tenor.com/2.webp$MOVES 154 100") && !a.tile_moves()
+        a.took(p.key(), [ui.ImageId.none(), ui.ImageId.none()], [100, 100], 154, 100)
+        assert a.tile_moves()
+        // Scrolled away from under the mouse, or left by it, it stands again.
+        let _ = a.update(.TileOn { x: -1.0, y: -1.0 })
+        assert !a.tile_moves() && a.tile_film() is .None && !a.tile_waits()
+        a.over = .None
+        a.shelf.on = .Some(n)
+        assert a.tile_film() is .None
+    }
+}
+
+test "pictures that go along are seen, and make room for themselves" {
+    provide { Meter.Fixed } {
+        let a = tray_user()
+        let low = a.compose_more()
+        a.hear(.Picked { paths: ["/tmp/notes.txt"] })
+        a.arrange()
+        assert a.compose_more() == low + 50.0 && !a.pics.contains(file_pic("/tmp/notes.txt", a.scale).key())
+        a.hear(.Picked { paths: ["/tmp/a photo.JPG"] })
+        a.arrange()
+        assert a.compose_more() == low + files_h(a.files) && files_h(a.files) > 50.0
+        assert a.pics.contains(file_pic("/tmp/a photo.JPG", a.scale).key())
+        let _ = a.update(.Detach { n: 1 })
+        assert a.compose_more() == low + 50.0
+    }
+}

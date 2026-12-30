@@ -73,10 +73,13 @@ pub fn App.want_around(mut a: App) {
     let n = Needs { g: a.scene() }
     gather(a, mut n)
     for p in n.pics { a.want(p) }
+    if a.tile_film() is .Some(p) { a.want(p) }
 }
 
 priv fn gather(a: App, mut n: Needs) {
     n.user(a, a.store.me.id)
+    for f in a.files { if picture_name(f) { n.pics.push(file_pic(f, a.scale)) } }
+    for f in a.chain.desk.files { if picture_name(f) { n.pics.push(file_pic(f, a.scale)) } }
     if a.gif is .Some(r) { if r.pic is .Some(p) { n.pics.push(p.clone()) } }
     if a.chain.desk.gif is .Some(r) { if r.pic is .Some(p) { n.pics.push(p.clone()) } }
     if a.on_react.message != 0 {
