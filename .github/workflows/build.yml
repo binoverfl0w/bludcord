@@ -159,6 +159,10 @@ jobs:
       - uses: ./.github/actions/blood
       - run: blood pkg fetch
       - run: blood build --release bludcord.main --emit-ir --target x86_64-pc-windows-msvc -o ir
+      # Blood fetches the libraries of `tls.awslc` for that, checks their sum, and leaves them out of the folder.
+      - run: |
+          find "${XDG_CACHE_HOME:-$HOME/.cache}/blood" -name 'anomaly_awslc_*.lib' -exec cp {} ir/native/ \;
+          ls ir/native/anomaly_awslc_ssl.lib ir/native/anomaly_awslc_crypto.lib
       - run: tar -c ir | zstd -9 -T0 -o ir.tar.zst
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: windows-code, path: ir.tar.zst, retention-days: 1, compression-level: 0 }
@@ -206,6 +210,7 @@ jobs:
           cp pkg/LICENSE dist/bludcord/licenses/blood.txt
           cp pkg/THIRD-PARTY-NOTICES.md dist/bludcord/licenses/blood-third-party.txt
           cp pkg/UNICODE-LICENSE.txt dist/bludcord/licenses/
+          cp pkg/AWS-LC-LICENSE.txt dist/bludcord/licenses/aws-lc.txt
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: cd dist && 7z a -tzip "bludcord-$VERSION-windows-x86_64.zip" bludcord >/dev/null
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

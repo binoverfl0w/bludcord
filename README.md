@@ -35,7 +35,7 @@ Signed in as a person, bludcord shows itself to Discord as the browser you signe
 do: the User-Agent, brand headers and description of itself (`X-Super-Properties`, with its build number) that
 Discord's page sent in the sign-in window, kept in `~/.config/bludcord/guise.json`; new launch numbers each run; the
 web client's headers on each request; the cookies Discord sets, for that run; and at the gateway the web client's
-properties and capabilities. What it does not copy is the connection itself: Blood speaks HTTP/1.1 with its own TLS,
+properties and capabilities. What it does not copy is the connection itself: bludcord speaks HTTP/1.1 over AWS-LC's TLS,
 which looks nothing like Chrome's. After the first “401” it stops asking and goes back to the door.
 
 ## Signing in
