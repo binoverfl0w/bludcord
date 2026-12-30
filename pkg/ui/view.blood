@@ -57,6 +57,8 @@ pub struct View<Msg> {
     priv measure: ui.engine.TextMeasureCache = ui.engine.TextMeasureCache.empty()
     vw: f32
     vh: f32
+    /// The program's own number for how this view is to look, for what it draws with to go by.
+    pub look: u8 = 0u8
     /// The present time of the frame being declared, which a canvas painter sees as `Ctx.t_ns`.
     now_ns: u64
     /// Control `Id` hovered when this `View` began drawing (`ui.Id.none()` when none).
