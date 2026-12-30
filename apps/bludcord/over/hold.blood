@@ -156,6 +156,7 @@ pub fn App.slide_by(mut a: App, pane: Pane, by: f32) {
         return
     }
     a.slides[i] = std.num.min(std.num.max(a.slides[i] + by, 0.0), a.slide_most[i])
+    if pane is .Shelf && a.slides[i] + 200.0 > a.slide_most[i] { a.shelf_on() }
     if pane is .Side2 { a.chain.stick = a.slides[i] >= a.slide_most[i] - 2.0 }
     if pane is .Side2 && a.panel_now() is .People { a.reach_people() }
     if pane is .Side2 && a.panel_now() is .Find && a.slides[i] + 200.0 > a.slide_most[i] { a.search_on() }

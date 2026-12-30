@@ -415,7 +415,7 @@ pub fn draw_shelf(a: App, s: Skin, mut v: ui.View<Msg>) {
         let hold = v.open_stack_at("rows", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top } })
         let clip = v.style(ui.Style { clip_children: true })
         v.stack("in", ui.Box { w: .Fixed { pt: SHELF_W }, h: .Fixed { pt: room }, style: clip }) { mut v =>
-            if k.view.len() == 0 { say(mut v, if k.busy { "Looking…" } else if k.wrong != "" && k.most == 0 { k.wrong.clone() } else if k.query != "" { "Nothing by that name" } else { "Nothing here yet" }, 0.0, 20.0, SHELF_W, 40.0, Pen { size: 13.5, color: s.faint, mid: true }) }
+            if k.view.len() == 0 { say(mut v, if k.busy || k.due != 0 && k.stock is .Threads { .. } { "Looking…" } else if k.wrong != "" && k.most == 0 { k.wrong.clone() } else if k.query != "" { "Nothing by that name" } else { "Nothing here yet" }, 0.0, 20.0, SHELF_W, 40.0, Pen { size: 13.5, color: s.faint, mid: true }) }
             roll(a, mut v, .Shelf, SHELF_W, room) { mut v => for j in 0..k.view.len() {
                 let (i, x, y, w, sh) = k.view[j]
                 if y + sh < a.slides[at] || y > a.slides[at] + room { continue }

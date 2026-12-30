@@ -70,6 +70,8 @@ pub enum Event {
     /// A sound someone in a call plays for all. `gain` goes to 100.
     Played { channel: u64, user: u64, sound: u64, gain: u64 }
     InThread { channel: u64, on: bool }
+    /// The open threads of a server, once it is looked at.
+    Threads { threads: Vec<Channel> }
     /// Everyone in a thread, which comes when it is asked for; and who came to one or left it.
     Crowd { guild: u64, thread: u64, who: Vec<u64>, members: Vec<Member>, people: Vec<User>, seen: Vec<(u64, Presence)> }
     CrowdMoved { guild: u64, thread: u64, came: Vec<u64>, gone: Vec<u64>, members: Vec<Member>, people: Vec<User>, seen: Vec<(u64, Presence)> }
@@ -219,6 +221,16 @@ priv fn seat_of(n: std.json.DocNode, mut members: Vec<Member>, mut people: Vec<U
     .Some(.One { user })
 }
 
+/// Threads as Discord lists them. Which of them the user is in stands beside them.
+pub fn threads_of(n: std.json.DocNode, guild: u64) -> Vec<Channel> {
+    let mine: Vec<u64> = []
+    jeach(n, "members") { m => mine.push(jid(m, "id")) }
+    let out: Vec<Channel> = []
+    let none: Vec<User> = []
+    jeach(n, "threads") { t => let c = channel_of(t, guild, mut none); if mine.contains(c.id) { c.joined = true }; out.push(move c) }
+    out
+}
+
 /// Those in a thread. Each is told of as a member of the server, inside or in place of what they are in the thread.
 pub fn crowd_of(all: std.json.DocNode, mut members: Vec<Member>, mut people: Vec<User>, mut seen: Vec<(u64, Presence)>) -> Vec<u64> {
     let who: Vec<u64> = []
@@ -322,6 +334,7 @@ pub fn event_of(kind: str, n: std.json.DocNode, me: u64) -> Option<Event> {
             .Some(.Played { channel: jid(n, "channel_id"), user: jid(n, "user_id"), sound, gain: (std.num.min(std.num.max(gain, 0.0), 1.0) * 100.0).to_u64() })
         }
         "THREAD_MEMBER_UPDATE" => .Some(.InThread { channel: jid(n, "id"), on: true })
+        "THREAD_LIST_SYNC" => .Some(.Threads { threads: threads_of(n, jid(n, "guild_id")) })
         "THREAD_MEMBERS_UPDATE" | "THREAD_MEMBER_LIST_UPDATE" => {
             let members: Vec<Member> = []
             let people: Vec<User> = []

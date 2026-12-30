@@ -60,6 +60,49 @@ test "a thread is asked for its own people, and shows them and no others" {
     }
 }
 
+priv fn thread_json(id: u64, more: str) -> str { "{\"id\":\"$id\",\"guild_id\":\"100\",\"type\":11,\"name\":\"t$id\",\"parent_id\":\"201\",\"last_message_id\":\"$id\"$more}" }
+priv fn listed_there(s: Store, open: u64) -> bool { s.lines(100, [], open).contains(.Item { id: 9100, deep: true }) }
+priv fn put_away(from: u64) -> str { std.text.join([thread_json(from + i, ",\"message_count\":2,\"thread_metadata\":{\"archived\":true}") for i in 0..25], ",") }
+priv fn asked_last(a: App) -> str { let out = ""; for w in a.wishes { if w is .Ask(j) { out = j.path.clone() } }; out }
+
+test "only threads the user is in stand among the channels and make a server unread" {
+    let s = ready()
+    let _ = s.apply(ev("THREAD_CREATE", thread_json(9100, ""), 1), 0)
+    s.reads.insert(9100, Read { last: 9000 })
+    assert !listed_there(s, 201) && listed_there(s, 9100)
+    assert !s.follows(9100)
+    let _ = s.apply(ev("THREAD_MEMBER_UPDATE", "{\"id\":\"9100\"}", 1), 0)
+    assert listed_there(s, 201) && s.guild_news(100).0
+    // A new name does not take them out of it.
+    let _ = s.apply(ev("THREAD_UPDATE", thread_json(9100, ""), 1), 0)
+    assert s.follows(9100)
+    let _ = s.apply(ev("THREAD_LIST_SYNC", "{\"guild_id\":\"100\",\"threads\":[${thread_json(9200, "")},${thread_json(9300, "")}],\"members\":[{\"id\":\"9300\"}]}", 1), 0)
+    assert !s.follows(9200) && s.follows(9300)
+}
+
+test "a thread out of the list can be opened, and the list goes on and is searched by Discord" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        a.open_shelf(.Threads { channel: 201, old: true })
+        assert asked_last(a).contains("archived=true") && asked_last(a).ends_with("offset=0")
+        for from in [9000u64, 9100] {
+            let doc = std.json.Doc.parse("{\"threads\":[${put_away(from)}]}") catch { _ => return }
+            let people: Vec<User> = []
+            let slips = slips_of(.Threads { channel: 201, old: true }, doc.root(), mut people)
+            let turn = a.shelf.turn
+            a.stocked(turn, .Threads { channel: 201, old: true }, slips, people)
+            a.shelf_on()
+        }
+        assert a.shelf.rows.len() == 50 && asked_last(a).ends_with("offset=50")
+        a.take_slip(30)
+        assert a.thread() == 9105
+        a.open_shelf(.Threads { channel: 201, old: false })
+        a.seek_shelf("tank & plate")
+        a.ask_stock()
+        assert asked_last(a).contains("name=tank%20%26%20plate") && !asked_last(a).contains("archived") && asked_last(a).ends_with("offset=0")
+    }
+}
+
 test "a member list that got shorter ends where it ends" {
     let s = ready()
     let _ = s.apply(list_of("100", sync_op(0, 99, [2, 3, 4])), 0)

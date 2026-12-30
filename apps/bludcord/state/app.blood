@@ -400,6 +400,8 @@ pub struct Plan { pub name: str = "", pub about: str = "", pub place: str = "", 
 pub struct Formed { pub id: u64 = 0, pub code: str = "", pub guild: u64 = 0, pub channel: u64 = 0 }
 
 pub struct Post { pub channel: u64, pub first: str = "", pub who: u64 = 0 }
+/// As many threads as Discord lists at once.
+pub const THREAD_PAGE: u64 = 25
 
 pub struct App {
     pub store: Store = Store.new()
@@ -1210,6 +1212,11 @@ priv fn App.load_posts(mut a: App, channel: u64) {
     // A bot is told the open threads by the gateway; only the older ones have to be asked for.
     if a.store.bot { a.store.channels.for_each { id, c => if c.kind is .Thread && c.parent == channel { a.posts.push(Post { channel: id, who: c.owner }) } } }
     a.wish(.Ask(Job { tag: .Threads { channel }, path }))
+}
+
+/// Where Discord lists a channel's threads. With a name to look for it goes through all of them.
+pub fn threads_path(channel: u64, old: bool, name: str, from: u64) -> str {
+    "/channels/$channel/threads/search?${if name == "" { "archived=$old" } else { "name=${encoded(part(name, 0, back(std.bytes.of_str(name), 100)))}" }}&sort_by=last_message_time&sort_order=desc&limit=$THREAD_PAGE&tag_setting=match_some&offset=$from"
 }
 
 /// The channel whose list of people is asked for: a thread has it from the one it belongs to.

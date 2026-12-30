@@ -412,7 +412,18 @@ priv fn demo_stock(what: Stock, now: i64) -> str {
         .Reacted { .. } => "[${person_json(u[3])},${person_json(u[5])},${person_json(u[7])}]"
         .Voters { .. } => "{\"users\":[${person_json(u[2])},${person_json(u[4])}]}"
         .Audit { .. } => "{\"users\":[${person_json(u[1])},${person_json(u[4])}],\"audit_log_entries\":[{\"id\":\"${id_at(now - 3_600_000)}\",\"user_id\":\"${u[1].id}\",\"target_id\":\"${u[4].id}\",\"action_type\":24,\"changes\":[{\"key\":\"nick\",\"new_value\":\"Speaker person\"}]},{\"id\":\"${id_at(now - DAY)}\",\"user_id\":\"${u[1].id}\",\"target_id\":\"$SHIP\",\"action_type\":11,\"changes\":[],\"reason\":\"spring cleaning\"}]}"
-        .Threads { channel, .. } => "{\"threads\":[{\"id\":\"8000030\",\"type\":11,\"name\":\"oscillator drift\",\"parent_id\":\"$channel\",\"message_count\":12}]}"
+        .Threads { channel, old } => {
+            let names: [(str, u64, u64, i64); 6] = [("Spring tank or plate?", 3, 34, 1), ("Knob layout, third try", 1, 8, 5), ("Who brings the iron on Saturday", 5, 21, 26), ("Photos from the last evening", 8, 47, 50), ("That one capacitor again", 4, 3, 75), ("Front panel fonts", 6, 16, 130)]
+            let all: Vec<str> = []
+            let firsts: Vec<str> = []
+            for i in 0..names.len() {
+                let (name, who, count, ago) = names[i]
+                let id = id_at(now - ago * 3_600_000 - if old { 40 * DAY } else { 0 })
+                all.push("{\"id\":\"$id\",\"guild_id\":\"$GARAGE\",\"type\":11,\"name\":${quoted(name)},\"parent_id\":\"$channel\",\"owner_id\":\"${u[who].id}\",\"message_count\":$count,\"thread_metadata\":{\"archived\":$old}${if i == 1 { ",\"member\":{}" } else { "" }}}")
+                firsts.push("{\"author\":${person_json(u[who])}}")
+            }
+            "{\"threads\":[${std.text.join(all, ",")}],\"first_messages\":[${std.text.join(firsts, ",")}]}"
+        }
         .Sounds { .. } => "[{\"sound_id\":\"1\",\"name\":\"quack\",\"emoji_name\":\"🦆\"},{\"sound_id\":\"2\",\"name\":\"airhorn\",\"emoji_name\":\"🔊\"}]"
         _ => "[]"
     }

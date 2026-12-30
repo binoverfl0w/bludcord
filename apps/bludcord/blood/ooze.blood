@@ -303,7 +303,7 @@ pub fn App.ooze_turn(mut a: App, scale: f32) -> bool {
     if !shown { a.ooze.here = false; a.ooze.moving = false; a.ooze.last = 0; return false }
     if a.slides[Pane.Side.ix()] > BANNER_H + 20.0 { a.ooze.last = 0; return false }
     let news: u64 = 0
-    if a.store.inside.get_view(a.place) is .Some(all) { for i in 0..all.len() { if a.store.unread(all[i]) { news += 1 } } }
+    if a.store.inside.get_view(a.place) is .Some(all) { for i in 0..all.len() { if a.store.follows(all[i]) && a.store.unread(all[i]) { news += 1 } } }
     let calm = a.prefs.calm
     a.ooze.floor = a.slides[Pane.Side.ix()] + a.side_room() + BEAD_H
     let s = std.num.clamp(scale, 1.0, 3.0)
