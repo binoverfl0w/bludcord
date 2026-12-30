@@ -7,7 +7,7 @@ letters beside the letters.
 
 | | from | licence |
 |---|---|---|
-| `pkg/ui`, `pkg/http`, `pkg/abi` | [Blood](https://github.com/anomalyco/blood) 0.0.19, changed; [pkg/README.md](pkg/README.md) says how | MIT, and [what Blood has from others](pkg/THIRD-PARTY-NOTICES.md) |
+| `pkg/ui` | [Blood](https://github.com/anomalyco/blood) 0.0.28, changed; [pkg/README.md](pkg/README.md) says how | MIT, and [what Blood has from others](pkg/THIRD-PARTY-NOTICES.md) |
 | `assets/fonts/*.ttf` | cuts of Open Mono Kinky | SIL Open Font License 1.1 |
 | `assets/fonts/vein/` | Atkinson Hyperlegible Next, by the Braille Institute, cut to single weights | SIL Open Font License 1.1 |
 | `assets/fonts/clear/` | IBM Plex Sans, by IBM, unchanged | SIL Open Font License 1.1 |
