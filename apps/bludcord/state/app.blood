@@ -399,9 +399,21 @@ pub struct Plan { pub name: str = "", pub about: str = "", pub place: str = "", 
 @derive(Eq, Show)
 pub struct Formed { pub id: u64 = 0, pub code: str = "", pub guild: u64 = 0, pub channel: u64 = 0 }
 
-pub struct Post { pub channel: u64, pub first: str = "", pub who: u64 = 0 }
+pub struct Post { pub channel: u64, pub first: str = "", pub who: u64 = 0, pub old: bool = false, pub still: Option<Still> = .None }
+
+/// How far the posts of a forum are loaded: the open ones first, then those that are put away.
+@derive(Eq, Show)
+pub struct Reach { pub from: u64 = 0, pub old: bool = false, pub busy: bool = false, pub done: bool = false, pub wrong: str = "" }
+
 /// As many threads as Discord lists at once.
 pub const THREAD_PAGE: u64 = 25
+/// How much a post takes with the gap under it: in a list, and where posts stand beside each other.
+pub const POST_H: f32 = 84.0
+pub const TILE_H: f32 = 156.0
+/// Narrower than this they do not stand beside each other.
+const TILE_LEAST: f32 = 450.0
+pub const POST_GAP: f32 = 10.0
+pub const OLDER_H: f32 = 34.0
 
 pub struct App {
     pub store: Store = Store.new()
@@ -614,6 +626,7 @@ pub struct App {
     pub friend_name: str = ""
     pub posts: Vec<Post> = []
     pub posts_of: u64 = 0
+    pub reach: Reach = Reach {}
     /// What is written first in a thread that is still being made.
     pub opening: Option<(u64, str)> = .None
     /// A new post is on its way; what was written stays until Discord has it.
@@ -671,7 +684,7 @@ pub fn App.seated(a: App) -> Vec<Seat> { if a.thread() != 0 { a.crowd.seats.clon
 pub fn App.guild(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { c.guild } else { 0 } }
 
 /// The height left for a forum's posts above the box for a new one.
-pub fn App.forum_h(a: App) -> f32 { if a.store.can_send(a.open) { a.log_h } else { a.h - HEAD - 8.0 } }
+pub fn App.forum_h(a: App) -> f32 { if a.store.can_send(a.open) { a.log_h - 8.0 } else { a.h - HEAD - 8.0 } }
 
 pub fn App.is_forum(a: App) -> bool { if a.store.channels.get_view(a.open) is .Some(c) { c.kind is .Forum } else { false } }
 
@@ -1065,7 +1078,7 @@ priv fn App.arrange_slides(mut a: App) {
         a.limit(.Side2, right, a.chain_room())
         if a.chain.stick { a.slides[i] = a.slide_most[i] }
     } else { a.limit(.Side2, right, a.h - 8.0 - HEAD - if a.panel is .Find { FIND_TOP } else { 0.0 }) }
-    a.limit(.Forum, a.posts.len().to_f32() * 84.0 + 40.0, a.forum_h())
+    a.limit(.Forum, a.posts_h(), a.forum_h())
     a.limit(.Friends, a.friends().len().to_f32() * 60.0 + 30.0, a.h - HEAD - 132.0)
     a.limit(.Quick, a.leads.len().to_f32() * 44.0, 396.0)
     a.limit(.Emoji, emoji_height(a), a.emoji_room())
@@ -1188,7 +1201,7 @@ pub fn App.enter(mut a: App, channel: u64) {
     a.wish(.Save)
     a.wish(.FocusBox)
     a.wish(.Title("${if c.guild != 0 { "#" } else { "" }}${a.store.title(channel)} — bludcord"))
-    if c.kind is .Forum { a.posts.clear(); a.posts_of = channel; a.slides[Pane.Forum.ix()] = 0.0; a.load_posts(channel); return }
+    if c.kind is .Forum { a.posts.clear(); a.posts_of = channel; a.slides[Pane.Forum.ix()] = 0.0; a.reach = Reach {}; a.load_posts(); return }
     if a.store.unread(channel) { if a.store.reads.get_view(channel) is .Some(r) { a.mark = r.last } }
     let ready = if a.store.logs.get_view(channel) is .Some(l) { l.tail && l.msgs.len() > 0 } else { false }
     a.holds.insert(channel, Hold {})
@@ -1211,16 +1224,104 @@ pub fn App.take_draft(mut a: App) {
     a.stands = d.stands.clone()
 }
 
-priv fn App.load_posts(mut a: App, channel: u64) {
-    let path = if a.store.bot { "/channels/$channel/threads/archived/public?limit=50" } else { "/channels/$channel/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=25&tag_setting=match_some&offset=0" }
-    // A bot is told the open threads by the gateway; only the older ones have to be asked for.
-    if a.store.bot { a.store.channels.for_each { id, c => if c.kind is .Thread && c.parent == channel { a.posts.push(Post { channel: id, who: c.owner }) } } }
-    a.wish(.Ask(Job { tag: .Threads { channel }, path }))
+/// Asks for the next of the open forum's posts, if there are more.
+pub fn App.load_posts(mut a: App) {
+    let channel = a.posts_of
+    if a.reach.busy || a.reach.done || channel == 0 { return }
+    if a.store.bot && !a.reach.old {
+        // A bot is told the open threads by the gateway; only the older ones have to be asked for.
+        a.store.channels.for_each { id, c => if c.kind is .Thread && c.parent == channel && !c.archived { a.posts.push(Post { channel: id, who: c.owner }) } }
+        a.reach.old = true
+    }
+    a.reach.busy = true
+    let path = if a.store.bot { "/channels/$channel/threads/archived/public?limit=50" } else { threads_path(channel, a.reach.old, "", a.reach.from) }
+    a.wish(.Ask(Job { tag: .Threads { channel, from: a.reach.from, old: a.reach.old }, path }))
 }
 
 /// Where Discord lists a channel's threads. With a name to look for it goes through all of them.
 pub fn threads_path(channel: u64, old: bool, name: str, from: u64) -> str {
     "/channels/$channel/threads/search?${if name == "" { "archived=$old" } else { "name=${encoded(part(name, 0, back(std.bytes.of_str(name), 100)))}" }}&sort_by=last_message_time&sort_order=desc&limit=$THREAD_PAGE&tag_setting=match_some&offset=$from"
+}
+
+/// Takes in a page of posts.
+pub fn App.posts_came(mut a: App, channel: u64, from: u64, old: bool, threads: Vec<Channel>, firsts: Vec<Message>) {
+    if channel != a.posts_of || from != a.reach.from || old != a.reach.old { return }
+    a.reach.busy = false
+    let _ = a.store.apply(.Threads { threads: [t.clone() for t in threads] }, a.now)
+    let come = [t.id for t in threads]
+    a.posts.retain { p => !come.contains(p.channel) }
+    let had = a.posts.len()
+    for t in threads {
+        let first = ""
+        let who = t.owner
+        let still: Option<Still> = .None
+        for m in firsts { if m.channel == t.id {
+            first = flat_text(a.store, t.guild, m.text)
+            who = m.author.id
+            for p in stills(m) { if still is .None && !p.name.starts_with("SPOILER_") { still = .Some(p.clone()) } }
+            a.store.meet(m.author)
+        } }
+        a.posts.push(Post { channel: t.id, first, who, old: t.archived, still })
+    }
+    a.sort_posts(if a.slides[Pane.Forum.ix()] > 0.0 { had } else { 0 })
+    if threads.len() >= THREAD_PAGE && !a.store.bot {
+        a.reach.from += threads.len()
+        // On a large window a page may not reach the end of it.
+        if a.posts_h() < a.forum_h() + 200.0 { a.load_posts() }
+        return
+    }
+    if a.reach.old { a.reach.done = true; return }
+    // Those that are put away come after the open ones.
+    a.reach = Reach { old: true }
+    if a.posts_h() < a.forum_h() + 200.0 { a.load_posts() }
+}
+
+/// Puts the posts in order, those written in last before the others. Discord does so as well, but is behind with it.
+/// The ones before `from` stay where they are, as someone is reading there.
+priv fn App.sort_posts(mut a: App, from: u64) {
+    let keyed: Vec<((u8, u8, u64), Post)> = []
+    let kept: Vec<Post> = []
+    for p in a.posts {
+        if kept.len() < from { kept.push(p.clone()); continue }
+        let (pinned, last) = if a.store.channels.get_view(p.channel) is .Some(c) { (c.pinned, std.num.max(c.last, c.id)) } else { (false, p.channel) }
+        keyed.push(((if p.old { 1 } else { 0 }, if pinned { 0 } else { 1 }, 0xffff_ffff_ffff_ffff - last), p.clone()))
+    }
+    keyed.sort_by_key { k => k.0 }
+    for (_, p) in keyed { kept.push(p.clone()) }
+    a.posts = kept
+}
+
+/// How many posts stand beside each other, and how wide each of them is.
+pub fn App.post_cols(a: App) -> (u64, f32) {
+    let w = a.main_w() - 32.0
+    let n = std.num.min(std.num.max(((w + POST_GAP) / (TILE_LEAST + POST_GAP)).to_u64(), 1), 5)
+    (n, (w - (n - 1).to_f32() * POST_GAP) / n.to_f32())
+}
+
+/// Where each of the forum's posts stands, where the line above the older ones is, and where all of it ends.
+pub fn App.posts_laid(a: App) -> (Vec<(f32, f32)>, Option<f32>, f32) {
+    let (n, k) = a.post_cols()
+    let step = if n > 1 { TILE_H } else { POST_H }
+    let at: Vec<(f32, f32)> = []
+    let older: Option<f32> = .None
+    let y: f32 = 16.0
+    let col: u64 = 0
+    for p in a.posts {
+        if p.old && older is .None {
+            if col > 0 { col = 0; y += step }
+            older = .Some(y)
+            y += OLDER_H
+        }
+        at.push((16.0 + col.to_f32() * (k + POST_GAP), y))
+        col += 1
+        if col == n { col = 0; y += step }
+    }
+    (at, older, if col > 0 { y + step } else { y })
+}
+
+/// How tall a forum's posts are together, with the line above the older ones and the one that says more are coming.
+pub fn App.posts_h(a: App) -> f32 {
+    a.posts_laid().2 + 24.0 + if a.reach.busy && a.posts.len() > 0 { 30.0 } else { 0.0 }
 }
 
 /// The channel whose list of people is asked for: a thread has it from the one it belongs to.

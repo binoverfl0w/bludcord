@@ -20,7 +20,8 @@ pub enum Tag {
     /// Who chose a reaction.
     Reactors { message: u64, emoji: Emoji }
     Find { turn: u64 }
-    Threads { channel: u64 }
+    /// A forum's posts from the one numbered `from` on; `old` for those that are put away.
+    Threads { channel: u64, from: u64, old: bool }
     /// Who is in a thread. Only bots may ask for it like this.
     Crowd { guild: u64, thread: u64 }
     /// Opens a private conversation.
@@ -79,7 +80,7 @@ pub enum Reply {
     Chain { channel: u64, from: u64, messages: Vec<Message> }
     Reactors { message: u64, emoji: Emoji, people: Vec<User> }
     Found { turn: u64, messages: Vec<Message>, total: u64 }
-    Threads { channel: u64, threads: Vec<Channel>, firsts: Vec<Message> }
+    Threads { channel: u64, from: u64, old: bool, threads: Vec<Channel>, firsts: Vec<Message> }
     Crowd(Event)
     Talk { channel: Channel, people: Vec<User> }
     Profile { user: u64, person: User, profile: Profile, people: Vec<User> }
@@ -351,13 +352,10 @@ priv fn read_reply(j: Job, resp: http.ClientResponse) -> Option<Reply> {
             jeach(n, "messages") { near => each(near) { m => if jbool(m, "hit") { out.push(message_of(m)) } } }
             .Some(.Found { turn, messages: out, total: jnum(n, "total_results") })
         }
-        .Threads { channel } => {
-            let threads: Vec<Channel> = []
-            let people: Vec<User> = []
+        .Threads { channel, from, old } => {
             let firsts: Vec<Message> = []
-            jeach(n, "threads") { t => threads.push(channel_of(t, 0, mut people)) }
             jeach(n, "first_messages") { m => firsts.push(message_of(m)) }
-            .Some(.Threads { channel, threads, firsts })
+            .Some(.Threads { channel, from, old, threads: threads_of(n, 0), firsts })
         }
         .Crowd { guild, thread } => {
             let members: Vec<Member> = []

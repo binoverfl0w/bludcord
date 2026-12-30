@@ -38,6 +38,12 @@ pub fn App.hear(mut a: App, move n: News) {
             let what = a.store.apply(e, a.now)
             a.notice(e)
             if e is .Members { .. } | .Seen { .. } | .MemberSet { .. } | .MemberGone { .. } | .Arrive(_) | .Crowd { .. } | .CrowdMoved { .. } | .InThread { .. } { a.roll_old = true }
+            // A post that someone just made.
+            if e is .ChannelSet { channel: c, .. } { if a.posts_of != 0 && c.parent == a.posts_of && c.kind is .Thread && !c.archived && made_at(c.id) > a.now - 60_000 {
+                let known = false
+                for p in a.posts { if p.channel == c.id { known = true } }
+                if !known { a.posts.insert(0, Post { channel: c.id, who: c.owner }) catch { _ => {} } }
+            } }
             if e is .Said { .. } && a.thread() != 0 { a.roll_old = true }
             let named = e is .Members { .. }
             for x in move what { a.effect(move x) }
@@ -265,17 +271,7 @@ priv fn App.answer(mut a: App, move r: Reply) {
             if a.hits_from == 0 { a.hits.clear(); a.hit_sheets.clear() }
             for m in messages { a.hits.push(m.clone()) }
             a.hits_from += FIND_PAGE; a.hits_all = total; a.find_done = true; a.hits_busy = false }
-        .Threads { channel, threads, firsts } => {
-            if channel != a.posts_of { return }
-            for t in threads {
-                let _ = a.store.apply(.ChannelSet { channel: t.clone(), people: [] }, a.now)
-                let first = ""
-                let who = t.owner
-                for m in firsts { if m.channel == t.id { first = flat_text(a.store, t.guild, m.text); who = m.author.id; a.store.meet(m.author) } }
-                a.posts.retain { p => p.channel != t.id }
-                a.posts.push(Post { channel: t.id, first, who })
-            }
-        }
+        .Threads { channel, from, old, threads, firsts } => a.posts_came(channel, from, old, threads, firsts)
         .Crowd(e) => { let _ = a.store.apply(e, a.now); a.roll_old = true }
         .Talk { channel, people } => {
             let _ = a.store.apply(.ChannelSet { channel: channel.clone(), people: people.clone() }, a.now)
@@ -313,6 +309,7 @@ priv fn App.answer(mut a: App, move r: Reply) {
             }
             .Send { channel, id } => { a.store.unsent(channel, id, why); a.chain_touch(id) { mut m => m.delivery = .Failed(why.clone()) } }
             .Chain { from, .. } => if from == a.chain.from { a.chain.busy = false; a.fail(why) }
+            .Threads { channel, .. } => { if channel == a.posts_of { a.reach.busy = false; a.reach.done = true; a.reach.wrong = why.clone() }; a.fail(why) }
             // Those who wrote in it are shown then.
             .Crowd { .. } => {}
             .Do(what) => a.fail("$what: $why")

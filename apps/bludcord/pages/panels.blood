@@ -202,19 +202,23 @@ priv fn friend(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, y: f32, w: f32) {
 pub fn draw_forum(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
     let may = a.store.can_send(a.open)
     if may { draw_compose(a, s, mut v, h) }
-    if a.posts.len() == 0 { nothing(a, s, mut v, w, h, "No open posts", if may { "Write the first one" } else { "" }); return }
+    if a.posts.len() == 0 && a.reach.busy { nothing(a, s, mut v, w, h, "Fetching posts…", ""); return }
+    if a.posts.len() == 0 { nothing(a, s, mut v, w, h, if a.reach.wrong != "" { a.reach.wrong.clone() } else { "No posts yet" }, if may { "Write the first one" } else { "" }); return }
     let room = a.forum_h()
     let hold = v.open_stack_at("forum", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: HEAD } })
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: room }, style: clip }) { mut v =>
         let up = a.slides[Pane.Forum.ix()]
         roll(a, mut v, .Forum, w, room) { mut v =>
-            let y: f32 = 16.0
+            let (at, older, y) = a.posts_laid()
+            if older is .Some(oy) { say(mut v, s.head("Older posts"), 20.0, oy, w, OLDER_H - 8.0, Pen { size: s.small_head(), face: FACE_TALL, color: s.faint }) }
+            let (n, k) = a.post_cols()
             for i in 0..a.posts.len() {
+                if at[i].1 + TILE_H < up || at[i].1 > up + room { continue }
                 let p = a.posts[i].clone()
-                if y + 84.0 > up && y < up + room { if a.store.channels.get_view(p.channel) is .Some(c) { post(a, s, mut v, p, c, y, w) } }
-                y += 84.0
+                if a.store.channels.get_view(p.channel) is .Some(c) { if n > 1 { post_tile(a, s, mut v, p, c, at[i], k) } else { post(a, s, mut v, p, c, at[i].1, k) } }
             }
+            if a.reach.busy { say(mut v, "Fetching more…", 0.0, y, w, 24.0, Pen { size: 12.5, color: s.faint, mid: true }) }
         }
         slider(a, s, mut v, .Forum, w, 4.0, room - 8.0)
     }
@@ -222,20 +226,102 @@ pub fn draw_forum(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
     v.end(move hold)
 }
 
-priv fn post(a: App, s: Skin, mut v: ui.View<Msg>, p: Post, c: Channel, y: f32, w: f32) {
-    let k = std.num.min(w - 32.0, 900.0)
-    tap(mut v, "post", p.channel, 16.0, y, k, 74.0, ui.Style { radius: 13.0, bg: .Some(s.card), hover_bg: .Some(mix(s.card, s.text, 0.06)) }, .Open { id: p.channel }) { mut v =>
-        let u = a.store.user(p.who)
-        face(mut v, a, s, "f", 0, u, 16.0, 18.0, AVATAR, AVATAR)
-        let title = cut(mut v, c.name, 15.0, ui.FACE_BOLD, k - 200.0)
-        tell_line(mut v, a, title, 68.0, 12.0, k - 180.0, 24.0, Pen { size: 15.0, face: ui.FACE_BOLD, color: if a.store.unread(p.channel) { s.text } else { s.dim } })
-        let g = a.guild()
-        let line = cut(mut v, "${a.store.name_in(g, p.who)}${if p.first != "" { ": " } else { "" }}${p.first}", 13.0, 0, k - 200.0)
-        tell_line(mut v, a, line, 68.0, 37.0, k - 180.0, 21.0, Pen { size: 13.0, color: s.faint })
+/// The picture of a post's first message, if there is one.
+pub fn App.post_pic(a: App, p: Post) -> Option<Pic> {
+    let size = if a.post_cols().0 > 1 { TILE_PIC } else { ROW_PIC }
+    match p.still { .Some(f) => .Some(net(f.url, size, size, true, "", a.scene())), .None => .None }
+}
+
+const TILE_PIC: f32 = 92.0
+const ROW_PIC: f32 = 50.0
+
+priv fn lit_card(s: Skin, radius: f32) -> ui.Style { ui.Style { radius, bg: .Some(s.card), hover_bg: .Some(mix(s.card, s.text, 0.06)) } }
+
+/// What a post is marked with, from `x` on as far as there is room.
+priv fn post_tags(a: App, s: Skin, mut v: ui.View<Msg>, c: Channel, x: f32, y: f32, to: f32) {
+    let .Some(f) = a.store.channels.get_view(c.parent) else { return }
+    let x = x
+    for t in f.tags {
+        if !c.tagged.contains(t.id) { continue }
+        let word = if t.emoji.id == 0 && t.emoji.name != "" { "${t.emoji.name} ${t.name}" } else { t.name.clone() }
+        let tw = width_of(mut v, word, 11.0, ui.FACE_SEMIBOLD) + 14.0
+        if x + tw > to { return }
+        plate(mut v, x, y, tw, 18.0, 9.0, s.fade(s.iris, 0.16))
+        tell_line(mut v, a, word, x + 7.0, y, tw, 18.0, Pen { size: 11.0, face: ui.FACE_SEMIBOLD, color: s.iris })
+        x += tw + 6.0
+    }
+}
+
+/// What is special about a post, as small pictures that end at `x`. Where they begin is given back.
+priv fn post_marks(a: App, s: Skin, mut v: ui.View<Msg>, c: Channel, x: f32, y: f32) -> f32 {
+    let x = x
+    if a.store.unread(c.id) { x -= 16.0; icon(mut v, "news", 0, .Drop, x, y, 15.0, s.love) }
+    if c.locked { x -= 19.0; icon(mut v, "shut", 0, .Lock, x, y, 15.0, s.faint) }
+    if c.pinned { x -= 19.0; icon(mut v, "pin", 0, .Pin, x, y, 15.0, s.iris) }
+    x
+}
+
+/// The beginning of a text on two lines, broken between words.
+priv fn two_lines(mut v: ui.View<Msg>, text: str, size: f32, room: f32) -> (str, str) {
+    if width_of(mut v, text, size, 0) <= room { return (text.clone(), "") }
+    let b = std.bytes.of_str(text)
+    let end: u64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        while i < b.len() && b[i] != 32 { i += 1 }
+        if width_of(mut v, part(text, 0, i), size, 0) > room { break }
+        end = i
+        i += 1
+    }
+    // A word longer than the line is cut on the one line there is.
+    if end == 0 { return (cut(mut v, text, size, 0, room), "") }
+    (part(text, 0, end), cut(mut v, std.text.trim(part(text, end, b.len())), size, 0, room))
+}
+
+/// A post where several stand beside each other.
+priv fn post_tile(a: App, s: Skin, mut v: ui.View<Msg>, p: Post, c: Channel, at: (f32, f32), k: f32) {
+    let h = TILE_H - POST_GAP
+    tap(mut v, "post", p.channel, at.0, at.1, k, h, lit_card(s, 14.0), .Open { id: p.channel }) { mut v =>
+        let end = k - 16.0
+        if a.post_pic(p) is .Some(pic) { if picture(mut v, a, "pic", 0, pic, end - TILE_PIC, 14.0, TILE_PIC, TILE_PIC, 9.0) { end -= TILE_PIC + 14.0 } }
+        let w = end - 16.0
+        face(mut v, a, s, "f", 0, a.store.user(p.who), 16.0, 13.0, 22.0, AVATAR)
+        let left = post_marks(a, s, mut v, c, end, 16.0)
+        let name = cut(mut v, a.store.name_in(a.guild(), p.who), 13.0, ui.FACE_SEMIBOLD, left - 54.0)
+        tell_line(mut v, a, name, 46.0, 13.0, left - 46.0, 22.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: s.dim })
+        let title = cut(mut v, c.name, 16.0, ui.FACE_BOLD, w)
+        tell_line(mut v, a, title, 16.0, 40.0, w, 24.0, Pen { size: 16.0, face: ui.FACE_BOLD, color: s.text })
+        let (one, two) = two_lines(mut v, p.first, 13.5, w)
+        let pen = Pen { size: 13.5, color: s.dim }
+        tell_line(mut v, a, one, 16.0, 66.0, w, 20.0, pen)
+        if two != "" { tell_line(mut v, a, two, 16.0, 86.0, w, 20.0, pen) }
+        let y = h - 31.0
+        icon(mut v, "n", 0, .Chat, 16.0, y + 1.0, 16.0, s.faint)
+        let count = "${c.count}"
+        say(mut v, count, 37.0, y, 50.0, 18.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: s.dim })
+        say(mut v, short_ago(made_at(std.num.max(c.last, c.id)), a.now), k - 86.0, y, 70.0, 18.0, Pen { size: 12.5, color: s.faint, end: true })
+        let after = 51.0 + width_of(mut v, count, 13.0, ui.FACE_SEMIBOLD)
+        post_tags(a, s, mut v, c, after, y, k - 80.0)
+    }
+}
+
+/// A post in a list, where the page is too narrow for more.
+priv fn post(a: App, s: Skin, mut v: ui.View<Msg>, p: Post, c: Channel, y: f32, k: f32) {
+    let h = POST_H - POST_GAP
+    tap(mut v, "post", p.channel, 16.0, y, k, h, lit_card(s, 13.0), .Open { id: p.channel }) { mut v =>
+        face(mut v, a, s, "f", 0, a.store.user(p.who), 16.0, 18.0, AVATAR, AVATAR)
+        let end = k - 116.0
+        if a.post_pic(p) is .Some(pic) { if picture(mut v, a, "pic", 0, pic, end - ROW_PIC, 12.0, ROW_PIC, ROW_PIC, 8.0) { end -= ROW_PIC + 14.0 } }
+        let left = post_marks(a, s, mut v, c, end, 16.0)
+        let title = cut(mut v, c.name, 15.0, ui.FACE_BOLD, left - 76.0)
+        tell_line(mut v, a, title, 68.0, 12.0, left - 68.0, 24.0, Pen { size: 15.0, face: ui.FACE_BOLD, color: s.text })
+        let after = 80.0 + width_of(mut v, title, 15.0, ui.FACE_BOLD)
+        post_tags(a, s, mut v, c, after, 15.0, left)
+        let line = cut(mut v, "${a.store.name_in(a.guild(), p.who)}${if p.first != "" { ": " } else { "" }}${p.first}", 13.0, 0, end - 68.0)
+        tell_line(mut v, a, line, 68.0, 37.0, end - 68.0, 21.0, Pen { size: 13.0, color: s.faint })
         icon(mut v, "n", 0, .Chat, k - 104.0, 28.0, 17.0, s.faint)
-        say(mut v, "${c.count}", k - 82.0, 0.0, 40.0, 74.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: s.dim })
-        let last = if c.last != 0 { made_at(c.last) } else { made_at(c.id) }
-        say(mut v, short_ago(last, a.now), k - 66.0, 0.0, 52.0, 74.0, Pen { size: 12.0, color: s.faint, end: true })
+        say(mut v, "${c.count}", k - 82.0, 0.0, 40.0, h, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: s.dim })
+        say(mut v, short_ago(made_at(std.num.max(c.last, c.id)), a.now), k - 66.0, 0.0, 52.0, h, Pen { size: 12.0, color: s.faint, end: true })
     }
 }
 
