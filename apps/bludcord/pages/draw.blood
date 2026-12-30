@@ -9,6 +9,15 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         // Under the bar the ground is laid with it.
         if a.barred == 0.0 { plate(mut v, 0.0, 0.0, a.w, a.h, 0.0, s.back) }
         if !a.signed { draw_door(a, s, mut v); draw_toasts(a, s, mut v); return }
+        if s.glass {
+            draw_wall(a, s, mut v)
+            if a.store.ready && a.open != 0 && !a.is_forum() && !(a.stage_big && a.stage_h > 0.0 && a.in_call(a.open)) {
+                let hold = v.open_stack_at("under", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: a.main_x() } })
+                draw_log(a, s, mut v)
+                v.end(move hold)
+            }
+            draw_panes(a, s, mut v)
+        }
         draw_rail(a, s, mut v)
         if !a.prefs.folded { draw_side(a, s, mut v); draw_call_card(a, s, mut v); if !s.office { draw_me(a, s, mut v) } }
         draw_main(a, s, mut v)
@@ -123,7 +132,7 @@ const BAR_ROOM: f32 = 12.0
 priv fn draw_rail(a: App, s: Skin, mut v: ui.View<Msg>) {
     let h = a.h
     // Letters are cut for the ground they know of: on none they would be cut for a dark one.
-    let clip = v.style(if s.office { ui.Style { clip_children: true, bg: .Some(s.rail()) } } else if !s.dark { ui.Style { clip_children: true, bg: .Some(s.back) } } else { ui.Style { clip_children: true } })
+    let clip = v.style(if s.office { ui.Style { clip_children: true, bg: .Some(s.rail()) } } else if !s.dark && !s.glass { ui.Style { clip_children: true, bg: .Some(s.back) } } else { ui.Style { clip_children: true } })
     let tip: (u64, str, f32) = (0, "", 0.0)
     v.stack("rail", ui.Box { w: .Fixed { pt: RAIL }, h: .Fixed { pt: h }, style: clip }) { mut v => roll(a, mut v, .Rail, RAIL, h) { mut v => tip = if s.office { office_rail(a, s, mut v, h) } else { rail_rows(a, s, mut v, h) }; draw_berth(a, s, mut v) } }
     v.on_input({ move ev => wheel(.Rail, move ev) })
@@ -152,8 +161,8 @@ priv fn rail_rows(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) -> (u64, str, f3
     let calls = a.home_calls()
     pip(s, mut v, 0, y, at_home, over, calls > 0)
     let r: f32 = if s.vein { 12.0 } else { 10.0 }
-    tap(mut v, "home", 0, 13.0, y, 46.0, 46.0, ui.Style { animate: true, bg: .Some(if at_home || s.vein { ui.Color.clear() } else if over { mix(s.card, s.love, if s.clear { 0.2 } else { 0.5 }) } else { s.card }), radius: 14.0 }, .Home) { mut v =>
-        if at_home && !s.vein { if s.clear { plate(mut v, 0.0, 0.0, 46.0, 46.0, 14.0, s.raise) } else { stamped(mut v, 0.0, 0.0, 46.0, 46.0, s.love, 5) } }
+    tap(mut v, "home", 0, 13.0, y, 46.0, 46.0, ui.Style { animate: true, bg: .Some(if at_home || s.vein || s.glass { ui.Color.clear() } else if over { mix(s.card, s.love, if s.clear { 0.2 } else { 0.5 }) } else { s.card }), radius: 14.0 }, .Home) { mut v =>
+        if at_home && !s.vein && !s.glass { if s.clear { plate(mut v, 0.0, 0.0, 46.0, 46.0, 14.0, s.raise) } else { stamped(mut v, 0.0, 0.0, 46.0, 46.0, s.love, 5) } }
         v.canvas("drop", ui.Size { w: 46.0, h: 46.0 }) { mut c, t => paint_drop(mut c, 23.0, 26.5, r, if at_home && !s.clear { s.back } else { s.love }, if at_home && !s.clear { s.love } else { s.back }, if over { 2 } else { 1 }, seconds(t)) }
     }
     if calls > 0 { rail_badge(s, mut v, 0, y, calls) }
@@ -203,7 +212,7 @@ priv fn pip(s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, here: bool, over: bool
 priv fn rail_badge(s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, count: u64) {
     let t = if count > 99 { "99+" } else { "$count" }
     let w = std.num.max(width_of(mut v, t, 11.0, ui.FACE_BOLD) + 11.0, 19.0)
-    put(mut v, "count", n, 62.0 - w, y + 30.0, w + 6.0, 23.0, ui.Style { bg: .Some(s.back), radius: 11.5, corners: if s.vein { .Capsule } else { .Rounded } }) { mut v =>
+    put(mut v, "count", n, 62.0 - w, y + 30.0, w + 6.0, 23.0, ui.Style { bg: .Some(if s.glass { ui.Color.clear() } else { s.back }), radius: 11.5, corners: if s.vein { .Capsule } else { .Rounded } }) { mut v =>
         stamped(mut v, 3.0, 3.0, w, 17.0, s.love, n + count)
         say(mut v, t, 3.0, 3.0, w, 17.0, Pen { size: 11.0, face: ui.FACE_BOLD, color: s.on_love(), mid: true })
     }
@@ -221,7 +230,7 @@ priv fn server(a: App, s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, id: u64, na
     if here && s.vein { put(mut v, "ring", 0, 10.0, y - 3.0, 52.0, 52.0, ui.Style { radii: .Some(ui.CornerRadii.new(7.0, 26.0, 26.0, 26.0)), border_w: 2.0, border: .Some(s.iris), blocks_input: false }) { mut _ => } }
     let ring = here && !s.vein
     tap_in(mut v, "server", n, 13.0, y, 46.0, 46.0, ui.Style { animate: true, radius: if s.vein { 23.0 } else { 14.0 }, clip_children: s.clear, bg: .Some(if s.vein { s.raise } else { s.card }), border_w: if ring { 2.0 } else { 0.0 }, border: .Some(if ring { s.love } else { s.card }), opacity: if gone { 0.3 } else if !up { 0.45 } else if here || over || news || s.clear { 1.0 } else { 0.72 }, hover_opacity: .Some(if up { 1.0 } else { 0.45 }) }, .Guild { id }, { move ev => rung_reply(a, what, move ev) }) { mut v =>
-        let shown = if art != "" { picture(mut v, a, "art", 0, server_pic(a, id, art), if ring { 3.0 } else { 0.0 }, if ring { 3.0 } else { 0.0 }, if ring { 40.0 } else { 46.0 }, if ring { 40.0 } else { 46.0 }, if s.vein { 23.0 } else if ring { 11.0 } else { 14.0 }) } else { false }
+        let shown = if art != "" { picture(mut v, a, "art", 0, server_pic(a, id, art), if ring { 3.0 } else { 0.0 }, if ring { 3.0 } else { 0.0 }, if ring { 40.0 } else { 46.0 }, if ring { 40.0 } else { 46.0 }, if s.vein { 23.0 } else if ring { if s.glass { 20.0 } else { 11.0 } } else if s.glass { 23.0 } else { 14.0 }) } else { false }
         if !shown { say(mut v, initials(name), 0.0, 0.0, 46.0, 46.0, Pen { size: if s.clear { 17.0 } else { 24.0 }, face: FACE_TALL, color: s.text, mid: true }) }
     }
     if pings > 0 { rail_badge(s, mut v, n, y, pings) }
@@ -286,7 +295,7 @@ priv fn draw_side(a: App, s: Skin, mut v: ui.View<Msg>) {
     let name = if a.place == 0 { "Messages" } else { a.store.guild_name(a.place) }
     let top = a.side_top()
     let h = a.side_room()
-    let clip = v.style(if s.office || !s.dark { ui.Style { clip_children: true, bg: .Some(s.back) } } else { ui.Style { clip_children: true } })
+    let clip = v.style(if s.office || !s.dark && !s.glass { ui.Style { clip_children: true, bg: .Some(s.back) } } else { ui.Style { clip_children: true } })
     let hold = v.open_stack_at("sidehold", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: RAIL, top } })
     v.stack("side", ui.Box { w: .Fixed { pt: a.side_w() }, h: .Fixed { pt: h }, style: clip }) { mut v =>
         roll(a, mut v, .Side, a.side_w(), h) { mut v => if a.place == 0 { draw_talks(a, s, mut v, h) } else { draw_channels(a, s, mut v, h); draw_nook(a, s, mut v) } }
@@ -357,7 +366,7 @@ priv fn channel_line(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, deep: bool, 
     let color = if here { s.here_ink() } else if news || over { s.text } else if a.store.is_muted(id) { s.fade(s.faint, 0.7) } else { s.dim }
     let st = ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(if here { ui.Color.clear() } else { s.fade(s.text, 0.07) }), opacity: if a.room_carried(id) { 0.3 } else { 1.0 } }
     tap_in(mut v, "line", id, x, y + 1.0, w, h, st, .Open { id }, { move ev => room_reply(a, id, move ev) }) { mut v =>
-        if here { chosen_one(mut v, s, 0.0, if s.vein { 0.0 } else { 2.0 }, w, if s.vein { h } else { h - 4.0 }, id) }
+        if here { chosen_one(mut v, s, 0.0, if s.vein || s.glass { 0.0 } else { 2.0 }, w, if s.vein || s.glass { h } else { h - 4.0 }, id) }
         icon(mut v, "i", 0, channel_icon(a, id), 8.0, (h - 17.0) * 0.5, 17.0, if here { s.here_ink() } else { s.faint })
         let size: f32 = if deep { 13.0 } else { 14.0 } + if s.vein { 0.7 } else { 0.0 }
         let heavy: u8 = if here { if s.clear { ui.FACE_SEMIBOLD } else { ui.FACE_BOLD } } else if news { if s.vein { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD } } else { 0 }
@@ -366,7 +375,7 @@ priv fn channel_line(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, deep: bool, 
         if s.vein && news && !here && pings == 0 { bead(mut v, "bead", w - 17.0, h * 0.5, 4.2, s.love) }
         badge(mut v, s, pings, w - 7.0, h * 0.5)
     }
-    if news && !here && !s.vein { plate(mut v, 0.0, y + h * 0.5 - 3.0, 4.0, 8.0, 2.0, if s.clear { s.text } else { s.love }) }
+    if s.glass { if news && !here && pings == 0 { plate(mut v, a.side_w() - 25.0, y + h * 0.5 - 3.0, 8.0, 8.0, 4.0, s.iris) } } else if news && !here && !s.vein { plate(mut v, 0.0, y + h * 0.5 - 3.0, 4.0, 8.0, 2.0, if s.clear { s.text } else { s.love }) }
 }
 
 priv fn voice_line(a: App, s: Skin, mut v: ui.View<Msg>, user: u64, y: f32) {
@@ -447,8 +456,9 @@ priv fn talk_line(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, y: f32) {
 
 priv fn draw_me(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = a.side_w() - 12.0
-    put(mut v, "me", 0, RAIL + 4.0, a.h - 62.0, w, 54.0, ui.Style { bg: .Some(if s.vein { s.back } else { s.ground }) }) { mut v =>
-        if !s.vein { plate(mut v, 0.0, 0.0, w, 1.0, 0.0, s.line) }
+    put(mut v, "me", 0, RAIL + if s.glass { 8.0 } else { 4.0 }, a.h - if s.glass { 68.0 } else { 62.0 }, if s.glass { a.side_w() - 16.0 } else { w }, 54.0, ui.Style { radius: 22.0, bg: .Some(if s.glass { s.card } else if s.vein { s.back } else { s.ground }) }) { mut v =>
+        let w = if s.glass { a.side_w() - 16.0 } else { w }
+        if !s.vein && !s.glass { plate(mut v, 0.0, 0.0, w, 1.0, 0.0, s.line) }
         let base = if s.vein { s.back } else { s.ground }
         let me = a.store.me.clone()
         let under = if on(mut v, "self", 0) { mix(base, s.text, 0.08) } else { base }
@@ -475,15 +485,15 @@ priv fn draw_main(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = a.main_w()
     let h = a.h - 8.0
     if s.office { plate(mut v, a.main_x(), 0.0, w, a.h, 0.0, s.ground); plate(mut v, a.main_x(), 0.0, 1.0, 8.0, 0.0, s.line) }
-    put(mut v, "main", 0, a.main_x(), 8.0, w, h, ui.Style { bg: .Some(if s.vein { s.back } else { s.ground }), clip_children: true }) { mut v =>
-        if s.vein { draw_page(a, s, mut v, w, h) } else { plate(mut v, 0.0, 0.0, 1.0, h, 0.0, s.line) }
+    put(mut v, "main", 0, a.main_x(), 8.0, w, h, ui.Style { bg: .Some(if s.glass { ui.Color.clear() } else if s.vein { s.back } else { s.ground }), clip_children: !s.glass }) { mut v =>
+        if s.glass {} else if s.vein { draw_page(a, s, mut v, w, h) } else { plate(mut v, 0.0, 0.0, 1.0, h, 0.0, s.line) }
         if !a.store.ready { draw_wait(a, s, mut v, w, h); return }
         if a.open == 0 { if a.place == 0 { draw_friends(a, s, mut v, w, h) } else { nothing(a, s, mut v, w, h, "No channel here that you may read", "") }; return }
         draw_head(a, s, mut v, w)
         if a.is_forum() { draw_forum(a, s, mut v, w, h); return }
         draw_stage(a, s, mut v)
         if !(a.stage_big && a.stage_h > 0.0 && a.in_call(a.open)) {
-            draw_log(a, s, mut v)
+            if !s.glass { draw_log(a, s, mut v) }
             draw_compose(a, s, mut v, h)
         }
         draw_panel(a, s, mut v, w, h)
@@ -540,8 +550,8 @@ priv fn draw_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
             tap(mut v, "up", 0, x + nw + 18.0, 12.0, tw + 16.0, 28.0, soft(s, 9.0), .Do(.Enter { channel: c.parent })) { mut v => tell_line(mut v, a, t, 8.0, 0.0, tw + 6.0, 28.0, Pen { size: 13.0, color: s.dim }) }
         } else { tell_line(mut v, a, t, x + nw + 26.0, 0.0, room, HEAD, Pen { size: 13.0, color: s.dim }) }
     }
-    if !s.vein { plate(mut v, 0.0, HEAD - 1.0, w, 1.0, 0.0, s.line) }
-    let right = w - 46.0
+    if !s.vein && !s.glass { plate(mut v, 0.0, HEAD - 1.0, w, 1.0, 0.0, s.line) }
+    let right = w - if s.glass { 40.0 } else { 46.0 }
     if c.kind is .Dm | .Forum { } else { knob(mut v, s, "people", .People, right, 8.0, 36.0, a.panel_now() is .People, "People", .Panel(.People)); right -= 38.0 }
     if !a.is_forum() {
         knob(mut v, s, "pins", .Pin, right, 8.0, 36.0, a.panel is .Pins, "Pinned", .Panel(.Pins))

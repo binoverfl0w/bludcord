@@ -556,7 +556,7 @@ priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
         return
     }
     let d = a.chain.desk.on
-    put(mut v, "sidefield", 0, SIDE_PAD, y, fw, a.field_h(), s.writer(d)) { mut v =>
+    put(mut v, "sidefield", 0, SIDE_PAD, y, fw, a.field_h(), s.writer(d, true)) { mut v =>
         let to = a.chain_target()
         let m = a.find_message(to)
         let own = m.author.id == a.store.me.id

@@ -11,7 +11,7 @@ pub const BANNER_H: f32 = 137.0
 
 /// The banner over the open server's channels, if it has one and the window is tall enough to spare the room.
 pub fn App.banner(a: App) -> Option<Pic> {
-    if a.place == 0 || a.h < 480.0 || a.office() { return .None }
+    if a.place == 0 || a.h < 480.0 || a.office() || a.glassy() { return .None }
     let .Some(g) = a.store.guilds.get_view(a.place) else { return .None }
     if g.banner == "" { return .None }
     let w = px(SIDE, a.scale)

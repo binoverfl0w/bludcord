@@ -213,6 +213,8 @@ gone again gives way to the system's.
 `assets/fonts/vein/` is for the look called Vein: weights cut from Atkinson Hyperlegible Next, which the Braille Institute had
 made to keep letters apart that are easily mixed up (SIL Open Font License, `OFL.txt` there).
 
+`assets/fonts/glass/` is for the look called Glass: Inter by Rasmus Andersson (SIL Open Font License, `OFL.txt` there).
+
 `assets/fonts/clear/` is for the look called Clear: IBM Plex Sans as IBM made it (SIL Open Font License, `OFL.txt` there).
 
 `assets/fonts/teams/` is for the Teams look only and is used there either way: Selawik, which Microsoft made to take the same

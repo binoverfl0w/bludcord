@@ -214,6 +214,7 @@ pub enum Msg {
     Fold
     Status(str)
     Look(u8)
+    Wall { to: u64, what: Pull }
     Colours(u8)
     /// The mouse on the board of colours, or on the strip of hues under it.
     Board { n: u64, strip: bool, ev: ui.InputEvent }
@@ -358,6 +359,8 @@ pub struct Prefs {
     pub colours: u8 = 8
     pub own: Vec<Palette> = []
     pub letters: Letters = Letters {}
+    /// How much of the picture behind Glass is seen, up to 100.
+    pub wall: u64 = 100
     pub people: bool = true
     pub notify: bool = true
     pub calm: bool = false
@@ -451,6 +454,8 @@ pub struct App {
     pub widths: Widths = Widths {}
     pub rows: Vec<Seen> = []
     pub log_h: f32 = 0.0
+    /// The bar for that is held.
+    pub fading: bool = false
     pub log_w: f32 = 0.0
     /// How far the list still has to glide.
     pub glide: f32 = 0.0
@@ -665,7 +670,7 @@ pub fn App.say(mut a: App, text: str, bad: bool) {
     a.toasts.push(Toast { text: text.clone(), bad, until: a.now + if bad { 7_000 } else { 3_000 } })
 }
 
-pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, cdn: a.site.cdn.clone(), clear: a.prefs.look == CLEAR || a.prefs.look == VEIN, vein: a.prefs.look == VEIN, body: a.hand(), larger: a.larger() } }
+pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, cdn: a.site.cdn.clone(), clear: a.prefs.look == CLEAR || a.prefs.look == VEIN || a.prefs.look == GLASS, vein: a.prefs.look == VEIN, body: a.hand(), larger: a.larger() } }
 
 /// The open thread, or 0 when it is none.
 pub fn App.thread(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { if c.kind is .Thread { c.id } else { 0 } } else { 0 } }
@@ -872,7 +877,7 @@ priv fn App.arrange_log(mut a: App) needs { Meter } {
     a.rows.clear()
     a.moving = false
     if a.store.relabel() { a.hit_sheets.clear() }
-    let g = Scene { guild: a.guild(), cast: if a.office() { BUBBLES } else { std.num.max(a.cast, 0.0) }, ..a.scene() }
+    let g = Scene { guild: a.guild(), cast: if a.bubbles() { BUBBLES } else { std.num.max(a.cast, 0.0) }, ..a.scene() }
     let l = strip_of(a.store, mut a.laid, mut a.widths, a.open, g, a.log_w, a.mark)
     let n = l.ids.len()
     a.slide_most[Pane.Log.ix()] = 0.0
@@ -920,7 +925,7 @@ priv fn App.arrange_log(mut a: App) needs { Meter } {
     for i in 0..hs.len() {
         // Who speaks may still be in sight when their first words no longer are. What comes after them goes along, seen or
         // not: the rows are drawn one under the other, and a missing one would move all the others up.
-        if (a.rows.len() > 0 || y + std.num.max(hs[i], l.deep[i]) > 0.0) && y < a.log_h { a.rows.push(Seen { ix: i, y, h: hs[i], over: l.over[i], foot: l.foot[i], on: l.on[i] }) }
+        if (a.rows.len() > 0 || y + std.num.max(hs[i], l.deep[i]) > 0.0 - a.under_head()) && y < a.log_h + a.under_box() { a.rows.push(Seen { ix: i, y, h: hs[i], over: l.over[i], foot: l.foot[i], on: l.on[i] }) }
         if i > 0 && !anchored && y + hs[i] > 0.0 { anchor = Hold { stick, id: l.ids[i - 1], y }; anchored = true }
         y += hs[i]
     }

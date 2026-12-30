@@ -2,10 +2,10 @@
 namespace bludcord
 
 test "settings survive a round trip" {
-    let p = Prefs { look: OFFICE, colours: 6, people: false, notify: false, calm: true, folded: true, place: 77, shut: [5, 6] }
+    let p = Prefs { look: OFFICE, colours: 6, people: false, notify: false, calm: true, folded: true, wall: 73, place: 77, shut: [5, 6] }
     p.last.insert(77, 88)
     let q = prefs_of(prefs_json(p))
-    assert q.look == OFFICE && q.colours == 6 && !q.people && !q.notify && q.calm && q.folded && q.place == 77 && q.shut == [5, 6]
+    assert q.look == OFFICE && q.colours == 6 && !q.people && !q.notify && q.calm && q.folded && q.wall == 73 && q.place == 77 && q.shut == [5, 6]
     assert q.last.get_cloned(77) == .Some(88)
     // A broken file is as good as none.
     assert prefs_of("{oops").people == Prefs {}.people

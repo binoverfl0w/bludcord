@@ -9,7 +9,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
     let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .Wide | .View { .. } | .Settings | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
     // Colours and letters are seen where they will be.
     if a.over is .Form && a.form.duty is .Colours { .. } | .Letters { heavy = false }
-    let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else { 0.55 }
+    let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else if s.glass { if a.fading { 0.0 } else { 0.3 } } else { 0.55 }
     let veil = v.style(ui.Style { overlay: true, bg: .Some(if heavy { if s.office && deep < 0.8 { fade(hue(0x000000), if a.over is .Quick { 0.0 } else { 0.4 }) } else { s.fade(hue(0x08070d), deep) } } else { ui.Color.clear() }), fade_enter: heavy })
     v.stack("over", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h }, style: veil }) { mut v =>
         tap(mut v, "beside", 0, 0.0, 0.0, a.w, a.h, ui.Style { cursor: .Some(.Default) }, .Close) { mut _ => }
@@ -258,7 +258,7 @@ pub fn round_knob(mut v: ui.View<Msg>, s: Skin, key: str, i: Icon, x: f32, y: f3
 
 /// The looks, each as a small picture of itself in the colours there are now, and beside them the colours for any of them.
 priv fn draw_looks(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
-    let k: f32 = 70.0
+    let k: f32 = 58.0
     for i in 0..LOOK_ROW.len() {
         let n = LOOK_ROW[i]
         let t = a.prefs.skin_in(n, a.prefs.colours)
@@ -266,7 +266,7 @@ priv fn draw_looks(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
         tap(mut v, "look", i, 24.0 + i.to_f32() * (k + 8.0), 62.0, k, 92.0, ui.Style { radius: 8.0, bg: .Some(t.ground), border_w: if lit { 2.0 } else { 1.0 }, border: .Some(if lit { s.iris } else { s.raise }), clip_children: true }, .Look(n)) { mut v =>
             // Drawn as things are there.
             let was = v.look
-            v.look = n
+            v.look = as_drawn(n)
             draw_sample(t, mut v, k)
             say(mut v, t.head(LOOKS[n]), 9.0, 66.0, k - 12.0, 22.0, Pen { size: if n == BLOODY { 15.0 } else { 12.5 }, face: if n == BLOODY { FACE_TALL } else { ui.FACE_BOLD }, color: t.text })
             v.look = was
@@ -343,11 +343,14 @@ priv fn draw_sample(t: Skin, mut v: ui.View<Msg>, w: f32) {
 
 priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = std.num.min(640.0, a.w - 40.0)
-    let h = std.num.min(470.0, a.h - if s.office { 2.0 } else { 40.0 })
+    // Glass has a bar of its own under the looks.
+    let more: f32 = if s.glass { 44.0 } else { 0.0 }
+    let h = std.num.min(470.0 + more, a.h - if s.office { 2.0 } else { 40.0 })
     floating(mut v, s, "settings", (a.w - w) * 0.5, (a.h - h) * 0.5, w, h, .Sheet, { move ev => still(move ev) }) { mut v =>
         say(mut v, s.head("Settings"), 24.0, 14.0, 200.0, 36.0, Pen { size: s.head_size(28.0), face: FACE_TALL, color: s.text })
         knob(mut v, s, "shut", .Cross, w - 50.0, 13.0, 36.0, false, "", .Close)
         draw_looks(a, s, mut v, w - 48.0)
+        if s.glass { draw_wall_bar(a, s, mut v, 24.0, 162.0, w - 48.0) }
         let rows: [(Icon, str, str, bool, u8); 6] = [
             (.Bell, "Notifications", "For messages meant for you", a.prefs.notify, 0)
             (.People, "List of people", "Beside a server's messages", a.prefs.people, 1)
@@ -358,11 +361,11 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
         ]
         let half = (w - 48.0 - 10.0) * 0.5
         // Closer together where the window leaves no room.
-        let step = if h < 456.0 { 49.0 } else { 56.0 }
+        let step = if h - more < 456.0 { 49.0 } else { 56.0 }
         for i in 0..6 {
             let (ic, label, note, lit, n) = rows[i]
             let t = ui.clamp01(v.spring("flag$i", if lit { 1.0 } else { 0.0 }, motion.SETTLE))
-            tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), 168.0 - (56.0 - step) + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), if n == 3 { .Do(.Fill(.Letters)) } else { .Flag { n } }) { mut v =>
+            tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), 168.0 + more - (56.0 - step) + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), if n == 3 { .Do(.Fill(.Letters)) } else { .Flag { n } }) { mut v =>
                 let note = if n == 3 { a.letters_said() } else { note }
                 plate(mut v, 0.0, step - 5.0, half, 1.0, 0.0, s.line)
                 icon(mut v, "i", 0, ic, 6.0, 16.0, 19.0, mix(s.faint, s.iris, t))

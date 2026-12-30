@@ -32,6 +32,8 @@ pub struct Skin {
     pub clear: bool = false
     /// Drawn like that, but as drops on a line (`vein.blood`).
     pub vein: bool = false
+    /// Drawn like Clear, but on panes of glass (`glass.blood`).
+    pub glass: bool = false
     /// How much lower fields set what is in them, where the font the user chose stands too high for them.
     pub settle: f32 = 0.0
 }
@@ -41,9 +43,9 @@ pub fn hue(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 pub fn ink_of(c: ui.Color) -> u32 { 0xFF00_0000 | (ui.linear_to_srgb_u8(c.r).to_u32() << 16) | (ui.linear_to_srgb_u8(c.g).to_u32() << 8) | ui.linear_to_srgb_u8(c.b).to_u32() }
 
 /// The looks, which say how everything is drawn: the shapes, the letters, where names stand. Any goes with any colours.
-pub const LOOKS: [str; 4] = ["Blood", "Teams", "Clear", "Vein"]
+pub const LOOKS: [str; 5] = ["Blood", "Teams", "Clear", "Vein", "Glass"]
 /// In what order they are offered.
-pub const LOOK_ROW: [u8; 4] = [VEIN, CLEAR, BLOODY, OFFICE]
+pub const LOOK_ROW: [u8; 5] = [VEIN, GLASS, CLEAR, BLOODY, OFFICE]
 pub const BLOODY: u8 = 0
 
 pub const COLOURS: [str; 9] = ["Blood", "Teams", "Night", "Moon", "Dawn", "Ink", "Slate", "Paper", "Dusk"]
@@ -51,7 +53,7 @@ pub const COLOUR_ROW: [u8; 9] = [8, 5, 6, 7, 0, 2, 3, 4, 1]
 
 /// The colours a look was made with. Only who starts with it has them by themselves: choosing a look later leaves the
 /// colours as they are.
-pub fn colours_of_look(look: u8) -> u8 { match look { CLEAR => 5, VEIN => 8, _ => look } }
+pub fn colours_of_look(look: u8) -> u8 { match look { CLEAR => 5, VEIN => 8, GLASS => 8, _ => look } }
 
 /// What everything is drawn with now: also colours that are only being tried in an open form. The page for signing in is
 /// always Blood's, whatever was chosen for the rest.
@@ -75,8 +77,9 @@ pub fn dressed(look: u8, s: Skin) -> Skin {
     if look == OFFICE && s.fluent { s.card = s.ground }
     s.office = look == OFFICE
     s.vein = look == VEIN
-    s.clear = look == CLEAR || s.vein
-    s
+    s.glass = look == GLASS
+    s.clear = look == CLEAR || s.vein || s.glass
+    if s.glass { glazed(s) } else { s }
 }
 
 /// Ink on black is the program's own, the second Teams' light ones, then Rosé Pine in its three moods; the last four
@@ -148,6 +151,7 @@ pub fn Skin.ink(s: Skin, i: Ink) -> ui.Color {
 pub fn Skin.fill(s: Skin, f: Fill) -> ui.Color {
     if s.office { return office_fill(s, f) }
     if s.vein { return vein_fill(s, f) }
+    if s.glass { return glass_fill(s, f) }
     if s.clear { return clear_fill(s, f) }
     match f {
         .Code => s.back, .Bit => s.raise, .Chip => s.card, .ChipMine => s.fade(s.iris, 0.3), .Card => s.card, .Quote => s.raise
@@ -438,7 +442,7 @@ pub fn picture(mut v: ui.View<Msg>, a: App, key: str, ix: u64, p: Pic, x: f32, y
     true
 }
 
-pub fn Pic.fits(p: Pic) -> bool { match p { .Net { cover, .. } => !cover, .Glyph { .. } => false, .Disk { .. } => false } }
+pub fn Pic.fits(p: Pic) -> bool { match p { .Net { cover, .. } => !cover, .Glyph { .. } => false, .Disk { .. } => false, .Wall { .. } => false } }
 
 /// One letter or two for something without a picture.
 pub fn initials(name: str) -> str {
@@ -516,7 +520,7 @@ pub fn badge(mut v: ui.View<Msg>, s: Skin, n: u64, right: f32, mid: f32) {
 /// What something to be filled in stands in; `lit` while it is.
 pub fn Skin.well(s: Skin, lit: bool) -> ui.Style {
     let line = if s.office { if lit { s.iris } else { s.edge() } } else if lit { s.fade(s.iris, 0.5) } else { s.line }
-    ui.Style { bg: .Some(if s.office { s.ground } else { s.back }), radius: 8.0, border_w: 1.0, border: .Some(line) }
+    ui.Style { bg: .Some(if s.office { s.ground } else if s.glass { s.card } else { s.back }), radius: 8.0, border_w: 1.0, border: .Some(line) }
 }
 
 /// A switch, `t` of the way from off to on.

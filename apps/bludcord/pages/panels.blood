@@ -7,8 +7,8 @@ pub fn draw_panel(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
     if k is .None { return }
     let pw = a.panel_w()
     let top = HEAD
-    put_in(mut v, "panel", 0, w - pw, top, pw, h - top, ui.Style { bg: .Some(s.beside(k is .People)), clip_children: true }, { move ev => wheel(.Side2, move ev) }) { mut v =>
-        if !s.vein || !(k is .People) { plate(mut v, 0.0, 0.0, 1.0, h, 0.0, s.line) }
+    put_in(mut v, "panel", 0, w - pw + if s.glass { 6.0 } else { 0.0 }, if s.glass { top + 4.0 } else { top }, if s.glass { pw - 6.0 } else { pw }, if s.glass { h - top - 12.0 } else { h - top }, ui.Style { bg: .Some(if s.glass { ui.Color.clear() } else { s.beside(k is .People) }), radius: if s.glass { 26.0 } else { 0.0 }, clip_children: true }, { move ev => wheel(.Side2, move ev) }) { mut v =>
+        if !s.glass && (!s.vein || !(k is .People)) { plate(mut v, 0.0, 0.0, 1.0, h, 0.0, s.line) }
         match k {
             .People => { roll(a, mut v, .Side2, pw, h - top) { mut v => draw_people(a, s, mut v, pw, h - top) }; slider(a, s, mut v, .Side2, pw, 4.0, h - top - 8.0) }
             .Chain => draw_chain(a, s, mut v, pw, h - top)

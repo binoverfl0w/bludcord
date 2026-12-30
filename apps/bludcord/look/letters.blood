@@ -44,6 +44,8 @@ pub fn is_family(name: str) -> bool { name != "" && name != SYSTEM }
 
 // The number that drawing goes by is that of the look, with these for the letters.
 const LOOK_BITS: u8 = 3
+/// The fifth look and what comes after it.
+const MORE_LOOKS: u8 = 64
 const HEADS: u8 = 4
 const CODE: u8 = 8
 const PLAIN_CODE: u8 = 16
@@ -51,7 +53,8 @@ const WORDS_TOO: u8 = 32
 /// Words are in the system's letters.
 pub const PLAIN: u8 = 128
 
-pub fn look_in(n: u8) -> u8 { n & LOOK_BITS }
+pub fn look_in(n: u8) -> u8 { (n & LOOK_BITS) | if n & MORE_LOOKS != 0 { 4 } else { 0 } }
+pub fn as_drawn(look: u8) -> u8 { (look & LOOK_BITS) | if look & 4 != 0 { MORE_LOOKS } else { 0 } }
 
 /// The letters there are to be now: those of the open form while the user tries some.
 pub fn App.letters_now(a: App) -> Letters { if a.over is .Form && a.form.duty is .Letters { a.letters_asked() } else { a.prefs.letters.clone() } }
@@ -60,7 +63,7 @@ pub fn App.letters_now(a: App) -> Letters { if a.over is .Form && a.form.duty is
 pub fn App.look_no(a: App) -> u8 {
     if !a.signed { return if a.own_letters { BLOODY } else { BLOODY | PLAIN | PLAIN_CODE } }
     let l = a.letters_now()
-    let n = a.prefs.look
+    let n = as_drawn(a.prefs.look)
     // Without the files of its own there is only what the system has. Teams' look has others.
     let bare = !a.own_letters && !a.office()
     if is_family(l.words) { n |= WORDS_TOO } else if l.words == SYSTEM || bare { n |= PLAIN }
@@ -81,11 +84,12 @@ pub fn face_in(n: u8, face: u8) -> u8 {
     if look == OFFICE { return match face { 0 | 1 => 24, 2 => 25, 3 | FACE_TALL => 26, FACE_ITALIC => 27, FACE_BOLD_ITALIC => 28, _ => face } }
     if look == CLEAR { return clear_face(face) }
     if look == VEIN { return vein_face(face) }
+    if look == GLASS { return glass_face(face) }
     match face { 0 | ui.FACE_LIGHT => 19, 1 => 20, 2 => 21, 3 => 22, _ => face }
 }
 
 /// What the letters of a look are called.
-pub fn letters_of_look(look: u8) -> str { match look { OFFICE => "Selawik", CLEAR => "IBM Plex Sans", VEIN => "Atkinson Hyperlegible", _ => "Open Mono Kinky" } }
+pub fn letters_of_look(look: u8) -> str { match look { OFFICE => "Selawik", CLEAR => "IBM Plex Sans", VEIN => "Atkinson Hyperlegible", GLASS => "Inter", _ => "Open Mono Kinky" } }
 
 /// The size of what is said, and how much larger that is than the look has it.
 pub fn App.hand(a: App) -> f32 {

@@ -24,7 +24,7 @@ pub fn App.tools_at(a: App) -> Option<ui.Rect> {
         let y = r.y
         if a.laid.get_view(m.id) is .Some(k) { y += if k.top.day != "" { 36.0 } else if k.top.fresh { 18.0 } else { 0.0 } }
         let w = a.tool_count(m).to_f32() * 32.0 + 6.0
-        if a.office() { if a.laid.get_view(m.id) is .Some(k) { for p in k.sheet.plates { if p.fill is .Said | .Mine { return .Some(ui.Rect.new(std.num.max(std.num.min(std.num.max(p.x + p.w, p.x + w + 60.0), a.log_w - 20.0) - w, 20.0), std.num.max(r.y + p.y - 24.0, 4.0), w, 36.0)) } } } }
+        if a.bubbles() { if a.laid.get_view(m.id) is .Some(k) { for p in k.sheet.plates { if p.fill is .Said | .Mine { return .Some(ui.Rect.new(std.num.max(std.num.min(std.num.max(p.x + p.w, p.x + w + 60.0), a.log_w - 20.0) - w, 20.0), std.num.max(r.y + p.y - 24.0, 4.0), w, 36.0)) } } } }
         return .Some(ui.Rect.new(a.log_w - w - 20.0, std.num.max(y - 15.0, 4.0), w, 36.0))
     }
     .None

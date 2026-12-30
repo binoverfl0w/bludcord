@@ -1,0 +1,140 @@
+/// The look of glass: the lists, the head of the page and the box for writing are panes that float over a picture, and
+/// the messages go by under them. It takes after Clear where nothing is said here.
+namespace bludcord
+
+/// Its place in `LOOKS`.
+pub const GLASS: u8 = 4
+
+/// The files of its faces, in fonts/glass.
+pub const GLASS_FACES: [(u8, str); 6] = [(61, "glass/regular"), (62, "glass/medium"), (63, "glass/semibold"), (64, "glass/bold"), (65, "glass/italic"), (66, "glass/bolditalic")]
+
+pub const GLASS_BODY: f32 = 15.0
+
+pub fn glass_face(face: u8) -> u8 {
+    match face { 0 | ui.FACE_LIGHT => 61, 1 => 62, 2 => 63, 3 | FACE_TALL => 64, FACE_ITALIC => 65, FACE_BOLD_ITALIC => 66, _ => clear_face(face) }
+}
+
+pub fn App.glassy(a: App) -> bool { a.signed && a.prefs.look == GLASS }
+/// Whether what is said stands in bubbles.
+pub fn App.bubbles(a: App) -> bool { a.office() }
+
+/// What stands on glass is made of light, or of shade where the ground is light.
+pub fn glazed(s: Skin) -> Skin {
+    let s = s
+    let white = hue(0xffffff)
+    s.card = if s.dark { s.fade(white, 0.10) } else { fade(white, 0.55) }
+    s.raise = if s.dark { s.fade(white, 0.155) } else { fade(hue(0x000000), 0.075) }
+    s.line = if s.dark { s.fade(white, 0.09) } else { fade(hue(0x000000), 0.06) }
+    // Seen through the panes these would be lost.
+    s.faint = mix(s.faint, s.text, if s.dark { 0.35 } else { 0.3 })
+    s.dim = mix(s.dim, s.text, if s.dark { 0.45 } else { 0.4 })
+    s
+}
+
+pub fn glass_fill(s: Skin, f: Fill) -> ui.Color {
+    match f {
+        .Code => if s.dark { s.fade(hue(0x000000), 0.5) } else { fade(hue(0xffffff), 0.6) }
+        .Gap => ui.Color.clear()
+        _ => clear_fill(s, f)
+    }
+}
+
+// ---- panes ----
+
+/// How far the panes keep from the window's edge.
+pub const RIM: f32 = 8.0
+
+/// A pane of glass. `held` is how dense it is at least, for what has to be read over anything.
+pub fn pane(s: Skin, radius: f32, held: f32) -> ui.Style {
+    let white = hue(0xffffff)
+    let thick = std.num.max(if s.dark { 0.38 } else { 0.42 }, held)
+    ui.Style { radius, squircle: false, blocks_input: false
+        bg: .Some(if s.dark { fade(mix(s.ground, white, 0.11), thick) } else { fade(mix(s.ground, white, 0.8), thick) })
+        glass: .Surface, frost: 1.0, border: .Some(fade(white, if s.dark { 0.75 } else { 1.0 }))
+        glass_rim: .Some(ui.GlassRim { width: 1.0, glow_spread: 5.0, glow: if s.dark { 0.035 } else { 0.10 }, sheen: 0.95, wash: if s.dark { 0.010 } else { 0.05 } })
+        shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: if s.dark { 0.34 } else { 0.16 } }
+}
+
+priv fn lay(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, st: ui.Style) {
+    if w <= 0.0 || h <= 0.0 { return }
+    put(mut v, key, 0, x, y, w, h, st) { mut _ => }
+}
+
+/// How wide what names the page is, and the row of buttons beside it. As `draw_head` lays them.
+priv fn head_parts(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) -> (f32, f32) {
+    let .Some(c) = a.store.channels.get_cloned(a.open) else { return (0.0, 0.0) }
+    let threads = c.kind is .Text | .News
+    let phone = c.kind is .Dm | .Group && !a.store.bot && !a.in_call(c.id)
+    let away = a.prefs.folded && !(a.call.state is .Off) && a.call.channel != a.open
+    let n: f32 = if c.kind is .Dm | .Forum { 0.0 } else { 1.0 }
+    if !a.is_forum() { n += 1.0; if !a.store.bot { n += 1.0 }; if threads { n += 1.0 }; if phone { n += 1.0 }; if away { n += 1.0 } }
+    let one = c.kind is .Dm && c.people.len() > 0
+    let x: f32 = if one { 52.0 } else { 50.0 }
+    let tools: f32 = (if a.is_forum() { 60.0 } else if threads { 188.0 } else { 150.0 }) + if phone { 38.0 } else { 0.0 } + if away { 38.0 } else { 0.0 }
+    let name = cut(mut v, s.head(a.store.title(a.open)), s.head_size(26.0), FACE_TALL, w - x - tools)
+    let nw = width_of(mut v, name, s.head_size(26.0), FACE_TALL)
+    let topic = if one { a.store.presence(c.people[0]).doing.clone() } else { flat_text(a.store, c.guild, c.topic) }
+    let room = w - x - nw - std.num.max(tools, a.people_w()) - 40.0
+    let far = x + nw + 14.0
+    if topic != "" && room > 80.0 { let t = cut(mut v, topic, 13.0, 0, room); far = x + nw + 26.0 + width_of(mut v, t, 13.0, 0) + 16.0 }
+    (far - 6.0, if n > 0.0 { n * 38.0 + 6.0 } else { 0.0 })
+}
+
+/// All panes of the window but those that float over everything, one after the other: what is behind them is then only
+/// looked at once.
+pub fn draw_panes(a: App, s: Skin, mut v: ui.View<Msg>) {
+    let x = a.main_x()
+    let paged = a.store.ready && a.open != 0
+    let w = a.main_w()
+    if paged {
+        // Towards the edges what goes by is lost in a haze.
+        let near = fade(s.ground, if s.dark { 0.3 } else { 0.22 })
+        put(mut v, "hazetop", 0, 0.0, 0.0, a.w, HEAD + 26.0, ui.Style { gradient: .Some(ui.Gradient { from: near, to: fade(near, 0.0), vertical: true }), frost: 1.0, blocks_input: false }) { mut _ => }
+        if !a.is_forum() { put(mut v, "hazelow", 0, 0.0, a.h - 74.0, a.w, 74.0, ui.Style { gradient: .Some(ui.Gradient { from: fade(near, 0.0), to: near, vertical: true }), frost: 1.0, blocks_input: false }) { mut _ => } }
+    }
+    lay(mut v, "railpane", 6.0, RIM, 60.0, a.h - RIM * 2.0, pane(s, 30.0, 0.0))
+    if !a.prefs.folded { lay(mut v, "sidepane", RAIL + 2.0, RIM, a.side_w() - 1.0, a.h - RIM * 2.0, pane(s, 26.0, 0.0)) }
+    if !paged { return }
+    let (name, tools) = head_parts(a, s, mut v, w)
+    lay(mut v, "namepane", x + 6.0, 12.0, name, 44.0, pane(s, 22.0, 0.0))
+    lay(mut v, "toolpane", x + w - tools, 12.0, tools, 44.0, pane(s, 22.0, 0.0))
+    if a.panel_now() is .None {} else { let pw = a.panel_w(); lay(mut v, "listpane", x + w - pw + 6.0, HEAD + 12.0, pw - 6.0, a.h - HEAD - 20.0, pane(s, 26.0, 0.0)) }
+    if a.store.can_send(a.open) && !(a.stage_big && a.stage_h > 0.0) {
+        let high = a.box_h + a.compose_more()
+        lay(mut v, "boxpane", x + a.box_x(), 8.0 + a.log_top() + a.log_h, a.log_w - a.box_x() * 2.0, high, pane(s, std.num.min(high * 0.5, 24.0), 0.0))
+    }
+}
+
+/// How far the messages reach under what is above them, and under what is below.
+pub fn App.under_head(a: App) -> f32 { if a.glassy() && a.stage_h == 0.0 { HEAD + 8.0 } else { 0.0 } }
+pub fn App.under_box(a: App) -> f32 { if a.glassy() { std.num.max(a.h - 8.0 - a.log_top() - a.log_h, 0.0) } else { 0.0 } }
+
+// ---- the bar for the picture ----
+
+/// What the mouse does to the bar. It is held from when it is pressed until it is let go.
+pub fn wall_reply(held: bool, w: f32, move ev: ui.InputEvent) -> ui.Reply<Msg> {
+    let to = (ui.clamp01((ev.x - 9.0) / (w - 18.0)) * 100.0 + 0.5).to_u64()
+    match ev.kind {
+        .Down { button, .. } => if button is .Left { .Send(.Wall { to, what: .Down }) } else { .Pass }
+        .Move => if held { .Send(.Wall { to, what: .Move }) } else { .Pass }
+        .Up { .. } | .Cancel => if held { .Send(.Wall { to, what: .Up }) } else { .Pass }
+        _ => .Pass
+    }
+}
+
+/// How much of the picture is seen, `w` wide with what it is called. At its left end there is one colour only.
+pub fn draw_wall_bar(a: App, s: Skin, mut v: ui.View<Msg>, x: f32, y: f32, w: f32) {
+    icon(mut v, "wall", 0, .Eye, x + 6.0, y + 10.0, 19.0, s.iris)
+    say(mut v, "Wallpaper", x + 34.0, y + 9.0, 110.0, 21.0, Pen { size: 13.5, face: ui.FACE_BOLD, color: s.text })
+    say(mut v, "${a.prefs.wall} %", x + w - 48.0, y + 9.0, 44.0, 21.0, Pen { size: 12.5, color: s.dim })
+    let left = x + 150.0
+    let long = w - 150.0 - 60.0
+    let held = a.fading
+    put_in(mut v, "wallbar", 0, left, y, long, 40.0, ui.Style { cursor: .Some(.Pointer) }, { move ev => wall_reply(held, long, move ev) }) { mut v =>
+        let at = 9.0 + (long - 18.0) * a.prefs.wall.to_f32() / 100.0
+        plate(mut v, 9.0, 18.0, long - 18.0, 4.0, 2.0, s.fade(s.text, 0.18))
+        plate(mut v, 9.0, 18.0, std.num.max(at - 9.0, 0.0), 4.0, 2.0, s.iris)
+        let r: f32 = if held { 9.0 } else { 7.5 }
+        plate(mut v, at - r, 20.0 - r, r * 2.0, r * 2.0, r, if s.dark { s.text } else { s.iris })
+    }
+}

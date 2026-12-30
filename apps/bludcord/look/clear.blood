@@ -13,7 +13,7 @@ pub fn is_round(look: u8) -> bool { look_in(look) != BLOODY }
 
 /// The size of what is said there, and of what is being written.
 pub const CLEAR_BODY: f32 = 15.0
-pub fn body_in(look: u8) -> f32 { match look { CLEAR => CLEAR_BODY, VEIN => VEIN_BODY, _ => BODY } }
+pub fn body_in(look: u8) -> f32 { match look { CLEAR => CLEAR_BODY, VEIN => VEIN_BODY, GLASS => GLASS_BODY, _ => BODY } }
 
 pub fn clear_face(face: u8) -> u8 {
     match face { 0 | ui.FACE_LIGHT => 31, 1 => 32, 2 => 33, 3 | FACE_TALL => 34, FACE_ITALIC => 35, FACE_BOLD_ITALIC => 36, ui.FACE_MONO | ui.FACE_TABULAR_MONO => 23, _ => face }

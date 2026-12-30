@@ -239,7 +239,7 @@ pub fn draw_call_card(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = a.side_w() - 12.0
     let e = a.prefs.ears
     let top = a.h - (if s.office { 0.0 } else { 62.0 }) - 6.0 - CARD
-    put(mut v, "callcard", 0, RAIL + 4.0, top, w, CARD, ui.Style { radius: 14.0, bg: .Some(s.ground) }) { mut v =>
+    put(mut v, "callcard", 0, RAIL + 4.0, top, w, CARD, ui.Style { radius: 14.0, bg: .Some(if s.glass { s.card } else { s.ground }) }) { mut v =>
         let (line, color) = match a.call.state { .Up => ("In the call", s.foam), .Again => ("Trying again…", s.gold), _ => ("Joining…", s.gold) }
         tap(mut v, "to", 0, 5.0, 5.0, w - 54.0, 40.0, soft(s, 10.0), .InCall(.Goto)) { mut v =>
             icon(mut v, "i", 0, .Live, 8.0, 10.0, 20.0, color)
