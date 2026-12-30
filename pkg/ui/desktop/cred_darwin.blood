@@ -18,7 +18,7 @@ priv const CRED_ERR_FAILED: i32 = -6i32
 /// Low-level Darwin Keychain C ABI bindings backing `CredentialHost.Live`.
 /// `@target(os: "macos")` covers every Darwin target (`os_tag() == 1`: macOS, iOS, simulators, Catalyst).
 @target(os: "macos")
-pub extern service KeychainSys {
+pub shareable extern service KeychainSys {
     priv fn cred_get(
         svc: [u8],
         acct: [u8],

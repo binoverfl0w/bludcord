@@ -55,7 +55,7 @@ pub fn validate_credential_secret(secret: [u8]) fails { CredentialError } {
 
 /// Capability-gated host service for storing and retrieving secret credentials by
 /// `(service_name, account)` pair.
-pub service CredentialHost {
+pub shareable service CredentialHost {
     /// Retrieves the stored secret bytes for `(service_name, account)`, or fails with `NotFound`.
     fn get(service_name: str, account: str) -> Vec<u8> fails { CredentialError }
     /// Stores or replaces the secret bytes for `(service_name, account)`.
