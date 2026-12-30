@@ -4,7 +4,7 @@ namespace bludcord
 
 /// Waits for someone to want in, and lets them in the way they asked for.
 pub fn door_worker(site: Site, home: Home, knocks: std.sync.Channel<Knock>, news: std.sync.Channel<News>) needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, std.sys.Fs, desk.Native,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, http.Client, std.sys.Fs, desk.Native,
 } {
     loop {
         let want = knocks.recv() catch { _ => return }
@@ -32,7 +32,7 @@ enum Visit { Done, Left, Late, Failed(str) }
 const NO_ANSWER: str = "Discord did not answer. Try again in a moment."
 
 priv fn invite(site: Site, face: Face, knocks: std.sync.Channel<Knock>, news: std.sync.Channel<News>) -> Visit needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, desk.Native,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, http.Client, desk.Native,
 } {
     let .Some(key) = new_key() else { return .Failed("No key could be made") }
     let config = http.WsDialConfig { allow_insecure: site.near, allow_private_ips: site.near }
@@ -55,7 +55,7 @@ priv fn invite(site: Site, face: Face, knocks: std.sync.Channel<Knock>, news: st
 priv fn ran_out(how: http.WsClosed) -> bool { how is .Clean(.Status { code: 4003, .. }) }
 
 priv fn await_phone(key: Rsa, mut c: http.WsConn, knocks: std.sync.Channel<Knock>, news: std.sync.Channel<News>, mut ticket: str) -> Visit needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, desk.Native,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, desk.Native, tls.Tls,
 } {
     let every: u64 = 0
     let next: u64 = 0

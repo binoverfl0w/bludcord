@@ -2,7 +2,4 @@
 Package {
     name: "ui.doc"
     caps: []
-    batches: [
-        Batch { name: "ui.doc", include: ["pkg/ui/doc/*.blood"] }
-    ]
 }

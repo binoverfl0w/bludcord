@@ -2,11 +2,17 @@
 
 What people who use bludcord will notice, newest first.
 
-## Not released yet
+## 0.3.1
 
 - A GIF of the search moves while the mouse is on it, and so does a sticker. The search has begun to send its GIFs as moving
   WebP pictures, of which bludcord only showed the first frame.
 - Pictures you attach are seen above the box before they are sent, photos the right way up.
+- On Linux the window follows the mouse while you drag its edge. On a fast screen, or beside a running game, it could stand
+  still until the mouse did and be called “not responding”. A picture that could not be shown is drawn again at once.
+- On Linux Ctrl+V, Ctrl+C and the others work with keyboards that write other letters, like Cyrillic or Greek, and pasting
+  waits longer for programs that are slow to hand over what was copied.
+- A notch of the mouse wheel goes as far as in other programs, five times as far as before on Linux, and the lists beside the
+  chat glide there as the chat does.
 
 ## 0.3.0
 

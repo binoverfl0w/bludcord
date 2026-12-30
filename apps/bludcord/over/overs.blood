@@ -368,7 +368,7 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
         let step = if h < 456.0 { 49.0 } else { 56.0 }
         for i in 0..6 {
             let (ic, label, note, lit, n) = rows[i]
-            let t = ui.clamp01(v.spring("flag$i", if lit { 1.0 } else { 0.0 }, ui.motion.SETTLE))
+            let t = ui.clamp01(v.spring("flag$i", if lit { 1.0 } else { 0.0 }, motion.SETTLE))
             tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), 168.0 - (56.0 - step) + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), if n == 3 { .Do(.Fill(.Letters)) } else { .Flag { n } }) { mut v =>
                 let note = if n == 3 { a.letters_said() } else { note }
                 plate(mut v, 0.0, step - 5.0, half, 1.0, 0.0, s.line)

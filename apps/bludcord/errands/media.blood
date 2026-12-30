@@ -250,7 +250,7 @@ priv fn frames_of(data: [u8], caps: image.Caps, w: u32, h: u32, cover: bool, mos
         if n > 0 && film.waits[n - 1] < least { film.waits[n - 1] += wait; continue }
         if more { continue }
         if n >= most { more = true; continue }
-        match move sized(r.frame, w, h, cover) { .Some(p) => film.frames.push(move p), .None => return .None }
+        match move sized(r.frame(), w, h, cover) { .Some(p) => film.frames.push(move p), .None => return .None }
         film.waits.push(wait)
     }
     if film.frames.len() == 0 { .None } else { .Some((film, if more { span } else { 0 })) }

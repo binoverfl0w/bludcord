@@ -85,7 +85,7 @@ pub fn draw_keys(a: App, mut v: ui.View<Msg>) {
 
 /// A list that scrolls: `x`, `y` in the open stack, its contents painted `up` points higher.
 pub fn wheel(pane: Pane, move ev: ui.InputEvent) -> ui.Reply<Msg> {
-    match ev.kind { .Wheel { dy, .. } => if pane is .Log { .Send(.Log(move ev)) } else { .Send(.Slide { pane, by: dy }) }, _ => .Pass }
+    match ev.kind { .Wheel { dy, precise, .. } => if pane is .Log { .Send(.Log(move ev)) } else { .Send(.Slide { pane, by: dy, at_once: precise }) }, _ => .Pass }
 }
 
 /// The inside of a list that scrolls, `room` high: what `body` lays stands where it would if nothing
@@ -196,7 +196,7 @@ pub fn seconds(t: ui.Time) -> f32 { ((t.ns / 1_000_000) % 3_600_000).to_f32() / 
 /// The mark at the window's edge: a dot for news, longer under the mouse, long where one is.
 priv fn pip(s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, here: bool, over: bool, news: bool) {
     let want: f32 = if here { 34.0 } else if over { 18.0 } else if news { 8.0 } else { 0.0 }
-    let h = v.spring("pip$n", want, ui.motion.SWIFT)
+    let h = v.spring("pip$n", want, motion.SWIFT)
     if h > 1.0 { plate(mut v, 0.0, y + 23.0 - h * 0.5, 4.0, h, 2.0, if here { s.love } else { s.text }) }
 }
 

@@ -157,9 +157,10 @@ On a Mac it is Cmd instead of Ctrl.
     ./build.sh            # makes build/bludcord and what belongs beside it
     ./build.sh --install  # and, on Linux, links it into ~/.local/bin and adds it to the menu
 
-It takes Blood 0.0.19 and `clang` 19 or newer (`BLOOD_CC=clang-20` where it has a number); on Linux also the headers of
-Wayland, xkbcommon, xcb, FreeType, HarfBuzz and fontconfig. At run time a browser signs you in. On Linux `zenity` chooses
-files, `wl-paste` pastes pictures and `wl-copy` (`xclip` under X11) copies them, `notify-send` notifies.
+It takes Blood 0.0.28 (any `blood` that is installed offers to get it) and `clang` 19 or newer (`BLOOD_CC=clang-20`
+where it has a number); on Linux also the headers of Wayland, xkbcommon, xcb, FreeType, HarfBuzz and fontconfig. At run
+time a browser signs you in. On Linux `zenity` chooses files, `wl-paste` pastes pictures and `wl-copy` (`xclip` under
+X11) copies them, `notify-send` notifies.
 
 `bludcord-av` needs a C++20 compiler and the headers of opus, libpulse, PipeWire, FFmpeg, libsodium, OpenSSL, libcurl (with
 WebSockets), libsystemd, webrtc-audio-processing and rnnoise. `build.sh` fetches Discord's own
@@ -171,8 +172,7 @@ and does everything but calls, films and voice messages. Sharing a screen goes t
 fetches (checking its sum) and builds with `meson` and `ninja`. It is started for one sticker and gone 0.02 seconds later,
 so what comes from the network is not read inside bludcord. Without it those stickers stay blank.
 
-There is no Blood for Windows yet. Linux writes LLVM's code for it, and `tools/release/windows.py` compiles and links that on
-Windows.
+For Windows, Linux writes LLVM's code, and `tools/release/windows.py` compiles and links that on Windows.
 
 ### Releases
 
@@ -192,7 +192,7 @@ The Linux build is made on Ubuntu 24.04 with everything linked in that a desktop
 |---|---|
 | `apps/bludcord/` | the program: Discord's data (`discord`), signing in (`door`), what is fetched and sent (`errands`), what it knows (`state`), the window (`pages`, `over`, `talk`, `text`, `look`), the drop and the blood (`blood`), the made-up account (`demo`) |
 | `pkg/desk/` | what the desktop does for it, on each system: other programs, notifications, files, secrets, emoji |
-| `pkg/ui`, `pkg/http` | changed copies of Blood's packages; [pkg/README.md](pkg/README.md) says why |
+| `pkg/ui` | a changed copy of Blood's package; [pkg/README.md](pkg/README.md) says why |
 | `helpers/` | `bludcord-av` and `bludcord-sticker` |
 | `assets/` | letters and the icon |
 | `tools/` | tests, the made-up Discord, and what makes a release |

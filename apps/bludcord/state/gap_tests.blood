@@ -72,7 +72,7 @@ priv fn turned() -> ui.InputEvent { ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 
 
 test "the wheel over anything with a menu turns the list that holds it" {
     let a = caller()
-    assert menu_reply(a, .Side2, .User(2), turned()) is .Send(m) && m is .Slide { pane, by } && pane == .Side2 && by == 30.0
+    assert menu_reply(a, .Side2, .User(2), turned()) is .Send(m) && m is .Slide { pane, by, .. } && pane == .Side2 && by == 30.0
     assert menu_reply(a, .Rail, .Add, turned()) is .Send(m) && m is .Slide { pane, .. } && pane == .Rail
     // The people of a call are above the messages.
     assert menu_reply(a, .Log, .User(2), turned()) is .Send(m) && m is .Log(_)

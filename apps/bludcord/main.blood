@@ -12,7 +12,7 @@ BLUDCORD_TOKEN in the environment is used instead when it is set; a bot's starts
 priv fn tell_out(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(text) catch { _ => {} } }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, ui.WindowHost, ui.FileDrops, ui.desktop.DesktopSys, ui.desktop.KeychainSys, ui.desktop.Host.Live, ui.desktop.CredentialHost.Live, desk.Native, desk.Desk.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited, ui.WindowHost, ui.FileDrops, ui.desktop.DesktopSys, ui.desktop.KeychainSys, ui.desktop.Host.Live, ui.desktop.CredentialHost.Live, desk.Native, desk.Desk.Live } {
         let demo = false
         let script = ""
         let args = std.os.args()
