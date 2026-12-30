@@ -62,6 +62,8 @@ pub struct Store {
     pub logs: Map<u64, Log> = Map.new()
     pub typing: Vec<Typist> = []
     pub roll: Roll = Roll {}
+    /// Who is in the threads that were looked at.
+    pub crowds: Map<u64, Vec<u64>> = Map.new()
     /// Counts changes to servers, their roles and channels, which any layout may show.
     pub epoch: u64 = 0
     /// People whose name, colour or picture changed since the messages were last marked for it.
@@ -207,7 +209,9 @@ priv fn Store.put_channel(mut s: Store, c: Channel) {
         s.inside.with_value_mut(at) { mut ids => if !ids.contains(c.id) { ids.push(c.id) } }
     }
     let last = if s.channels.get_view(c.id) is .Some(old) { std.num.max(old.last, c.last) } else { c.last }
-    s.channels.insert(c.id, Channel { last, ..c.clone() })
+    // Changes to a thread do not say again that the user is in it.
+    let joined = c.joined || if s.channels.get_view(c.id) is .Some(old) { old.joined } else { false }
+    s.channels.insert(c.id, Channel { last, joined, ..c.clone() })
 }
 
 priv fn Store.drop_channel(mut s: Store, id: u64) {
@@ -216,6 +220,7 @@ priv fn Store.drop_channel(mut s: Store, id: u64) {
     if guild == 0 { s.direct.retain { d => d != id } } else { let _ = s.inside.modify(guild) { mut ids => drop_id(mut ids, id) } }
     let _ = s.channels.remove(id)
     let _ = s.logs.remove(id)
+    let _ = s.crowds.remove(id)
 }
 
 /// One line of the channel list.
@@ -237,6 +242,11 @@ pub fn Store.sorted(s: Store, move ids: Vec<u64>) -> Vec<u64> {
     [k.2 for k in keyed]
 }
 
+/// Whether a channel is the user's to follow. Of threads those they are in or were addressed in; a bot has no such choice.
+pub fn Store.follows(s: Store, id: u64) -> bool {
+    if s.channels.get_view(id) is .Some(c) { !(c.kind is .Thread) || c.joined || s.bot || s.pings(id) > 0 } else { false }
+}
+
 /// The server's channels that may be seen, under their categories. A shut category still shows
 /// what is unread in it, and the open channel.
 pub fn Store.lines(s: Store, guild: u64, shut: Vec<u64>, open: u64) -> Vec<Line> {
@@ -252,7 +262,7 @@ pub fn Store.lines(s: Store, guild: u64, shut: Vec<u64>, open: u64) -> Vec<Line>
         if c.kind is .Category { groups.push(id); continue }
         if c.kind is .Other || !s.can(id, VIEW) { continue }
         if c.kind is .Thread {
-            if !c.archived { threads.push_entry(c.parent, id) }
+            if !c.archived && (id == open || s.follows(id)) { threads.push_entry(c.parent, id) }
         } else if c.parent == 0 || !s.channels.contains(c.parent) { loose.push(id) } else { under.push_entry(c.parent, id) }
     }
     for id in s.sorted(move loose) { s.add_lines(mut out, id, threads, false, open) }
@@ -317,7 +327,7 @@ pub fn Store.guild_news(s: Store, guild: u64) -> (bool, u64) {
         if n == 0 && (hushed || any) { continue }
         if !s.can(id, VIEW) { continue }
         pings += n
-        if !hushed && s.unread(id) { any = true }
+        if !hushed && s.follows(id) && s.unread(id) { any = true }
     }
     (any || pings > 0, pings)
 }
@@ -624,6 +634,7 @@ priv fn Store.begin(mut s: Store, b: Start) {
     // Loaded messages may have gaps now; they are asked for again when shown.
     s.logs.for_each_mut { _, mut l => l.tail = false; l.busy = false }
     s.roll = Roll {}
+    s.crowds.clear()
     s.me = b.me.clone()
     s.nitro = std.num.min(b.nitro, 9).to_u8()
     s.bot = bot
@@ -732,7 +743,16 @@ pub fn Store.apply(mut s: Store, e: Event, now: i64) -> Vec<Effect> {
         .Emojis { guild, emojis, bound } => { s.guilds.modify(guild) { mut g => g.emojis = emojis.clone(); g.bound = [(b.0, b.1.clone()) for b in bound] } }
         .Stickers { guild, stickers } => { s.guilds.modify(guild) { mut g => g.stickers = stickers.clone() } }
         .Folders(all) => s.sort_rail(all)
-        .InThread { channel, on } => { s.channels.modify(channel) { mut c => c.joined = on } }
+        .InThread { channel, on } => s.crowd_moved(channel, if on { [s.me.id] } else { [] }, if on { [] } else { [s.me.id] })
+        .Threads { threads } => { for t in threads { s.put_channel(t) }; s.epoch += 1 }
+        .Crowd { guild, thread, who, members, people, seen } => {
+            s.learn_people(guild, members, people, seen)
+            s.crowds.insert(thread, who.clone())
+        }
+        .CrowdMoved { guild, thread, came, gone, members, people, seen } => {
+            s.learn_people(guild, members, people, seen)
+            s.crowd_moved(thread, came, gone)
+        }
         // For the window, not for what is kept.
         .Answered { .. } | .Modal(_) | .Offers { .. } | .CallAt { .. } | .Seated { .. } | .Stream { .. } | .StreamAt { .. } | .StreamGone { .. } | .Played { .. } => {}
         .RoleSet { guild, role } => {
@@ -779,14 +799,10 @@ pub fn Store.apply(mut s: Store, e: Event, now: i64) -> Vec<Effect> {
         .MemberSet { guild, member, person } => { if person is .Some(u) { s.meet(u) }; s.join(guild, member) }
         .MemberGone { guild, user } => { s.members.modify(guild) { mut all => let _ = all.remove(user) }; s.rename(user) }
         .Members { guild, members, people, seen } => {
-            for u in people { s.meet(u) }
-            for m in members { s.join(guild, m) }
-            for (user, p) in seen { s.seen.insert(user, p.clone()) }
+            s.learn_people(guild, members, people, seen)
         }
         .Seats { guild, list, online, total, moves, members, people, seen } => {
-            for u in people { s.meet(u) }
-            for m in members { s.join(guild, m) }
-            for (user, p) in seen { s.seen.insert(user, p.clone()) }
+            s.learn_people(guild, members, people, seen)
             // Discord may still tell of the server that was open before.
             if s.roll.guild != 0 && s.roll.guild != guild { return [] }
             // Another list has begun only when its people come with it.
@@ -824,6 +840,22 @@ pub fn Store.apply(mut s: Store, e: Event, now: i64) -> Vec<Effect> {
         .Me { user, nitro } => { let was = s.me.tag.clone(); s.me = user.clone(); if !user.tag.told { s.me.tag = was }; s.rename(user.id); if nitro is .Some(k) { s.nitro = std.num.min(k, 9).to_u8() }; s.epoch += 1 }
     }
     []
+}
+
+priv fn Store.learn_people(mut s: Store, guild: u64, members: Vec<Member>, people: Vec<User>, seen: Vec<(u64, Presence)>) {
+    for u in people { s.meet(u) }
+    for m in members { s.join(guild, m) }
+    for (user, p) in seen { s.seen.insert(user, p.clone()) }
+}
+
+/// Some came to a thread and some left it, the user perhaps among them.
+priv fn Store.crowd_moved(mut s: Store, thread: u64, came: Vec<u64>, gone: Vec<u64>) {
+    let me = s.me.id
+    if came.contains(me) || gone.contains(me) { let on = came.contains(me); let _ = s.channels.modify(thread) { mut c => c.joined = on } }
+    let _ = s.crowds.modify(thread) { mut all =>
+        all.retain { u => !gone.contains(u) && !came.contains(u) }
+        for u in came { all.push(u) }
+    }
 }
 
 pub fn Store.vote(mut s: Store, channel: u64, message: u64, answer: u64, mine: bool, add: bool) {
@@ -888,11 +920,31 @@ priv fn Roll.shuffle(mut r: Roll, m: Shuffle) {
     }
 }
 
-/// A member list made here, for bots, whom Discord sends none: each raised role's people, then
-/// everyone else who is online, then the rest.
+/// Those who are in a thread. Where Discord does not tell, as of one that is put away, those who wrote what is loaded of it.
+priv fn Store.crowd(s: Store, thread: u64) -> Vec<u64> {
+    if s.crowds.get_cloned(thread) is .Some(all) { if all.len() > 0 { return all } }
+    let out: Vec<u64> = []
+    if s.logs.get_view(thread) is .Some(l) { for m in l.msgs { if !m.webhook && !out.contains(m.author.id) { out.push(m.author.id) } } }
+    out
+}
+
+/// The list beside a thread: only those who are in it.
+pub fn Store.thread_roll(s: Store, guild: u64, thread: u64, most: u64) -> Roll {
+    let who: Map<u64, Member> = Map.new()
+    for u in s.crowd(thread) { let one = Member { user: u }; if s.member(guild, u) is .Some(m) { one = m.to_owned() }; who.insert(u, one) }
+    s.roll_of(guild, who, who.len(), most)
+}
+
+/// A member list made here, for bots, whom Discord sends none.
 pub fn Store.own_roll(s: Store, guild: u64, most: u64) -> Roll {
     let .Some(g) = s.guilds.get_view(guild) else { return Roll {} }
     let .Some(all) = s.members.get_view(guild) else { return Roll { guild } }
+    s.roll_of(guild, all, std.num.max(g.members, all.len()), most)
+}
+
+/// Each raised role's people, then everyone else who is online, then the rest.
+priv fn Store.roll_of(s: Store, guild: u64, all: Map<u64, Member>, total: u64, most: u64) -> Roll {
+    let .Some(g) = s.guilds.get_view(guild) else { return Roll {} }
     let raised: Vec<Role> = [r.clone() for r in g.roles if r.hoist]
     raised.sort_by_key { r => -r.position }
     let groups: Vec<Vec<(str, u64)>> = [[] for _ in 0..(raised.len() + 2)]
@@ -902,7 +954,7 @@ pub fn Store.own_roll(s: Store, guild: u64, most: u64) -> Roll {
         if here { for i in 0..raised.len() { if m.roles.contains(raised[i].id) { at = i; break } } }
         groups[at].push((std.text.lower(s.name_in(guild, id)), id))
     }
-    let out = Roll { guild, total: std.num.max(g.members, all.len()) }
+    let out = Roll { guild, total }
     for i in 0..groups.len() {
         let count = groups[i].len()
         if count == 0 { continue }

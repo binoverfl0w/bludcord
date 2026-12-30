@@ -50,8 +50,8 @@ pub fn demo_start(now: i64) -> Event {
             Channel { topic: "What is on the bench this week. Pictures welcome.", last, ..room(SHIP, GARAGE, .Text, "show-and-tell", 1, 8_000_010) }
             Channel { last, ..room(8_000_003, GARAGE, .Text, "schematics", 2, 8_000_010) }
             room(8_000_004, GARAGE, .Text, "parts-swap", 3, 8_000_010)
-            Channel { count: 12, ..room(8_000_030, GARAGE, .Thread, "oscillator drift", 0, 8_000_003) }
-            room(8_000_005, GARAGE, .Forum, "help", 4, 8_000_010)
+            Channel { count: 12, joined: true, owner: u[2].id, ..room(8_000_030, GARAGE, .Thread, "oscillator drift", 0, 8_000_003) }
+            Channel { tags: [Label { id: 8_000_101, name: "Broken", emoji: Emoji { name: "🔥" } }, Label { id: 8_000_102, name: "Cases" }, Label { id: 8_000_103, name: "Rules" }, Label { id: 8_000_104, name: "Finished", emoji: Emoji { name: "🎉" } }], ..room(8_000_005, GARAGE, .Forum, "help", 4, 8_000_010) }
             room(8_000_011, GARAGE, .Category, "Hangout", 2, 0)
             Channel { last, ..room(8_000_006, GARAGE, .Text, "off-topic", 1, 8_000_011) }
             room(8_000_007, GARAGE, .Text, "🎧・music", 2, 8_000_011)
@@ -115,6 +115,12 @@ pub fn demo_seats() -> Event {
     let u = demo_people()
     let seats: Vec<Seat> = [.Head { role: 501, count: 2 }, .One { user: u[1].id }, .One { user: u[2].id }, .Head { role: 502, count: 4 }, .One { user: u[3].id }, .One { user: u[4].id }, .One { user: u[5].id }, .One { user: u[0].id }, .Head { role: 0, count: 2 }, .One { user: u[8].id }, .One { user: u[6].id }, .Head { role: 1, count: 4 }, .One { user: u[7].id }, .One { user: u[9].id }, .One { user: u[10].id }, .One { user: u[11].id }]
     .Seats { guild: GARAGE, list: "everyone", online: 8, total: 248, moves: [.Sync { from: 0, to: 99, seats }], members: [], people: [], seen: [] }
+}
+
+/// Who is in the thread there is.
+pub fn demo_crowd() -> Event {
+    let u = demo_people()
+    .Crowd { guild: GARAGE, thread: 8_000_030, who: [u[0].id, u[2].id, u[4].id, u[7].id], members: [], people: [], seen: [] }
 }
 
 /// Words for the channel's older days, so that scrolling has something to go through.
@@ -260,24 +266,49 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
         }
         .Pins { channel } => { let all = demo_page(channel, 0, now); [.Reply(.Pins { channel, messages: [Message { pinned: true, ..all[0].clone() }] })] }
         .Find { turn } => { let all = demo_page(SHIP, 0, now); [.Reply(.Found { turn, messages: [all[1].clone(), all[2].clone(), all[4].clone()], total: 3 })] }
-        .Threads { channel } => {
+        .Threads { channel, from, old } => {
+            if old || from > 0 { return [.Reply(.Threads { channel, from, old, threads: [], firsts: [] })] }
             let u = demo_people()
-            let names: [str; 3] = ["Filter oscillates on its own", "Which soldering iron for a beginner?", "Panel lettering that lasts"]
+            let all: [(str, str, str, u64); 16] = [
+                ("Read this before you ask", "Say what you built, what you expected and what happens instead. A picture of the board helps more than anything.", "", 3)
+                ("Filter oscillates on its own", "As soon as I turn the resonance past two o'clock it whistles, with nothing plugged in. Swapped the op-amp, no change. The schematic is the one from last month's evening.", "walnut", 1)
+                ("Which soldering iron for a beginner?", "Something that heats up fast and does not cost more than the synth.", "", 0)
+                ("Panel lettering that lasts", "Water slide decals peel after a month. Has anyone tried engraving and filling with paint?", "tower", 2)
+                ("Spring reverb hums", "Moving the tank away from the transformer helps a little, turning it by a quarter helps more.", "", 1)
+                ("Voltage regulator gets hot", "It runs at 70 degrees with only two modules on it.", "", 1)
+                ("Knobs that fit a 6 mm shaft", "The ones from the last batch are too loose, and glue is not what I want.", "", 0)
+                ("My first oscillator 🎉", "It is out of tune and I love it.", "walnut", 4)
+                ("Clicks when the envelope starts", "Only with a short attack. The scope shows a step of about 200 mV right at the gate, long before the envelope itself moves.", "", 1)
+                ("Etching at home", "Which acid do you use, and where does it go afterwards?", "", 0)
+                ("Reading resistor colours", "Brown and red look the same to me under the lamp in the workshop.", "tower", 0)
+                ("Cheap scope, good enough?", "For audio alone.", "", 0)
+                ("Noise from the USB supply", "A battery makes it silent, so it is the supply.", "", 1)
+                ("Case from an old suitcase", "Walnut sides, brass corners and far too heavy for the train.", "walnut", 4)
+                ("Drum voice without a chip", "Two transistors, a coil and some patience.", "", 4)
+                ("Where to buy sliders", "The shop I used closed down.", "", 0)
+            ]
             let threads: Vec<Channel> = []
             let firsts: Vec<Message> = []
-            for i in 0..3 {
+            for i in 0..all.len() {
+                let (name, text, art, mark) = all[i]
                 let id = id_at(now - (i.to_i64() + 1) * 5 * 3_600_000)
-                threads.push(Channel { id, guild: GARAGE, kind: .Thread, name: names[i].clone(), parent: channel, owner: u[i + 3].id, count: 4 + i * 9, last: id })
-                firsts.push(Message { id, channel: id, guild: GARAGE, author: u[i + 3].clone(), text: TALK[i * 3].clone(), at: made_at(id) })
+                let who = u[1 + i % 9].clone()
+                let last = id_at(now - (i * i + 1).to_i64() * 11 * 60_000)
+                threads.push(Channel { id, guild: GARAGE, kind: .Thread, name: name.clone(), parent: channel, owner: who.id, count: 3 + i * 7 % 40, last, tagged: if mark == 0 { [] } else { [8_000_100 + mark] }, pinned: i == 0, locked: i == 0 })
+                firsts.push(Message { id, channel: id, guild: GARAGE, author: who, text: text.clone(), at: made_at(id), files: if art == "" { [] } else { [File { id: 1, name: "$art.png", w: 400, h: 400, mime: "image/png", url: "demo:$art" }] } })
             }
-            [.Reply(.Threads { channel, threads, firsts })]
+            [.Reply(.Threads { channel, from, old, threads, firsts })]
         }
         .Profile { user } => {
             let u = demo_people()
             for p in u { if p.id == user { return [.Reply(.Profile { user, person: p.clone(), people: [], profile: Profile { bio: "Builds small noisy boxes. Ask me about transformers.", pronouns: "they/them", guilds: [(GARAGE, ""), (TREES, "moss")], friends: [u[2].id, u[3].id] } })] } }
             []
         }
-        .Form { turn } => [.Reply(.Formed { turn, what: Formed { id: id_at(now), code: "m4d3up" } })]
+        .Form { turn } => if j.path.ends_with("/threads") {
+            let doc = std.json.Doc.parse(j.body) catch { _ => return [] }
+            let id = id_at(now)
+            [.Event(.ChannelSet { channel: Channel { id, guild: GARAGE, kind: .Thread, name: jstr(doc.root(), "name"), parent: num_in(j.path.split("/")[2]), owner: me.id, joined: true }, people: [] }), .Reply(.Formed { turn, what: Formed { id } })]
+        } else { [.Reply(.Formed { turn, what: Formed { id: id_at(now), code: "m4d3up" } })] }
         .Stock { turn, what } => {
             let doc = std.json.Doc.parse(demo_stock(what, now)) catch { _ => return [] }
             let people: Vec<User> = []
@@ -297,7 +328,7 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
             let from = (std.bytes.of_str(emoji.name)[std.bytes.of_str(emoji.name).len() - 1] % 5).to_u64()
             [.Reply(.Reactors { message, emoji: emoji.clone(), people: [u[1 + (from + i) % 8].clone() for i in 0..5] })]
         }
-        .Do(_) | .Fix { .. } | .Hush => []
+        .Do(_) | .Fix { .. } | .Hush | .Crowd { .. } => []
     }
 }
 
@@ -406,7 +437,18 @@ priv fn demo_stock(what: Stock, now: i64) -> str {
         .Reacted { .. } => "[${person_json(u[3])},${person_json(u[5])},${person_json(u[7])}]"
         .Voters { .. } => "{\"users\":[${person_json(u[2])},${person_json(u[4])}]}"
         .Audit { .. } => "{\"users\":[${person_json(u[1])},${person_json(u[4])}],\"audit_log_entries\":[{\"id\":\"${id_at(now - 3_600_000)}\",\"user_id\":\"${u[1].id}\",\"target_id\":\"${u[4].id}\",\"action_type\":24,\"changes\":[{\"key\":\"nick\",\"new_value\":\"Speaker person\"}]},{\"id\":\"${id_at(now - DAY)}\",\"user_id\":\"${u[1].id}\",\"target_id\":\"$SHIP\",\"action_type\":11,\"changes\":[],\"reason\":\"spring cleaning\"}]}"
-        .Threads { channel, .. } => "{\"threads\":[{\"id\":\"8000030\",\"type\":11,\"name\":\"oscillator drift\",\"parent_id\":\"$channel\",\"message_count\":12}]}"
+        .Threads { channel, old } => {
+            let names: [(str, u64, u64, i64); 6] = [("Spring tank or plate?", 3, 34, 1), ("Knob layout, third try", 1, 8, 5), ("Who brings the iron on Saturday", 5, 21, 26), ("Photos from the last evening", 8, 47, 50), ("That one capacitor again", 4, 3, 75), ("Front panel fonts", 6, 16, 130)]
+            let all: Vec<str> = []
+            let firsts: Vec<str> = []
+            for i in 0..names.len() {
+                let (name, who, count, ago) = names[i]
+                let id = id_at(now - ago * 3_600_000 - if old { 40 * DAY } else { 0 })
+                all.push("{\"id\":\"$id\",\"guild_id\":\"$GARAGE\",\"type\":11,\"name\":${quoted(name)},\"parent_id\":\"$channel\",\"owner_id\":\"${u[who].id}\",\"message_count\":$count,\"thread_metadata\":{\"archived\":$old}${if i == 1 { ",\"member\":{}" } else { "" }}}")
+                firsts.push("{\"author\":${person_json(u[who])}}")
+            }
+            "{\"threads\":[${std.text.join(all, ",")}],\"first_messages\":[${std.text.join(firsts, ",")}]}"
+        }
         .Sounds { .. } => "[{\"sound_id\":\"1\",\"name\":\"quack\",\"emoji_name\":\"🦆\"},{\"sound_id\":\"2\",\"name\":\"airhorn\",\"emoji_name\":\"🔊\"}]"
         _ => "[]"
     }

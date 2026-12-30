@@ -61,6 +61,8 @@ pub struct Slip {
     pub more: Vec<Item> = []
     /// What an event is, for the form that changes it.
     pub plan: Option<Plan> = .None
+    /// A thread, which may not be known here yet.
+    pub room: Option<Channel> = .None
     pub w: f32 = 0.0
     pub h: f32 = 0.0
 }
@@ -82,6 +84,9 @@ pub struct Shelf {
     pub least: u64 = 0
     pub yes: str = ""
     pub busy: bool = false
+    /// How many Discord has listed so far, and whether it has more.
+    pub from: u64 = 0
+    pub further: bool = false
     pub wrong: str = ""
     pub tiles: bool = false
     pub turn: u64 = 0
@@ -152,7 +157,12 @@ priv fn App.shelf_for(a: App, stock: Stock) -> Shelf {
         .Rooms { guild } => Shelf { title: "Channels", also: [Item { label: "New channel", icon: .Plus, deed: .Fill(.NewRoom { guild, parent: 0, group: false }) }, Item { label: "New category", icon: .Plus, deed: .Fill(.NewRoom { guild, parent: 0, group: true }) }, back_to(guild)] }
         .Access { channel } => Shelf { title: "Who may do what", note: "In #${a.store.title(channel)}, where it differs from their roles", also: [Item { label: "Someone else", icon: .Plus, deed: .List(.NewAccess { channel }) }] }
         .NewAccess { channel } => Shelf { title: "For whom?", also: [Item { label: "Back", icon: .Left, deed: .List(.Access { channel }) }] }
-        .Threads { channel, old } => Shelf { title: if old { "Put away" } else { "Threads" }, note: "In #${a.store.title(channel)}", also: [Item { label: "New thread", icon: .Plus, deed: .Fill(.Thread { channel, message: 0 }) }, Item { label: if old { "Open ones" } else { "Older ones" }, icon: .Thread, deed: .List(.Threads { channel, old: !old }) }] }
+        .Threads { channel, old } => {
+            let also: Vec<Item> = []
+            if a.store.may_thread(channel) { also.push(Item { label: "New thread", icon: .Plus, deed: .Fill(.Thread { channel, message: 0 }) }) }
+            also.push(Item { label: if old { "Open ones" } else { "Older ones" }, icon: .Thread, deed: .List(.Threads { channel, old: !old }) })
+            Shelf { title: if old { "Older threads" } else { "Threads" }, note: "In #${a.store.title(channel)}", hint: "Find a thread, open or not", also }
+        }
         .Reacted { channel, message, emoji } => {
             // The other reactions of the message are one click away.
             let also: Vec<Item> = []
@@ -185,6 +195,12 @@ priv fn App.members_said(a: App, guild: u64) -> str {
 
 /// Whether the user may do something in the whole server.
 pub fn Store.may(s: Store, guild: u64, bit: u64) -> bool { if s.guilds.get_view(guild) is .Some(g) { (base_perms(g, s.me.id) & bit) != 0 } else { false } }
+
+/// Whether the user may start a thread in a channel. In a forum that takes a post.
+pub fn Store.may_thread(s: Store, channel: u64) -> bool {
+    let .Some(c) = s.channels.get_view(channel) else { return false }
+    c.kind is .Text | .News && (s.can(channel, PUBLIC_THREADS) || c.kind is .Text && s.can(channel, PRIVATE_THREADS))
+}
 
 /// How high someone stands in a server; the owner above all.
 pub fn Store.rank(s: Store, guild: u64, user: u64) -> i64 {
@@ -484,6 +500,8 @@ priv fn App.move_slips(a: App, g: u64, user: u64) -> Vec<Slip> {
 /// Asks for what the shelf is to hold, where it is not at hand.
 pub fn App.ask_stock(mut a: App) {
     let s = a.shelf.stock.clone()
+    // What is typed now is looked for from the start, and what was asked before is of no use then.
+    if a.shelf.due != 0 && s is .Threads { .. } { a.shelf.from = 0; a.form_turn += 1; a.shelf.turn = a.form_turn }
     a.shelf.due = 0
     let q = encoded(std.text.trim(a.shelf.query))
     let paths: Vec<str> = match s {
@@ -491,7 +509,7 @@ pub fn App.ask_stock(mut a: App) {
         .Invites { guild } => ["/guilds/$guild/invites"]
         .Audit { guild } => ["/guilds/$guild/audit-logs?limit=100"]
         .Events { guild } => ["/guilds/$guild/scheduled-events?with_user_count=true"]
-        .Threads { channel, old } => [if a.store.bot { if old { "/channels/$channel/threads/archived/public?limit=100" } else { "/guilds/${a.store.home_of(channel)}/threads/active" } } else { "/channels/$channel/threads/search?archived=$old&sort_by=last_message_time&sort_order=desc&limit=25&tag_setting=match_some&offset=0" }]
+        .Threads { channel, old } => [if a.store.bot { if old { "/channels/$channel/threads/archived/public?limit=100" } else { "/guilds/${a.store.home_of(channel)}/threads/active" } } else { threads_path(channel, old, std.text.trim(a.shelf.query), a.shelf.from) }]
         .Reacted { channel, message, emoji } => ["/channels/$channel/messages/$message/reactions/${emoji_path(emoji)}?limit=100"]
         .Voters { channel, message, answer } => ["/channels/$channel/polls/$message/answers/$answer?limit=100"]
         .Gifs { .. } => if q == "" { ["/gifs/trending?provider=tenor&locale=en-US&media_format=tinygif"] } else { ["/gifs/search?q=$q&media_format=tinygif&provider=tenor&locale=en-US"] }
@@ -503,6 +521,12 @@ pub fn App.ask_stock(mut a: App) {
     }
     a.shelf.busy = paths.len() > 0
     for p in paths { a.wish(.Ask(Job { tag: .Stock { turn: a.shelf.turn, what: s.clone() }, path: p.clone() })) }
+}
+
+/// Asks for more threads when the end of those that are here comes near.
+pub fn App.shelf_on(mut a: App) {
+    if !(a.over is .Shelf) || a.shelf.busy || !a.shelf.further || a.shelf.due != 0 { return }
+    a.ask_stock()
 }
 
 /// What the tray has of stickers: those used last, this server's, what other servers lend,
@@ -552,7 +576,9 @@ pub fn App.stocked(mut a: App, turn: u64, what: Stock, slips: Vec<Slip>, people:
     if !(a.over is .Shelf) || a.shelf.turn != turn { return }
     a.shelf.busy = false
     if what is .Stickers { .. } { a.restock(); return }
-    let add = what is .Sounds { .. }
+    let paged = what is .Threads { .. } && !a.store.bot
+    let add = what is .Sounds { .. } || paged && a.shelf.from > 0
+    if paged { a.shelf.from += slips.len(); a.shelf.further = slips.len() >= THREAD_PAGE }
     if !add { a.shelf.rows.clear() }
     let sc = a.scene()
     for x in slips {
@@ -572,7 +598,18 @@ pub fn App.stocked(mut a: App, turn: u64, what: Stock, slips: Vec<Slip>, people:
                 }
                 if k.channel != 0 { k.note = "${a.store.title(k.channel)}${if k.note != "" { " · ${k.note}" } else { "" }}" }
             }
-            .Threads { channel, .. } => { if a.store.bot && k.color != channel.to_u32() && a.store.channels.get_view(k.channel) is .Some(c) { if c.parent != channel { continue } }; k.color = 0; k.more = a.thread_items(k.channel) }
+            .Threads { channel, old } => {
+                let .Some(c) = k.room.clone() else { continue }
+                if c.parent != channel { continue }
+                // Without it, it could not be opened.
+                let _ = a.store.apply(.ChannelSet { channel: c.clone(), people: [] }, a.now)
+                k.room = .None
+                let in_it = if a.store.channels.get_view(c.id) is .Some(x) { x.joined } else { false }
+                let by = if a.store.users.contains(c.owner) { "${a.store.name_in(c.guild, c.owner)} · " } else { "" }
+                if by != "" { k.user = c.owner }
+                k.note = "$by${if c.count == 1 { "1 message" } else { "${c.count} messages" }}${if in_it { " · you are in it" } else { "" }}${if c.archived && !old { " · put away" } else { "" }}"
+                k.more = a.thread_items(c.id)
+            }
             .Audit { .. } => { if k.channel != 0 { k.note = if a.store.channels.contains(k.channel) { "${k.note} #${a.store.title(k.channel)}" } else { k.note } } }
             .Sounds { channel } => k.deed = .Some(.Sound { channel, id: num_in(k.value), guild: if k.color != 0 { a.store.home_of(channel) } else { 0 } })
             .Reacted { .. } | .Voters { .. } => k.deed = .Some(.Card { user: k.user })
@@ -581,7 +618,9 @@ pub fn App.stocked(mut a: App, turn: u64, what: Stock, slips: Vec<Slip>, people:
         }
         a.shelf.rows.push(k)
     }
+    let at = a.shelf.at
     a.sift()
+    if add && at < a.shelf.view.len() { a.shelf.at = at }
 }
 
 pub fn App.thread_items(a: App, id: u64) -> Vec<Item> {
@@ -612,7 +651,10 @@ pub fn slips_of(what: Stock, n: std.json.DocNode, mut people: Vec<User>) -> Vec<
             let count = jnum(e, "user_count")
             out.push(Slip { label: jstr(e, "name"), value: "${jid(e, "id")}", icon: if live { .Live } else { .Clock }, color: if live { 0xEB6F92 } else { 0 }, channel: jid(e, "channel_id"), at: jtime(e, "scheduled_start_time"), plan: .Some(Plan { name: jstr(e, "name"), about: jstr(e, "description"), place: place.clone(), channel: jid(e, "channel_id"), from: jtime(e, "scheduled_start_time"), to: jtime(e, "scheduled_end_time") }), note: "$place${if count > 0 { "${if place != "" { " · " } else { "" }}$count interested" } else { "" }}" })
         }
-        .Threads { .. } => jeach(n, "threads") { t => { let c = channel_of(t, 0, mut people); out.push(Slip { label: c.name.clone(), icon: .Thread, channel: c.id, note: "${c.count} messages", at: made_at(std.num.max(c.last, c.id)), deed: .Some(.Enter { channel: c.id }) }) } }
+        .Threads { .. } => {
+            for m in ["first_messages", "most_recent_messages"] { jeach(n, m) { x => if jget(x, "author") is .Some(u) { people.push(user_of(u)) } } }
+            for c in threads_of(n, 0) { out.push(Slip { label: c.name.clone(), icon: .Thread, channel: c.id, at: made_at(std.num.max(c.last, c.id)), deed: .Some(.Enter { channel: c.id }), room: .Some(c.clone()) }) }
+        }
         .Reacted { .. } => each(n) { u => { let p = user_of(u); people.push(p.clone()); out.push(Slip { user: p.id }) } }
         .Voters { .. } => jeach(n, "users") { u => { let p = user_of(u); people.push(p.clone()); out.push(Slip { user: p.id }) } }
         .Audit { .. } => {
@@ -686,6 +728,7 @@ pub fn App.sift(mut a: App) {
     let want = std.text.lower(std.text.trim(a.shelf.query))
     // Discord has searched already, and by more than the names.
     if a.shelf.stock is .Gifs { .. } { want = "" }
+    if a.shelf.stock is .Threads { .. } && a.shelf.due == 0 && !a.store.bot { want = "" }
     let show: Vec<u64> = []
     let good: Vec<(u64, u64)> = []
     for i in 0..a.shelf.rows.len() {
@@ -771,8 +814,9 @@ pub fn App.seek_shelf(mut a: App, text: str) {
     if a.shelf.query == text { return }
     a.shelf.query = text.clone()
     a.slides[Pane.Shelf.ix()] = 0.0
-    a.sift()
     // Discord is asked once the typing pauses.
+    if a.shelf.stock is .Threads { .. } && !a.store.bot { a.shelf.due = a.now + 350 }
+    a.sift()
     if a.shelf.stock is .Gifs { .. } | .People { .. } | .NewAccess { .. } | .Holders { .. } { a.shelf.due = a.now + 350 }
 }
 

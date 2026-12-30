@@ -114,7 +114,7 @@ priv fn gather(a: App, mut n: Needs) {
         for id in a.store.typists(a.open, a.now) { n.text(a.store.name_in(a.guild(), id)) }
         if a.panel_now() is .People {
             y = -a.slides[Pane.Side2.ix()]
-            for s in a.store.roll.seats {
+            for s in a.seated() {
                 if y > -50.0 && y < a.h { match s { .One { user } => n.user(a, user), .Head { role, .. } => if a.store.guilds.get_view(a.guild()) is .Some(k) { if k.role(role) is .Some(r) { n.text(r.name) } }, .Gap => {} } }
                 y += seat_h(s)
             }
@@ -127,7 +127,20 @@ priv fn gather(a: App, mut n: Needs) {
         for h in a.hit_sheets { for w in h.words { if w.size > 0.0 { n.text(w.text) } } }
         n.text(shown_text(a.edit))
         for h in a.hints { if h.user != 0 { n.user(a, h.user) }; n.text(h.label); n.text(h.note) }
-        if a.is_forum() { for p in a.posts { n.user(a, p.who); n.text(p.first); n.text(a.store.title(p.channel)) } }
+        if a.is_forum() {
+            let (at, _, _) = a.posts_laid()
+            let up = a.slides[Pane.Forum.ix()]
+            for i in 0..a.posts.len() {
+                // Some more than are seen, so that scrolling finds them there.
+                if at[i].1 + TILE_H < up - 200.0 || at[i].1 > up + a.h + 200.0 { continue }
+                let p = a.posts[i].clone()
+                n.user(a, p.who)
+                n.text(p.first)
+                n.text(a.store.title(p.channel))
+                if a.post_pic(p) is .Some(pic) { n.pics.push(pic.clone()) }
+            }
+            if a.store.channels.get_view(a.open) is .Some(c) { for t in c.tags { n.text(t.emoji.name); n.text(t.name) } }
+        }
     } else if a.place == 0 { for id in a.friends() { n.user(a, id) } }
     for t in a.toasts { n.text(t.text) }
     match a.over {

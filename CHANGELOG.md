@@ -2,6 +2,17 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- Beside a thread stand those who are in it. The list there said “Fetching people” and never got further. The thread's head
+  names its channel, and a click leads there.
+- The list of a channel's threads goes on as you scroll, and a name is looked for in all of them, not only in the first 25.
+  Each says who began it, how much was written and whether you are in it.
+- Among the channels stand only threads you are in or were mentioned in, and only those mark a server as unread.
+- A new thread is begun with its first message. If Discord refuses it, what you wrote stays.
+- The posts of a forum stand beside each other where there is room, with their pictures and tags, pinned ones first. The older
+  ones follow below; before, only the first 25 open ones were there.
+
 ## 0.3.1
 
 - A GIF of the search moves while the mouse is on it, and so does a sticker. The search has begun to send its GIFs as moving

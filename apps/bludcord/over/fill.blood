@@ -351,9 +351,11 @@ priv fn App.form_for(a: App, duty: Duty) -> Form {
         .Thread { channel, message } => {
             let name = if message == 0 { "" } else { flat_text(a.store, a.guild(), a.find_message(message).text) }
             let short = if char_count(name) > 40 { "${part(name, 0, back(std.bytes.of_str(name), 40))}…" } else { name }
-            let f = Form { title: "Start a thread", yes: "Start", said: "The thread is there", entries: [line("name", "Name", short, "What is it about?", true, 100)] }
-            let _ = channel
-            if message == 0 { f.entries.push(flag("private", "Private", "Only for people you bring in", false)) }
+            let f = Form { title: "Start a thread", yes: "Start", entries: [line("name", "Name", short, "What is it about?", true, 100)] }
+            f.entries.push(tall("first", if message == 0 { "First message" } else { "Your answer" }, "", 2000))
+            // Where it is announced a thread is for everyone.
+            let quiet = if a.store.channels.get_view(channel) is .Some(c) { c.kind is .Text && a.store.can(channel, PRIVATE_THREADS) } else { false }
+            if message == 0 && quiet { f.entries.push(flag("private", "Private", "Only for people you bring in", !a.store.can(channel, PUBLIC_THREADS))) }
             f.entries.push(pick("quiet", "Put away after", [("An hour of silence", "60"), ("A day", "1440"), ("3 days", "4320"), ("A week", "10080")], "4320"))
             f
         }
@@ -659,9 +661,9 @@ priv fn App.carry_out(mut a: App) -> str {
         .Thread { channel, message } => {
             b.str("name", f.text("name"))
             b.raw("auto_archive_duration", f.pick("quiet"))
-            if message == 0 { b.num("type", if f.on("private") { 12 } else { 11 }) }
-            a.wish(.Mail(Job { tag: .Talk, verb: .Post, path: if message == 0 { "/channels/$channel/threads" } else { "/channels/$channel/messages/$message/threads" }, body: b.done() }))
-            a.over = .None
+            let news = if a.store.channels.get_view(channel) is .Some(c) { c.kind is .News } else { false }
+            if message == 0 { b.num("type", if news { 10 } else if f.on("private") { 12 } else { 11 }) }
+            a.form_job(.Post, if message == 0 { "/channels/$channel/threads" } else { "/channels/$channel/messages/$message/threads" }, b.done())
         }
         .Name { channel } => { b.word("name", f.text("name")); a.form_job(.Patch, "/channels/$channel", b.done()) }
         .Role { guild, id } => {
@@ -760,6 +762,14 @@ pub fn App.formed(mut a: App, turn: u64, r: Formed) {
             a.open_shelf(.SendInvite { code: r.code.clone() })
         }
         .NewServer | .Join => { a.expect = if r.guild != 0 { r.guild } else { r.id }; a.expect_room = r.channel; a.go_expected() }
+        .Thread { .. } => if r.id != 0 {
+            let first = a.form.text("first")
+            a.opening = if first == "" { .None } else { .Some((r.id, first)) }
+            a.expect_room = r.id
+            a.expect = 0
+            a.go_expected()
+            return
+        }
         .NewRoom { group, .. } => if !group && r.id != 0 { a.expect_room = r.id; a.expect = 0; a.go_expected() }
         .Event { guild, .. } => a.open_shelf(.Events { guild })
         .Role { guild, .. } => a.open_shelf(.Roles { guild })
@@ -780,6 +790,8 @@ pub fn App.go_expected(mut a: App) {
         a.expect_room = 0
         if a.store.channels.get_view(id) is .Some(c) { if c.kind is .Voice | .Stage | .Category { return } }
         a.enter(id)
+        // As if it had been written there, so that it can be sent again if that fails.
+        if std.mem.replace(mut a.opening, .None) is .Some(o) { if o.0 == id { a.leave_side(); a.edit = Edit.of(o.1); a.send() } }
         return
     }
     if a.expect != 0 && a.store.guilds.contains(a.expect) { let g = a.expect; a.expect = 0; a.expect_room = 0; a.go(g) }

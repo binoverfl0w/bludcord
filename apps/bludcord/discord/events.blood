@@ -70,6 +70,11 @@ pub enum Event {
     /// A sound someone in a call plays for all. `gain` goes to 100.
     Played { channel: u64, user: u64, sound: u64, gain: u64 }
     InThread { channel: u64, on: bool }
+    /// The open threads of a server, once it is looked at.
+    Threads { threads: Vec<Channel> }
+    /// Everyone in a thread, which comes when it is asked for; and who came to one or left it.
+    Crowd { guild: u64, thread: u64, who: Vec<u64>, members: Vec<Member>, people: Vec<User>, seen: Vec<(u64, Presence)> }
+    CrowdMoved { guild: u64, thread: u64, came: Vec<u64>, gone: Vec<u64>, members: Vec<Member>, people: Vec<User>, seen: Vec<(u64, Presence)> }
     RoleSet { guild: u64, role: Role }
     RoleGone { guild: u64, id: u64 }
     ChannelSet { channel: Channel, people: Vec<User> }
@@ -216,6 +221,33 @@ priv fn seat_of(n: std.json.DocNode, mut members: Vec<Member>, mut people: Vec<U
     .Some(.One { user })
 }
 
+/// Threads as Discord lists them. Which of them the user is in stands beside them.
+pub fn threads_of(n: std.json.DocNode, guild: u64) -> Vec<Channel> {
+    let mine: Vec<u64> = []
+    jeach(n, "members") { m => mine.push(jid(m, "id")) }
+    let out: Vec<Channel> = []
+    let none: Vec<User> = []
+    jeach(n, "threads") { t => let c = channel_of(t, guild, mut none); if mine.contains(c.id) { c.joined = true }; out.push(move c) }
+    out
+}
+
+/// Those in a thread. Each is told of as a member of the server, inside or in place of what they are in the thread.
+pub fn crowd_of(all: std.json.DocNode, mut members: Vec<Member>, mut people: Vec<User>, mut seen: Vec<(u64, Presence)>) -> Vec<u64> {
+    let who: Vec<u64> = []
+    each(all) { t =>
+        let m = jget(t, "member") ?? t
+        let one = member_of(m)
+        if one.user == 0 { one.user = jid(t, "user_id") }
+        let user = one.user
+        if user == 0 || who.contains(user) { return }
+        who.push(user)
+        if jget(m, "user") is .Some(u) { people.push(user_of(u)) }
+        for from in [t, m] { if jget(from, "presence") is .Some(p) { seen.push((user, presence_of(p))); break } }
+        if jget(m, "roles") is .Some(_) { members.push(move one) }
+    }
+    who
+}
+
 priv fn range_of(o: std.json.DocNode) -> (u64, u64) {
     let .Some(r) = jget(o, "range") else { return (0, 99) }
     let from = if r.at(0) is .Some(v) { v.as_u64() ?? 0 } else { 0 }
@@ -302,7 +334,16 @@ pub fn event_of(kind: str, n: std.json.DocNode, me: u64) -> Option<Event> {
             .Some(.Played { channel: jid(n, "channel_id"), user: jid(n, "user_id"), sound, gain: (std.num.min(std.num.max(gain, 0.0), 1.0) * 100.0).to_u64() })
         }
         "THREAD_MEMBER_UPDATE" => .Some(.InThread { channel: jid(n, "id"), on: true })
-        "THREAD_MEMBERS_UPDATE" => if jids(n, "removed_member_ids").contains(me) { .Some(.InThread { channel: jid(n, "id"), on: false }) } else { .None }
+        "THREAD_LIST_SYNC" => .Some(.Threads { threads: threads_of(n, jid(n, "guild_id")) })
+        "THREAD_MEMBERS_UPDATE" | "THREAD_MEMBER_LIST_UPDATE" => {
+            let members: Vec<Member> = []
+            let people: Vec<User> = []
+            let seen: Vec<(u64, Presence)> = []
+            let guild = jid(n, "guild_id")
+            let whole = kind == "THREAD_MEMBER_LIST_UPDATE"
+            let who = if jget(n, if whole { "members" } else { "added_members" }) is .Some(all) { crowd_of(all, mut members, mut people, mut seen) } else { [] }
+            .Some(if whole { .Crowd { guild, thread: jid(n, "thread_id"), who, members, people, seen } } else { .CrowdMoved { guild, thread: jid(n, "id"), came: who, gone: jids(n, "removed_member_ids"), members, people, seen } })
+        }
         "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
             let .Some(r) = jget(n, "role") else { return .None }
             .Some(.RoleSet { guild: jid(n, "guild_id"), role: role_of(r) })
