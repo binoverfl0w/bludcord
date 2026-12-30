@@ -2249,8 +2249,8 @@ UI_LINUX_DEP_LIB("freetype");
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <hb.h>
-#include <hb-ft.h>
 #include "hb_linux.h"
+#include "faces_linux.h"
 
 #define MEASURE_PATH_CAP  1024u
 #define MEASURE_FONT_CAP  64u
@@ -2277,6 +2277,7 @@ typedef struct {
     int        face_ix;
     uint32_t   px_q4;
     FT_Face    ft;
+    FT_Size    size;
     hb_font_t *hb;
     uint64_t   last_use;
     bool       used;
@@ -2296,7 +2297,8 @@ typedef struct {
     MeasureWidthEntry widths[MEASURE_WIDTH_CAP];
 } UiMeasureCtx;
 
-static pthread_mutex_t g_measure_mu = PTHREAD_MUTEX_INITIALIZER;
+// The faces are the renderer's too.
+#define g_measure_mu ui_faces_mu
 static UiMeasureCtx    g_measure = { 0 };
 
 static int ui_measure_fc_weight(uint32_t w) {
@@ -2346,9 +2348,8 @@ static bool ui_measure_ensure_init_locked(void) {
     if (g_measure.inited) return !g_measure.failed;
     g_measure.inited = true;
     g_measure.buf = hb_buffer_create();
-    if (!hb_buffer_allocation_successful(g_measure.buf) || FT_Init_FreeType(&g_measure.ft) != 0 || !FcInit()) {
+    if (!hb_buffer_allocation_successful(g_measure.buf) || !(g_measure.ft = ui_faces_library()) || !FcInit()) {
         if (g_measure.buf) { hb_buffer_destroy(g_measure.buf); g_measure.buf = NULL; }
-        if (g_measure.ft) { FT_Done_FreeType(g_measure.ft); g_measure.ft = NULL; }
         g_measure.failed = true;
         return false;
     }
@@ -2388,40 +2389,16 @@ static MeasureSizedFont *ui_measure_get_sized_locked(const MeasureFaceFile *ff, 
     }
     MeasureSizedFont *slot = &g_measure.fonts[free_ix < MEASURE_FONT_CAP ? free_ix : cold];
     if (slot->used) {
-        if (slot->hb) hb_font_destroy(slot->hb);
-        if (slot->ft) FT_Done_Face(slot->ft);
+        ui_face_close(slot->ft, slot->size, slot->hb);
         memset(slot, 0, sizeof(*slot));
     }
-    FT_Face ft_face = NULL;
-    if (FT_New_Face(g_measure.ft, ff->path, ff->face_ix, &ft_face) != 0) return NULL;
-    if (FT_Set_Char_Size(ft_face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
-        bool selected = false;
-        if (ft_face->num_fixed_sizes > 0 && ft_face->available_sizes) {
-            int best = 0;
-            double want_px = (double)px_q4 * 0.25;
-            double best_diff = fabs((double)ft_face->available_sizes[0].height - want_px);
-            for (int si = 1; si < ft_face->num_fixed_sizes; si++) {
-                double d = fabs((double)ft_face->available_sizes[si].height - want_px);
-                if (d < best_diff) { best_diff = d; best = si; }
-            }
-            selected = FT_Select_Size(ft_face, best) == 0;
-        }
-        if (!selected) {
-            FT_Done_Face(ft_face);
-            return NULL;
-        }
-    }
-    hb_font_t *hb = hb_ft_font_create_referenced(ft_face);
-    if (!hb) {
-        FT_Done_Face(ft_face);
-        return NULL;
-    }
+    FT_Face ft_face = ui_face_open(ff->path, ff->face_ix, px_q4, true, &slot->size, &slot->hb);
+    if (!ft_face) return NULL;
     memcpy(slot->path, ff->path, sizeof(slot->path));
     slot->path_hash = ff->path_hash;
     slot->face_ix = ff->face_ix;
     slot->px_q4 = px_q4;
     slot->ft = ft_face;
-    slot->hb = hb;
     slot->last_use = ++g_measure.clock;
     slot->used = true;
     return slot;
@@ -2581,7 +2558,7 @@ float ui_text_measure(
     }
     if (fb == f) fb = NULL;
 
-    ui_hb_shape_utf8(f->hb, f->ft, g_measure.buf, text, (uint32_t)text_len);
+    ui_hb_shape_utf8(f->hb, ui_face_use(f->ft, f->size), g_measure.buf, text, (uint32_t)text_len);
     unsigned int count = 0;
     const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(g_measure.buf, &count);
     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
@@ -2593,8 +2570,10 @@ float ui_text_measure(
             if (ch == '\t') {
                 hb_font_t *shb = f->hb;
                 hb_codepoint_t sg = 0;
+                ui_face_use(f->ft, f->size);
                 if (!hb_font_get_nominal_glyph(shb, ' ', &sg) && fb && fb->used) {
                     shb = fb->hb;
+                    ui_face_use(fb->ft, fb->size);
                     if (!hb_font_get_nominal_glyph(shb, ' ', &sg)) sg = 0;
                 }
                 if (sg != 0) w_px += (double)hb_font_get_glyph_h_advance(shb, sg) / 64.0;
@@ -2602,7 +2581,7 @@ float ui_text_measure(
             continue;
         }
         if (info[i].codepoint == 0u && fb && fb->used) {
-            FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster));
+            FT_UInt fg = FT_Get_Char_Index(ui_face_use(fb->ft, fb->size), ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster));
             if (fg != 0u && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
                 w_px += (double)fb->ft->glyph->advance.x / 64.0;
                 continue;
