@@ -146,11 +146,12 @@ test "request routes count together only what Discord counts together" {
 }
 
 test "frames for the gateway are JSON" {
-    for t in [identify("Bot abc", "online", 0, Face {}), identify("abc", "idle", 0, face_for(Guise {}, Vec.filled(48, 1u8))), subscribe_json(1, 2, 150), members_json(3, "a\"b", 10), status_json("dnd", "in a \"meeting\"")] {
+    for t in [identify("Bot abc", "online", 0, Face {}), identify("abc", "idle", 0, face_for(Guise {}, Vec.filled(48, 1u8))), subscribe_json(1, 2, 150, 0), subscribe_json(1, 2, 0, 3), members_json(3, "a\"b", 10), status_json("dnd", "in a \"meeting\"")] {
         let ok = try { let _ = std.json.Doc.parse(t)?; true } catch { _ => false }
         assert ok
     }
-    assert subscribe_json(1, 2, 150).contains("[[0,99],[100,199]]")
+    assert subscribe_json(1, 2, 0, 3).contains("\"thread_member_lists\":[\"3\"]")
+    assert subscribe_json(1, 2, 150, 0).contains("[[0,99],[100,199]]")
     assert !identify("Bot abc", "online", 0, Face {}).contains("Bot ")
 }
 

@@ -34,6 +34,32 @@ test "the list of another server leaves the open one alone" {
     assert s.roll.seats == [.One { user: 2 }]
 }
 
+test "a thread is asked for its own people, and shows them and no others" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        let _ = a.store.apply(ev("THREAD_CREATE", "{\"id\":\"900\",\"guild_id\":\"100\",\"type\":11,\"name\":\"drift\",\"parent_id\":\"201\"}", 1), 0)
+        a.enter(900)
+        let asked = ""
+        for w in a.wishes { if w is .Say(t) { if t.contains("thread_member_lists") { asked = t.clone() } } }
+        assert asked.contains("\"channels\":{\"201\":") && asked.contains("\"thread_member_lists\":[\"900\"]")
+        // Whoever wrote there is shown until the answer comes, and it need not come.
+        a.store.fill(900, .Latest, [Message { id: 6100, channel: 900, guild: 100, author: User { id: 7, name: "early" }, text: "hello" }], 50)
+        a.arrange()
+        assert a.seated() == [.Head { role: 1, count: 1 }, .One { user: 7 }]
+        let whole = "{\"guild_id\":\"100\",\"thread_id\":\"900\",\"members\":[{\"user_id\":\"3\",\"presence\":{\"status\":\"online\"},\"member\":{\"user\":{\"id\":\"3\",\"username\":\"bo\"},\"roles\":[]}},{\"user\":{\"id\":\"4\",\"username\":\"cy\"},\"roles\":[]}]}"
+        a.hear(.Event(ev("THREAD_MEMBER_LIST_UPDATE", whole, 1)))
+        a.arrange()
+        assert a.seated() == [.Head { role: 0, count: 1 }, .One { user: 3 }, .Head { role: 1, count: 1 }, .One { user: 4 }]
+        a.hear(.Event(ev("THREAD_MEMBERS_UPDATE", "{\"guild_id\":\"100\",\"id\":\"900\",\"added_members\":[{\"user_id\":\"1\",\"member\":{\"user\":{\"id\":\"1\",\"username\":\"me\"},\"roles\":[]}}],\"removed_member_ids\":[\"3\",\"4\"]}", 1)))
+        a.arrange()
+        assert a.seated() == [.Head { role: 0, count: 1 }, .One { user: 1 }]
+        assert (a.store.channels.get_cloned(900) ?? Channel { id: 0 }).joined
+        // Back in the channel the server's list is there again.
+        a.enter(201)
+        assert a.thread() == 0 && a.seated() == a.store.roll.seats
+    }
+}
+
 test "a member list that got shorter ends where it ends" {
     let s = ready()
     let _ = s.apply(list_of("100", sync_op(0, 99, [2, 3, 4])), 0)

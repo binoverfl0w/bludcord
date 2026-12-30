@@ -616,6 +616,9 @@ pub struct App {
     pub posting: bool = false
     pub profiles: Map<u64, Profile> = Map.new()
     pub roll_old: bool = true
+    /// Who is in the open thread.
+    pub crowd: Roll = Roll {}
+    pub crowd_of: u64 = 0
     roll_upto: u64 = 0
 
     pub pics: Map<str, Slot> = Map.new()
@@ -646,6 +649,19 @@ pub fn App.say(mut a: App, text: str, bad: bool) {
 }
 
 pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone, scale: a.scale, cdn: a.site.cdn.clone(), clear: a.prefs.look == CLEAR || a.prefs.look == VEIN, vein: a.prefs.look == VEIN, body: a.hand(), larger: a.larger() } }
+
+/// The open thread, or 0 when it is none.
+pub fn App.thread(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { if c.kind is .Thread { c.id } else { 0 } } else { 0 } }
+
+/// What stands behind the name of the open page: what someone is doing, the topic, or where a thread belongs.
+pub fn App.head_note(a: App) -> str {
+    let .Some(c) = a.store.channels.get_view(a.open) else { return "" }
+    if c.kind is .Thread { return if a.store.channels.contains(c.parent) { "in #${a.store.title(c.parent)}" } else { "" } }
+    if c.kind is .Dm && c.people.len() > 0 { a.store.presence(c.people[0]).doing.clone() } else { flat_text(a.store, c.guild, c.topic) }
+}
+
+/// Who stands beside the messages: a thread has only its own people.
+pub fn App.seated(a: App) -> Vec<Seat> { if a.thread() != 0 { a.crowd.seats.clone() } else { a.store.roll.seats.clone() } }
 
 /// The server the open channel belongs to, 0 for private ones.
 pub fn App.guild(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { c.guild } else { 0 } }
@@ -748,6 +764,7 @@ pub fn App.arrange(mut a: App) needs { Meter } {
     a.seek_names()
     // Until Discord hands out its list, and if it never does, the people known so far.
     if a.roll_old && (a.store.bot || a.store.roll.list == "") && a.place != 0 { a.store.roll = a.store.own_roll(a.place, 2_000) }
+    if a.roll_old { let t = a.thread(); a.crowd = if t != 0 { a.store.thread_roll(a.place, t, 2_000) } else { Roll {} } }
     a.roll_old = false
     a.arrange_slides()
     a.mind_tile()
@@ -1028,7 +1045,7 @@ priv fn App.arrange_slides(mut a: App) {
     a.limit(.Side, side, a.side_room())
     let right: f32 = 24.0
     match a.panel_now() {
-        .People => { for s in a.store.roll.seats { right += seat_h(s) }; if a.place == 0 { right = 600.0 } }
+        .People => { for s in a.seated() { right += seat_h(s) }; if a.place == 0 { right = 600.0 } }
         .Pins | .Find => for s in a.hit_sheets { right += s.h + 12.0 }
         .Chain => { right = 8.0 + a.chain_more(); for s in a.hit_sheets { right += s.h } }
         .None => {}
@@ -1195,16 +1212,24 @@ priv fn App.load_posts(mut a: App, channel: u64) {
     a.wish(.Ask(Job { tag: .Threads { channel }, path }))
 }
 
+/// The channel whose list of people is asked for: a thread has it from the one it belongs to.
+pub fn App.list_channel(a: App) -> u64 { if a.thread() != 0 { if a.store.channels.get_view(a.open) is .Some(c) { return c.parent } }; a.open }
+
 /// Asks Discord for the open server's member list and typing.
 pub fn App.watch(mut a: App) {
     let guild = a.guild()
     if guild == 0 { return }
     if a.store.roll.guild != guild { a.store.roll = Roll { guild }; a.slides[Pane.Side2.ix()] = 0.0; a.roll_old = true }
     a.roll_upto = 0
+    let thread = a.thread()
+    // It is made up here from what is known, at once and whenever that changes.
+    if thread != a.crowd_of { a.crowd_of = thread; a.slides[Pane.Side2.ix()] = 0.0 }
+    if thread != 0 { a.roll_old = true }
     if a.store.bot {
         let known = if a.store.members.get_view(guild) is .Some(m) { m.len() } else { 0 }
+        if thread != 0 { a.wish(.Ask(Job { tag: .Crowd { guild, thread }, path: "/channels/$thread/thread-members?with_member=true&limit=100" })) }
         if known < 3 || known < std.num.min(a.store.roll.total, 50) { a.wish(.Say(members_json(guild, "", 0))) }
-    } else { a.wish(.Say(subscribe_json(guild, a.open, 0))) }
+    } else { a.wish(.Say(subscribe_json(guild, a.list_channel(), 0, thread))) }
 }
 
 /// Messages that are loaded do not say what their people are called in the server, nor their roles. Discord is asked about those

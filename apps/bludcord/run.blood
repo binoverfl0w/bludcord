@@ -514,6 +514,7 @@ priv fn App.play_along(mut a: App) {
     a.prefs.blood = "0.0.23"
     a.heard_versions(demo_versions(a.now))
     a.hear(.Event(demo_seats()))
+    a.hear(.Event(demo_crowd()))
     a.go(GARAGE)
     a.enter(SHIP)
 }

@@ -30,9 +30,9 @@ priv fn draw_people(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
         for id in who { person(a, s, mut v, id, y, w); y += 44.0 }
         return
     }
-    let rows = a.store.roll.seats
+    let rows = a.seated()
     if rows.len() == 0 {
-        say(mut v, if a.store.bot { "No one to show. The bot needs the “Server Members” intent for this list." } else { "Fetching people…" }, 14.0, 20.0, w - 28.0, 60.0, Pen { size: 12.5, color: s.faint, mid: true })
+        say(mut v, if a.store.bot { "No one to show. The bot needs the “Server Members” intent for this list." } else if a.thread() != 0 { "No one is in this thread yet" } else { "Fetching people…" }, 14.0, 20.0, w - 28.0, 60.0, Pen { size: 12.5, color: s.faint, mid: true })
         return
     }
     for i in 0..rows.len() {

@@ -37,7 +37,8 @@ pub fn App.hear(mut a: App, move n: News) {
         .Event(e) => {
             let what = a.store.apply(e, a.now)
             a.notice(e)
-            if e is .Members { .. } | .Seen { .. } | .MemberSet { .. } | .MemberGone { .. } | .Arrive(_) { a.roll_old = true }
+            if e is .Members { .. } | .Seen { .. } | .MemberSet { .. } | .MemberGone { .. } | .Arrive(_) | .Crowd { .. } | .CrowdMoved { .. } | .InThread { .. } { a.roll_old = true }
+            if e is .Said { .. } && a.thread() != 0 { a.roll_old = true }
             let named = e is .Members { .. }
             for x in move what { a.effect(move x) }
             if a.at_bottom() { a.store.shorten(a.open) } else {
@@ -240,6 +241,7 @@ priv fn App.answer(mut a: App, move r: Reply) {
             if a.next_page(channel, page) { return }
             a.store.fill(channel, page, messages, asked)
             if channel != a.open { return }
+            if a.thread() != 0 { a.roll_old = true }
             let near = a.near()
             match page {
                 .Latest => a.read_here()
@@ -274,6 +276,7 @@ priv fn App.answer(mut a: App, move r: Reply) {
                 a.posts.push(Post { channel: t.id, first, who })
             }
         }
+        .Crowd(e) => { let _ = a.store.apply(e, a.now); a.roll_old = true }
         .Talk { channel, people } => {
             let _ = a.store.apply(.ChannelSet { channel: channel.clone(), people: people.clone() }, a.now)
             if a.posting && channel.parent != 0 {
@@ -310,6 +313,8 @@ priv fn App.answer(mut a: App, move r: Reply) {
             }
             .Send { channel, id } => { a.store.unsent(channel, id, why); a.chain_touch(id) { mut m => m.delivery = .Failed(why.clone()) } }
             .Chain { from, .. } => if from == a.chain.from { a.chain.busy = false; a.fail(why) }
+            // Those who wrote in it are shown then.
+            .Crowd { .. } => {}
             .Do(what) => a.fail("$what: $why")
             // What is not there any more need not be put back.
             .Fix { what, fix } => if status != 404 || !(fix is .Keep { .. }) { a.mend(fix); a.fail("$what: $why") }
@@ -1676,7 +1681,7 @@ priv fn App.read_channel(mut a: App, channel: u64) {
 /// Asks for more of the member list as it is scrolled.
 pub fn App.reach_people(mut a: App) {
     let upto = ((a.slides[Pane.Side2.ix()] + a.h) / 44.0).to_u64()
-    if a.store.bot || upto / 100 <= a.roll_upto / 100 || a.place == 0 { return }
+    if a.store.bot || a.thread() != 0 || upto / 100 <= a.roll_upto / 100 || a.place == 0 { return }
     a.roll_upto = upto
-    a.wish(.Say(subscribe_json(a.place, a.open, upto)))
+    a.wish(.Say(subscribe_json(a.place, a.open, upto, 0)))
 }

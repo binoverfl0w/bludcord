@@ -260,13 +260,14 @@ priv fn resume(token: str, s: Session) -> str {
     "{\"op\":6,\"d\":{\"token\":${quoted(bare)},\"session_id\":${quoted(s.id)},\"seq\":${s.seq}}}"
 }
 
-/// Asks for a server's member list, typing and threads, around the channel being looked at.
-pub fn subscribe_json(guild: u64, channel: u64, upto: u64) -> str {
+/// Asks for a server's member list, typing and threads, around the channel being looked at. A thread has no such list: who
+/// is in it is asked for by itself, and `channel` is then the one it belongs to.
+pub fn subscribe_json(guild: u64, channel: u64, upto: u64, thread: u64) -> str {
     let ranges = ""
     let from: u64 = 0
     // Discord hands the list out by the hundred, three hundreds at most.
     while from <= upto && from < 300 { ranges = "$ranges${if from > 0 { "," } else { "" }}[$from,${from + 99}]"; from += 100 }
-    "{\"op\":14,\"d\":{\"guild_id\":\"$guild\",\"typing\":true,\"activities\":true,\"threads\":true,\"channels\":{\"$channel\":[$ranges]}}}"
+    "{\"op\":14,\"d\":{\"guild_id\":\"$guild\",\"typing\":true,\"activities\":true,\"threads\":true,\"channels\":{\"$channel\":[$ranges]},\"thread_member_lists\":[${if thread != 0 { "\"$thread\"" } else { "" }}]}}"
 }
 
 /// Asks for members by the start of their name, or for the first `limit`.

@@ -50,8 +50,8 @@ pub fn demo_start(now: i64) -> Event {
             Channel { topic: "What is on the bench this week. Pictures welcome.", last, ..room(SHIP, GARAGE, .Text, "show-and-tell", 1, 8_000_010) }
             Channel { last, ..room(8_000_003, GARAGE, .Text, "schematics", 2, 8_000_010) }
             room(8_000_004, GARAGE, .Text, "parts-swap", 3, 8_000_010)
-            Channel { count: 12, ..room(8_000_030, GARAGE, .Thread, "oscillator drift", 0, 8_000_003) }
             room(8_000_005, GARAGE, .Forum, "help", 4, 8_000_010)
+            Channel { count: 12, joined: true, owner: u[2].id, ..room(8_000_030, GARAGE, .Thread, "oscillator drift", 0, 8_000_003) }
             room(8_000_011, GARAGE, .Category, "Hangout", 2, 0)
             Channel { last, ..room(8_000_006, GARAGE, .Text, "off-topic", 1, 8_000_011) }
             room(8_000_007, GARAGE, .Text, "🎧・music", 2, 8_000_011)
@@ -115,6 +115,12 @@ pub fn demo_seats() -> Event {
     let u = demo_people()
     let seats: Vec<Seat> = [.Head { role: 501, count: 2 }, .One { user: u[1].id }, .One { user: u[2].id }, .Head { role: 502, count: 4 }, .One { user: u[3].id }, .One { user: u[4].id }, .One { user: u[5].id }, .One { user: u[0].id }, .Head { role: 0, count: 2 }, .One { user: u[8].id }, .One { user: u[6].id }, .Head { role: 1, count: 4 }, .One { user: u[7].id }, .One { user: u[9].id }, .One { user: u[10].id }, .One { user: u[11].id }]
     .Seats { guild: GARAGE, list: "everyone", online: 8, total: 248, moves: [.Sync { from: 0, to: 99, seats }], members: [], people: [], seen: [] }
+}
+
+/// Who is in the thread there is.
+pub fn demo_crowd() -> Event {
+    let u = demo_people()
+    .Crowd { guild: GARAGE, thread: 8_000_030, who: [u[0].id, u[2].id, u[4].id, u[7].id], members: [], people: [], seen: [] }
 }
 
 /// Words for the channel's older days, so that scrolling has something to go through.
@@ -297,7 +303,7 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
             let from = (std.bytes.of_str(emoji.name)[std.bytes.of_str(emoji.name).len() - 1] % 5).to_u64()
             [.Reply(.Reactors { message, emoji: emoji.clone(), people: [u[1 + (from + i) % 8].clone() for i in 0..5] })]
         }
-        .Do(_) | .Fix { .. } | .Hush => []
+        .Do(_) | .Fix { .. } | .Hush | .Crowd { .. } => []
     }
 }
 

@@ -530,12 +530,15 @@ priv fn draw_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
     let name = cut(mut v, s.head(a.store.title(a.open)), s.head_size(26.0), FACE_TALL, w - x - tools)
     let nw = width_of(mut v, name, s.head_size(26.0), FACE_TALL)
     tell_line(mut v, a, name, x, 0.0, nw + 8.0, HEAD, Pen { size: s.head_size(26.0), face: FACE_TALL, color: s.text })
-    let topic = if c.kind is .Dm && c.people.len() > 0 { a.store.presence(c.people[0]).doing.clone() } else { flat_text(a.store, c.guild, c.topic) }
+    let topic = a.head_note()
     let room = w - x - nw - std.num.max(tools, a.people_w()) - 40.0
     if topic != "" && room > 80.0 {
         plate(mut v, x + nw + 13.0, 19.0, 1.0, 15.0, 0.0, s.raise)
         let t = cut(mut v, topic, 13.0, 0, room)
-        tell_line(mut v, a, t, x + nw + 26.0, 0.0, room, HEAD, Pen { size: 13.0, color: s.dim })
+        if c.kind is .Thread {
+            let tw = width_of(mut v, t, 13.0, 0)
+            tap(mut v, "up", 0, x + nw + 18.0, 12.0, tw + 16.0, 28.0, soft(s, 9.0), .Do(.Enter { channel: c.parent })) { mut v => tell_line(mut v, a, t, 8.0, 0.0, tw + 6.0, 28.0, Pen { size: 13.0, color: s.dim }) }
+        } else { tell_line(mut v, a, t, x + nw + 26.0, 0.0, room, HEAD, Pen { size: 13.0, color: s.dim }) }
     }
     if !s.vein { plate(mut v, 0.0, HEAD - 1.0, w, 1.0, 0.0, s.line) }
     let right = w - 46.0

@@ -21,6 +21,8 @@ pub enum Tag {
     Reactors { message: u64, emoji: Emoji }
     Find { turn: u64 }
     Threads { channel: u64 }
+    /// Who is in a thread. Only bots may ask for it like this.
+    Crowd { guild: u64, thread: u64 }
     /// Opens a private conversation.
     Talk
     Profile { user: u64 }
@@ -78,6 +80,7 @@ pub enum Reply {
     Reactors { message: u64, emoji: Emoji, people: Vec<User> }
     Found { turn: u64, messages: Vec<Message>, total: u64 }
     Threads { channel: u64, threads: Vec<Channel>, firsts: Vec<Message> }
+    Crowd(Event)
     Talk { channel: Channel, people: Vec<User> }
     Profile { user: u64, person: User, profile: Profile, people: Vec<User> }
     Formed { turn: u64, what: Formed }
@@ -355,6 +358,13 @@ priv fn read_reply(j: Job, resp: http.ClientResponse) -> Option<Reply> {
             jeach(n, "threads") { t => threads.push(channel_of(t, 0, mut people)) }
             jeach(n, "first_messages") { m => firsts.push(message_of(m)) }
             .Some(.Threads { channel, threads, firsts })
+        }
+        .Crowd { guild, thread } => {
+            let members: Vec<Member> = []
+            let people: Vec<User> = []
+            let seen: Vec<(u64, Presence)> = []
+            let who = crowd_of(n, mut members, mut people, mut seen)
+            .Some(.Crowd(.Crowd { guild, thread, who, members, people, seen }))
         }
         .Talk => {
             let people: Vec<User> = []
