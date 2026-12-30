@@ -324,3 +324,32 @@ test "a photo taken sideways is shown the right way up" {
     let col = Pixels { w: 1, h: 2, rgba: [1, 1, 1, 1, 2, 2, 2, 2] }
     assert upright(col, 6).rgba[0] == 2 && upright(col, 8).rgba[0] == 1 && upright(col, 5).rgba[0] == 1 && upright(col, 7).rgba[0] == 2
 }
+
+test "a notch of the wheel lets a list glide, a finger moves it at once" {
+    provide { Meter.Fixed } {
+        let a = reader()
+        let i = Pane.Emoji.ix()
+        a.slide_most[i] = 500.0
+        a.turn_by(.Emoji, 120.0, false)
+        a.coast_on()
+        assert a.slides[i] > 0.0 && a.slides[i] < 60.0
+        // A second one while it glides adds to it.
+        a.turn_by(.Emoji, 120.0, false)
+        for _ in 0..60 { a.coast_on() }
+        assert (a.slides[i] - 240.0).abs() < 0.1 && a.coast.left == 0.0
+        // It ends where the list does.
+        a.turn_by(.Emoji, 900.0, false)
+        for _ in 0..60 { a.coast_on() }
+        assert a.slides[i] == 500.0 && a.coast.left == 0.0
+        a.turn_by(.Emoji, -100.0, true)
+        assert a.slides[i] == 400.0 && a.coast.left == 0.0
+        // Another list begins from its top: what is left of the glide does not move that one.
+        a.turn_by(.Emoji, -120.0, false)
+        a.slides[i] = 0.0
+        a.coast_on()
+        assert a.slides[i] == 0.0 && a.coast.left == 0.0
+        a.prefs.calm = true
+        a.turn_by(.Emoji, 120.0, false)
+        assert a.slides[i] == 120.0
+    }
+}

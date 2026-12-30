@@ -414,9 +414,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Log(ev) => a.log_input(ev)
         .Box(ev) => { if ev.kind is .Focus { a.chain.last = false }; if a.hint_side { a.hints.clear(); a.hint_side = false }; quit = a.box_input(ev) }
         .Side(what) => quit = a.side_do(move what)
-        .Slide { pane, by } => {
-            a.slide_by(pane, by)
-        }
+        .Slide { pane, by, at_once } => a.turn_by(pane, by, at_once)
         .Bar { pane, what, y, h } => a.pull_bar(pane, what, y, h)
         .Act { id, act } => a.act(id, act)
         .ReactBar { id } => a.open_emoji(.React { channel: a.open, message: id }, "")

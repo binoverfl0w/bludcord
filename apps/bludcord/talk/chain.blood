@@ -248,7 +248,7 @@ priv fn App.turn_face(mut a: App, id: u64) {
 priv fn App.side_input(mut a: App, move ev: ui.InputEvent) -> bool needs { Meter } {
     if !a.chain_on() { return false }
     match ev.kind {
-        .Wheel { dy, .. } => { a.slide_by(.Side2, dy); return false }
+        .Wheel { dy, precise, .. } => { a.turn_by(.Side2, dy, precise); return false }
         .Focus => { a.chain.last = true; if !a.hint_side { a.hints.clear() } }
         .Key { key, .. } => match key {
             .PageUp => { a.slide_by(.Side2, 0.0 - a.chain_room() * 0.85); return false }

@@ -149,7 +149,7 @@ priv fn App.beat(a: App) -> i64 {
     if a.pet.lively() && (a.focused || a.signed) { return FRAME }
     if !a.signed && a.focused && a.gore.lively() { return FRAME }
     if a.carry is .Some(c) { if c.far { return FRAME } }
-    if a.glide != 0.0 || a.now < a.flash_until || a.wants_box || a.wants_field > 0 { return FRAME }
+    if a.glide != 0.0 || a.coast.left != 0.0 || a.now < a.flash_until || a.wants_box || a.wants_field > 0 { return FRAME }
     let lively = !a.signed && !a.prefs.calm || a.store.typists(a.open, a.now).len() > 0
     if lively && a.focused { return FRAME * 2 }
     if a.moving && a.focused && !a.prefs.calm { return FRAME * 2 }

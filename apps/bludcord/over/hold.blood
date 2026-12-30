@@ -121,6 +121,30 @@ pub fn App.pull_bar(mut a: App, pane: Pane, what: Pull, y: f32, h: f32) {
     }
 }
 
+/// What a notch of the wheel left a list to go, down is positive.
+@derive(Copy, Eq, Show)
+pub struct Coast { pub pane: Pane = .Side, pub left: f32 = 0.0, pub at: f32 = 0.0 }
+
+/// Turns a list with the wheel: a finger moves it at once, a notch lets it glide there.
+pub fn App.turn_by(mut a: App, pane: Pane, by: f32, at_once: bool) {
+    let left = if a.coast.pane == pane { a.coast.left } else { 0.0 }
+    a.coast = Coast {}
+    if at_once || a.prefs.calm || pane is .Log { a.slide_by(pane, by); return }
+    a.coast = Coast { pane, left: if left * by < 0.0 { by } else { left + by }, at: a.slides[pane.ix()] }
+}
+
+/// This frame's part of it. Ends where the list does, and when something else has moved the list meanwhile.
+pub fn App.coast_on(mut a: App) {
+    let c = a.coast
+    if c.left == 0.0 { return }
+    let i = c.pane.ix()
+    if (a.slides[i] - c.at).abs() > 0.5 { a.coast = Coast {}; return }
+    let part = if c.left.abs() < 1.0 { c.left } else { c.left * 0.28 }
+    a.slide_by(c.pane, part)
+    let gone = a.slides[i] - c.at
+    a.coast = if (gone - part).abs() > 0.01 || c.left == part { Coast {} } else { Coast { left: c.left - part, at: a.slides[i], ..c } }
+}
+
 /// Scrolls a list, down is positive.
 pub fn App.slide_by(mut a: App, pane: Pane, by: f32) {
     let i = pane.ix()

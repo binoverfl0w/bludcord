@@ -183,7 +183,7 @@ pub enum Msg {
     Log(ui.InputEvent)
     /// Everything the box for writing receives.
     Box(ui.InputEvent)
-    Slide { pane: Pane, by: f32 }
+    Slide { pane: Pane, by: f32, at_once: bool }
     Bar { pane: Pane, what: Pull, y: f32, h: f32 }
     /// A server or folder of the rail, held with the mouse.
     Carry(Lift)
@@ -606,6 +606,7 @@ pub struct App {
     pub emoji_heads: Vec<(u64, str, bool)> = []
     pub slides: [f32; 12] = [0.0; 12]
     pub slide_most: [f32; 12] = [0.0; 12]
+    pub coast: Coast = Coast {}
     pub list: Vec<Line> = []
     pub tab: Tab = .Online
     pub friend_name: str = ""
@@ -713,6 +714,7 @@ pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 {
 
 /// Works out what stands where. Runs after every change and before anything is drawn.
 pub fn App.arrange(mut a: App) needs { Meter } {
+    a.coast_on()
     a.turns += 1
     a.mind_wide()
     let bar = a.bar()

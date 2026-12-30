@@ -85,7 +85,7 @@ pub fn draw_keys(a: App, mut v: ui.View<Msg>) {
 
 /// A list that scrolls: `x`, `y` in the open stack, its contents painted `up` points higher.
 pub fn wheel(pane: Pane, move ev: ui.InputEvent) -> ui.Reply<Msg> {
-    match ev.kind { .Wheel { dy, .. } => if pane is .Log { .Send(.Log(move ev)) } else { .Send(.Slide { pane, by: dy }) }, _ => .Pass }
+    match ev.kind { .Wheel { dy, precise, .. } => if pane is .Log { .Send(.Log(move ev)) } else { .Send(.Slide { pane, by: dy, at_once: precise }) }, _ => .Pass }
 }
 
 /// The inside of a list that scrolls, `room` high: what `body` lays stands where it would if nothing
