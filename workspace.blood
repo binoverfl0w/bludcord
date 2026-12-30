@@ -1,3 +1,8 @@
 Workspace {
     members: ["apps/*", "pkg/**"]
+    // What the packages that `http` is made of may do.
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
 }

@@ -126,7 +126,6 @@ extern uint64_t blood_ui_set_min_size(uint64_t host, float min_w_pt, float min_h
 extern uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind);
 extern uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects_ptr, uint64_t rects_len, uint64_t blocking_len);
 extern uint64_t blood_ui_toggle_fullscreen(uint64_t host);
-extern uint64_t blood_ui_is_fullscreen(uint64_t host);
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 extern uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_ptr, uint64_t ev_len);
 extern uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait_ms, HostEvent *ev_ptr, uint64_t ev_len, UiLiveEventFn on_live, uint64_t ctx);
@@ -172,6 +171,7 @@ extern uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind
 extern uint64_t blood_ui_rearm_fd(uint64_t watch);
 extern uint64_t blood_ui_unwatch_fd(uint64_t watch);
 extern uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *features_ptr, uint64_t features_len);
+extern uint64_t blood_ui_show_alert(uint64_t host, const uint8_t *title_ptr, uint64_t title_len, const uint8_t *message_ptr, uint64_t message_len, const uint8_t *confirm_ptr, uint64_t confirm_len, const uint8_t *cancel_ptr, uint64_t cancel_len, uint64_t flags);
 
 #ifdef __cplusplus
 }

@@ -88,6 +88,7 @@ StructuredBuffer<StrokeInst> strokes : register(t4);
 StructuredBuffer<ImageInst>  images  : register(t5);
 Texture2D<float>             atlas     : register(t6);
 Texture2D<float4>            image_tex : register(t7);
+Texture2D<float4>            atlas_ct  : register(t8);
 
 SamplerState atlas_samp : register(s0);
 SamplerState image_samp : register(s1);
@@ -336,8 +337,9 @@ float4 quad_fs(QuadVOut inp) : SV_Target0 {
         }
         float4 col = fill * fill_cov;
         if (lit.z > 0.0005) {
-            float ny = saturate((inp.pt.y - q.rect.y) / max(q.rect.w, 1.0));
-            float sheen = exp(-ny * 5.2) * lit.z * fill_cov;
+            // Cap the e-fold in points so a tall sheet is lit no deeper than a button.
+            float wash_span = min(max(q.rect.w, 1.0) / 5.2, 6.0);
+            float sheen = exp(-max(inp.pt.y - q.rect.y, 0.0) / wash_span) * lit.z * fill_cov;
             col = float4(col.rgb + hi * sheen, saturate(col.a + sheen * 0.4));
         }
         if (rim.z > 0.0005) {
@@ -382,16 +384,18 @@ float4 quad_fs(QuadVOut inp) : SV_Target0 {
         if (gcol.a <= 0.0005) { discard; }
         return float4(ign_dither_srgb(inp.pos.xy, gcol), gcol.a);
     }
-    // 1. Wallace analytical Gaussian box shadow.
+    // Discard unknown/custom quad kinds instead of interpreting packed params as a plain rect.
+    if (q.kind != 0u) { discard; }
+    // 1. Wallace analytical Gaussian box shadow (exterior only; box covers its own shadow).
     float4 out_col = float4(0.0, 0.0, 0.0, 0.0);
     float4 shadow = unpack_f16x4(q.shadow);
-    bool has_shadow = shadow.x > 0.01 && shadow.w > 0.001;
+    bool has_shadow = shadow.x > 0.01 && shadow.w > 0.001 && fill_cov < 1.0;
     if (has_shadow) {
         float2 sp = p - float2(0.0, shadow.y);
         out_col = float4(0.0, 0.0, 0.0, shadow_rounded_box(sp, half_sz, shadow_corner_radius(sp, r4, shadow.x), shadow.x, max_rad <= 0.01) * shadow.w);
     }
-    // 2. Partition the shared outer SDF coverage between inner border ring and interior fill
-    //    so outer AA is never double-counted, then composite once over the shadow.
+    // 2. Partition the shared outer SDF coverage between border ring, interior fill, and exterior
+    //    shadow so outer AA is never double-counted and translucent fills stay unshadowed.
     float4 bc = float4(0.0, 0.0, 0.0, 0.0);
     float bw = unpack_f16x4(q.border).x;
     float4 ink = unpack_f16x4(q.second_ink);
@@ -400,11 +404,11 @@ float4 quad_fs(QuadVOut inp) : SV_Target0 {
         bc = ink * saturate(fill_cov - inner_cov);
     }
     float4 quad_col = bc + fill * max(fill_cov - bc.a, 0.0);
-    out_col = quad_col + out_col * (1.0 - saturate(quad_col.a));
+    out_col = quad_col + out_col * (1.0 - fill_cov);
     out_col *= clip_cov;
     if (out_col.a <= 0.0005) { discard; }
     // A constant fill has no ramp to band; dither only where the shadow ramp is visible.
-    if (has_shadow && quad_col.a < 1.0) {
+    if (has_shadow) {
         out_col = float4(ign_dither_srgb(inp.pos.xy, out_col), out_col.a);
     }
     return out_col;
@@ -553,18 +557,46 @@ float txb_srgb_cov(float a, float ink_lin, float ink_srgb, float bg_srgb) {
     return saturate((target_lin - bg_lin) / denom);
 }
 
-// Linear-light *_sRGB coverage transfer (matches mac/shaders.metal.inc): analytical IEC 61966-2-1
-// sRGB-blend inverse across light backdrops (pol == 1) and dark backdrops (pol == 2).
-float txb_text_coverage(float cov, float luminance, uint pol) {
-    float a = saturate(cov);
-    float ink_lin = saturate(luminance);
-    float ink_srgb = txb_srgb_encode(ink_lin);
-    if (pol == 1u) { return txb_srgb_cov(a, ink_lin, ink_srgb, 0.94); }
-    if (pol == 2u) { return txb_srgb_cov(a, ink_lin, ink_srgb, 0.06); }
-    float t = smoothstep(0.35, 0.65, ink_srgb);
-    return lerp(txb_srgb_cov(a, ink_lin, ink_srgb, 0.94), txb_srgb_cov(a, ink_lin, ink_srgb, 0.06), t);
+// DirectWrite grayscale coverage transfer across light (pol == 1) and dark (pol == 2) backdrops.
+// Applies grayscale enhanced contrast on dark-on-light text, blends in DirectWrite's gamma space,
+// and returns either sRGB-space alpha (srgb_alpha == true, for transparent DirectComposition where
+// dcomp_fs hands gamma-premultiplied bytes to DWM) or the linear-light *_SRGB inverse via
+// txb_srgb_cov (for opaque-backed glyphs) so both paths produce identical visual stem weight.
+float txb_gray_cov(
+    float a, float ink_lin, float ink_srgb, float bg_srgb,
+    float gamma, float inv_gamma, float ec, bool srgb_alpha
+) {
+    float ae = (ink_srgb < bg_srgb && ec > 0.0) ? ((a * (ec + 1.0)) / (a * ec + 1.0)) : a;
+    float s_denom = ink_srgb - bg_srgb;
+    if (abs(s_denom) < 0.02) { return ae; }
+    float bg_g = pow(max(bg_srgb, 1e-6), gamma);
+    float ink_g = (ink_srgb > 0.0) ? pow(max(ink_srgb, 1e-6), gamma) : 0.0;
+    float mid = lerp(bg_g, ink_g, ae);
+    float target_srgb = (mid > 0.0) ? pow(max(mid, 1e-6), inv_gamma) : 0.0;
+    float a_srgb = saturate((target_srgb - bg_srgb) / s_denom);
+    return srgb_alpha ? a_srgb : txb_srgb_cov(a_srgb, ink_lin, ink_srgb, bg_srgb);
 }
 
+float txb_text_coverage(float cov, float luminance, uint pol, float gamma, float ec, bool srgb_alpha) {
+    float a = saturate(cov);
+    float g = clamp(gamma, 1.0, 3.0);
+    float inv_g = 1.0 / g;
+    float ink_lin = saturate(luminance);
+    float ink_srgb = txb_srgb_encode(ink_lin);
+    if (pol == 1u) { return txb_gray_cov(a, ink_lin, ink_srgb, 0.94, g, inv_g, ec, srgb_alpha); }
+    if (pol == 2u) { return txb_gray_cov(a, ink_lin, ink_srgb, 0.06, g, inv_g, ec, srgb_alpha); }
+    float t = smoothstep(0.35, 0.65, ink_srgb);
+    return lerp(
+        txb_gray_cov(a, ink_lin, ink_srgb, 0.94, g, inv_g, ec, srgb_alpha),
+        txb_gray_cov(a, ink_lin, ink_srgb, 0.06, g, inv_g, ec, srgb_alpha),
+        t
+    );
+}
+
+// draw_pad packs DirectWrite grayscale blend params:
+//   bits  0..11: gamma * 1000 (1000..3000, 0 -> 1800)
+//   bits 12..19: grayscaleEnhancedContrast * 64 (0..255; defaults to 1.0 when gamma_milli == 0)
+//   bit  29    : emit sRGB-space alpha for non-opaque-backed DirectComposition glyphs
 float4 glyph_fs(GlyphVOut inp) : SV_Target0 {
     float coverage_scale = 1.0;
     uint pol = inp.clip_ix >> 30u;
@@ -599,7 +631,11 @@ float4 glyph_fs(GlyphVOut inp) : SV_Target0 {
     float4 lin = inp.color;
     float alpha = max(lin.a, 1e-6);
     float luminance = saturate(dot(lin.rgb / alpha, float3(0.2126, 0.7152, 0.0722)));
-    float boosted = txb_text_coverage(cov, luminance, pol) * coverage_scale;
+    uint gamma_milli = draw_pad & 0xFFFu;
+    float gamma = (gamma_milli == 0u) ? 1.8 : ((float)gamma_milli * 0.001);
+    float ec = (gamma_milli == 0u) ? 1.0 : ((float)((draw_pad >> 12u) & 0xFFu) * (1.0 / 64.0));
+    bool srgb_alpha = (draw_pad & 0x20000000u) != 0u;
+    float boosted = txb_text_coverage(cov, luminance, pol, gamma, ec, srgb_alpha) * coverage_scale;
     if (boosted <= 0.002) { discard; }
     return lin * boosted;
 }
@@ -850,4 +886,150 @@ float4 image_fs(ImageVOut inp) : SV_Target0 {
     float4 out_col = premul * unpack_f16x4(m.tint) * clip_cov;
     if (out_col.a <= 0.0005) { discard; }
     return out_col;
+}
+
+// -----------------------------------------------------------------------------
+// DirectComposition presentation resolve (linear-premul sRGB -> gamma-premul UNORM)
+// -----------------------------------------------------------------------------
+
+float4 dcomp_vs(uint vid : SV_VertexID) : SV_Position {
+    float2 uv = float2((float)((vid << 1u) & 2u), (float)(vid & 2u));
+    return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+
+// Reads raw B8G8R8A8_UNORM bytes from the B8G8R8A8_UNORM_SRGB scene target (srgb(C_lin * a), a)
+// and writes gamma-premultiplied (srgb(C_lin) * a, a) into the B8G8R8A8_UNORM composition
+// swapchain so DXGI_ALPHA_MODE_PREMULTIPLIED never receives RGB > A halos on translucent edges.
+float4 dcomp_fs(float4 pos : SV_Position) : SV_Target0 {
+    float4 p = image_tex.Load(int3(int2(pos.xy), 0));
+    if (p.a <= 0.0) { return float4(0.0, 0.0, 0.0, 0.0); }
+    if (p.a >= 1.0) { return p; }
+    float3 lin = float3(txb_srgb_decode(p.r), txb_srgb_decode(p.g), txb_srgb_decode(p.b));
+    float3 straight = saturate(lin / p.a);
+    float3 srgb = float3(txb_srgb_encode(straight.r), txb_srgb_encode(straight.g), txb_srgb_encode(straight.b));
+    return float4(min(srgb * p.a, float3(p.a, p.a, p.a)), p.a);
+}
+
+// -----------------------------------------------------------------------------
+// ClearType 3x1 dual-source glyph pipeline (opaque-backed, non-icon, frac_px == 0)
+// -----------------------------------------------------------------------------
+
+struct GlyphCtFOut {
+    float4 color : SV_Target0;
+    float4 mask  : SV_Target1;
+};
+
+GlyphVOut glyph_ct_vs(uint vid : SV_VertexID, uint inst_id : SV_InstanceID) {
+    uint iid = base_instance + inst_id;
+    GlyphInst g = glyphs[iid];
+    float2 o = unit_quad(vid);
+    float2 px0 = floor(g.pos);
+    float2 sz = unpack_f16x2(g.size);
+    float2 uvs = unpack_f16x2(g.uv_size);
+    GlyphVOut outv;
+    outv.cell = o * sz;
+    outv.pt = (px0 + outv.cell) / max(scale, 1e-4);
+    outv.pos = to_ndc(outv.pt);
+    outv.uv = unpack_f16x2(g.uv_pos) + o * uvs;
+    outv.color = unpack_f16x4(g.color);
+    outv.clip_ix = g.clip_ix;
+    outv.frac_px = float2(0.0, 0.0);
+    outv.size = sz;
+    return outv;
+}
+
+// Analytical inverse of a gamma-space ClearType blend onto a linear-light *_SRGB render target.
+// At gamma == 1.0 this matches txb_srgb_cov; at gamma == 2.2 it approaches linear-light blending.
+float3 txb_ct_gamma_cov(float3 a, float ink_lin, float ink_srgb, float bg_srgb, float gamma, float inv_gamma) {
+    float bg_lin = txb_srgb_decode(bg_srgb);
+    float denom = ink_lin - bg_lin;
+    if (abs(denom) < 0.02) { return a; }
+    float bg_g = pow(max(bg_srgb, 1e-6), gamma);
+    float ink_g = (ink_srgb > 0.0) ? pow(max(ink_srgb, 1e-6), gamma) : 0.0;
+    float3 mid = lerp(float3(bg_g, bg_g, bg_g), float3(ink_g, ink_g, ink_g), a);
+    float3 target_srgb = float3(
+        (mid.r > 0.0) ? pow(max(mid.r, 1e-6), inv_gamma) : 0.0,
+        (mid.g > 0.0) ? pow(max(mid.g, 1e-6), inv_gamma) : 0.0,
+        (mid.b > 0.0) ? pow(max(mid.b, 1e-6), inv_gamma) : 0.0
+    );
+    float3 target_lin = float3(
+        txb_srgb_decode(target_srgb.r),
+        txb_srgb_decode(target_srgb.g),
+        txb_srgb_decode(target_srgb.b)
+    );
+    return saturate((target_lin - float3(bg_lin, bg_lin, bg_lin)) / denom);
+}
+
+float3 txb_ct_coverage(float3 cov, float luminance, uint pol, float gamma) {
+    float3 a = saturate(cov);
+    float g = clamp(gamma, 1.0, 3.0);
+    float inv_g = 1.0 / g;
+    float ink_lin = saturate(luminance);
+    float ink_srgb = txb_srgb_encode(ink_lin);
+    if (pol == 1u) { return txb_ct_gamma_cov(a, ink_lin, ink_srgb, 0.94, g, inv_g); }
+    if (pol == 2u) { return txb_ct_gamma_cov(a, ink_lin, ink_srgb, 0.06, g, inv_g); }
+    float t = smoothstep(0.35, 0.65, ink_srgb);
+    return lerp(
+        txb_ct_gamma_cov(a, ink_lin, ink_srgb, 0.94, g, inv_g),
+        txb_ct_gamma_cov(a, ink_lin, ink_srgb, 0.06, g, inv_g),
+        t
+    );
+}
+
+// draw_pad packs DirectWrite ClearType blend params (from IDWriteRenderingParams / GetAlphaBlendParams):
+//   bits  0..11: gamma * 1000 (1000..3000, 0 -> 1800)
+//   bits 12..19: enhancedContrast * 64 (0..255)
+//   bits 20..27: clearTypeLevel * 255 (0..255)
+//   bit  28    : BGR subpixel order
+// Paired with SrcBlend=ONE, DestBlend=INV_SRC1_COLOR, SrcBlendAlpha=ZERO, DestBlendAlpha=ONE so
+// opaque dst.a == 1.0 stays strictly 1.0 for bit-exact DirectComposition pass-through.
+GlyphCtFOut glyph_ct_fs(GlyphVOut inp) {
+    float coverage_scale = 1.0;
+    uint pol = inp.clip_ix >> 30u;
+    uint slot = inp.clip_ix & 0xFFFFu;
+    if (slot < clip_count) {
+        ClipRect cr = clips[slot];
+        float cc = clip_coverage(cr, inp.pt, 0.5 / max(scale, 1.0));
+        if (cc <= 0.0005) { discard; }
+        coverage_scale = cc;
+        float4 box = cr.rect;
+        uint feather = (inp.clip_ix >> 16u) & 0x3FFFu;
+        if (feather != 0u) {
+            float edge = min(inp.pt.y - box.y, box.y + box.w - inp.pt.y);
+            coverage_scale *= saturate(edge * (64.0 / (float)feather));
+        }
+    }
+    float3 cov = atlas_ct.SampleLevel(atlas_samp, inp.uv, 0.0).rgb;
+    float ct_level = (float)((draw_pad >> 20u) & 0xFFu) * (1.0 / 255.0);
+    cov = lerp(cov.ggg, cov, ct_level);
+    if ((draw_pad & 0x10000000u) != 0u) {
+        cov = cov.bgr;
+    }
+    if (max(cov.r, max(cov.g, cov.b)) <= 0.002) { discard; }
+    uint gamma_milli = draw_pad & 0xFFFu;
+    float gamma = (gamma_milli == 0u) ? 1.8 : ((float)gamma_milli * 0.001);
+    float ec = (float)((draw_pad >> 12u) & 0xFFu) * (1.0 / 64.0);
+    float4 lin = inp.color;
+    float alpha = max(lin.a, 1e-6);
+    float3 straight = saturate(lin.rgb / alpha);
+    // Match DirectWrite's enhanced-contrast curve: full boost for dark/mid foregrounds (sRGB
+    // BT.601 luma <= 0.5), ramping linearly to zero at luma >= 0.75 so light-on-dark stays crisp.
+    if (ec > 0.0) {
+        float3 fg_srgb = float3(
+            txb_srgb_encode(straight.r),
+            txb_srgb_encode(straight.g),
+            txb_srgb_encode(straight.b)
+        );
+        float fg_luma = dot(fg_srgb, float3(0.299, 0.587, 0.114));
+        float k = ec * saturate((0.75 - fg_luma) * 4.0);
+        cov = (cov * (k + 1.0)) / (cov * k + 1.0);
+    }
+    float luminance = saturate(dot(straight, float3(0.2126, 0.7152, 0.0722)));
+    float3 boosted = txb_ct_coverage(cov, luminance, pol, gamma) * coverage_scale;
+    if (max(boosted.r, max(boosted.g, boosted.b)) <= 0.002) { discard; }
+    GlyphCtFOut outf;
+    // lin.rgb is already premultiplied by lin.a: lin.rgb * boosted == ink_lin * boosted * alpha.
+    outf.color = float4(lin.rgb * boosted, 0.0);
+    outf.mask = float4(lin.a * boosted, 1.0);
+    return outf;
 }

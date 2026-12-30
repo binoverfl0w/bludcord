@@ -34,6 +34,8 @@
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,11 +45,10 @@
 #include "../ui_shell_core.h"
 #include "../ui_ime.h"
 #include "../ui_inbox.h"
-#include "../ui_drops.h"
 
 #define INBOX_CAP 256
 #define BENCH_MAX 512
-#define MAX_HOTKEYS 32
+#define HOTKEYS_INIT_CAP 32u
 #define UI_OVERLAY_INLINE_CAP 32u
 // Max lead accepted from CADisplayLink.targetTimestamp ahead of mach_absolute_time (covers 24-120 Hz
 // displays with triple buffering while rejecting stale or bogus post-sleep/mock timestamps).
@@ -103,16 +104,26 @@ typedef struct MacShell {
     bool               ignores_mouse;
     bool               activating;
     bool               tabbed;
+    bool               unified_toolbar;
+    bool               entering_fullscreen;
     int32_t            launch_prev_pid;
     bool               changing_policy;
     bool               screen_share_private;
-    bool               dock_icon_visible;
     bool               has_origin;
     float              win_x;
     float              win_y;
     // NSWindow.delegate does not own it: this field does, until blood_ui_close.
     UiWinDelegate     *delegate;
     NSWindow          *window;
+    // Host-owned empty unified toolbar detached across native full screen (main thread only).
+    NSToolbar         *fullscreen_toolbar;
+    // Active host-owned NSAlert sheet (ObjC refs are main-thread-only; alert_token and
+    // next_alert_token are guarded by s->mu while live, and cleared without s->mu in
+    // detach_appkit once all borrows have drained).
+    NSAlert           *active_alert;
+    NSWindow          *alert_sheet;
+    uint32_t           alert_token;
+    uint32_t           next_alert_token;
     NSVisualEffectView *vibrancy;
     NSView            *content_bg;
     NSView            *metal_view;
@@ -128,9 +139,13 @@ typedef struct MacShell {
     bool               overlay_hits_explicit;
     // Main-thread-only: true while pointer hover last routed to a hosted sibling (latches one leave event).
     bool               pointer_on_sibling;
-    // Left-button drag owner latched at LeftMouseDown (main thread only): 0 none, 1 Blood, 2 hosted sibling.
+    // Drag owner latched at Left/Right/OtherMouseDown (main thread only): 0 none, 1 Blood, 2 hosted sibling.
     uint8_t            left_drag_owner;
+    uint8_t            right_drag_owner;
+    uint8_t            middle_drag_owner;
     NSView            *left_drag_sibling;
+    NSView            *right_drag_sibling;
+    NSView            *middle_drag_sibling;
     // Native glass and frost behind the whole window, made the first time blood_ui_set_glass asks
     // for them; glass_native says glass_view is an NSGlassEffectView rather than its fallback.
     NSView            *glass_view;
@@ -168,6 +183,9 @@ typedef struct MacShell {
     bool               quit_pending;
     uint32_t           quit_pending_mods;
     uint64_t           quit_pending_ns;
+    // Single-slot latch for UI_EV_ALERT when all inbox slots hold protected events (guarded by s->mu).
+    bool               alert_pending;
+    HostEvent          alert_pending_ev;
     int32_t            ev_w_16;
     int32_t            ev_h_16;
     // Latched only by live shells (!s->headless): on_icon_ready returns early on headless shells.
@@ -182,13 +200,13 @@ typedef struct MacShell {
     EventHandlerRef    hotkey_handler;
     // Carbon EventHotKeyID.signature for this shell/generation; atomic for cross-thread headless adopt.
     _Atomic uint32_t   hotkey_sig;
-    HotkeySlot         hotkeys[MAX_HOTKEYS];
+    HotkeySlot        *hotkeys;
+    size_t             hotkeys_cap;
 
     _Atomic uint32_t   cursor_kind;
     UiMacA11y         *a11y;
     UiImeCursor        ime_cursor;
-    char               ime_preedit[UI_IME_BUF_CAP];
-    uint32_t           ime_preedit_len;
+    UiImeBuf           ime_preedit;
     uint32_t           ime_preedit_sel_start;
     uint32_t           ime_preedit_sel_end;
     UiImeCommitQueue   ime_commits;
@@ -225,6 +243,8 @@ static int32_t         g_launch_prev_pid = 0;
 static UiShellWake     g_wake_pending = UI_SHELL_WAKE_INIT;
 
 _Static_assert((UI_COMMIT_COMPOSED & UI_MOD_REPEAT) == 0u, "UI_COMMIT_COMPOSED/UI_MOD_REPEAT overlap");
+_Static_assert((UI_BUTTON_MASK & (UI_MOD_CMD | UI_MOD_SHIFT | UI_MOD_OPT | UI_MOD_CTRL | UI_MOD_REPEAT)) == 0u, "UI_BUTTON_MASK/UI_MOD_* overlap");
+_Static_assert(((UI_BUTTON_MIDDLE << UI_BUTTON_SHIFT) & ~UI_BUTTON_MASK) == 0u, "UI_BUTTON_* range");
 
 static void finish_close_shell(MacShell *s);
 
@@ -294,7 +314,7 @@ static bool match_live_inbox_pending(void *ptr, void *ctx) {
     MacShell *cand = (MacShell *)ptr;
     if (cand->headless) return false;
     pthread_mutex_lock(&cand->mu);
-    bool pending = (cand->inbox_head != cand->inbox_tail) || cand->wake_pending || cand->fd_overflow || cand->quit_pending ||
+    bool pending = (cand->inbox_head != cand->inbox_tail) || cand->wake_pending || cand->fd_overflow || cand->quit_pending || cand->alert_pending ||
                    (cand->repaint_pending && !ui_shell_core_is_closing(&cand->core) &&
                     ui_shell_core_is_visible(&cand->core) &&
                     cand->ev_w_16 > 0 && cand->ev_h_16 > 0);
@@ -533,6 +553,8 @@ static void inbox_drop_non_quit_locked(MacShell *s) {
     s->queued_resize_synthetic = false;
     s->fd_overflow = false;
     s->repaint_pending = false;
+    s->alert_pending = false;
+    s->alert_pending_ev = (HostEvent){ 0 };
     (void)inbox_flush_quit_locked(s);
 }
 
@@ -574,6 +596,23 @@ static bool inbox_flush_quit_locked(MacShell *s) {
         return true;
     }
     return false;
+}
+
+static bool inbox_flush_alert_locked(MacShell *s) {
+    if (!s->alert_pending) return false;
+    if (inbox_push_core_locked(s, s->alert_pending_ev)) {
+        s->alert_pending = false;
+        s->alert_pending_ev = (HostEvent){ 0 };
+        return true;
+    }
+    return false;
+}
+
+static void inbox_push_alert_locked(MacShell *s, HostEvent ev) {
+    if (!s->alert_pending && inbox_push_core_locked(s, ev)) return;
+    s->alert_pending = true;
+    s->alert_pending_ev = ev;
+    pthread_cond_signal(&s->cv);
 }
 
 static void shell_record_ev_size_locked(MacShell *s, int32_t w16, int32_t h16) {
@@ -627,6 +666,7 @@ static bool inbox_flush_repaint_locked(MacShell *s) {
 
 static uint64_t inbox_drain_locked(MacShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
     (void)inbox_flush_quit_locked(s);
+    (void)inbox_flush_alert_locked(s);
     (void)inbox_flush_repaint_locked(s);
     uint64_t written = 0u;
     HostEvent ev;
@@ -634,7 +674,13 @@ static uint64_t inbox_drain_locked(MacShell *s, HostEvent *ev_buf, uint64_t ev_c
         ev_buf[written++] = ev;
     }
     written = ui_inbox_finish_drain_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, s->inbox_head, s->inbox_tail, ev_buf, written, ev_cap);
+    if (s->alert_pending && s->inbox_head == s->inbox_tail && written < ev_cap) {
+        ev_buf[written++] = s->alert_pending_ev;
+        s->alert_pending = false;
+        s->alert_pending_ev = (HostEvent){ 0 };
+    }
     if (s->quit_pending) (void)inbox_flush_quit_locked(s);
+    if (s->alert_pending) (void)inbox_flush_alert_locked(s);
     (void)inbox_flush_repaint_locked(s);
     return written;
 }
@@ -804,6 +850,7 @@ static bool apply_appearance(MacShell *s, bool light) {
     NSAppearance *vib_ap = [NSAppearance appearanceNamed:vib_name];
     bool changed = ![s->window.appearance.name isEqualToString:win_name];
     if (changed) s->window.appearance = win_ap;
+    if (s->alert_sheet && ![s->alert_sheet.appearance.name isEqualToString:win_name]) s->alert_sheet.appearance = win_ap;
     if (s->vibrancy && ![s->vibrancy.appearance.name isEqualToString:vib_name]) s->vibrancy.appearance = vib_ap;
     if (s->frost_view && ![s->frost_view.appearance.name isEqualToString:vib_name]) s->frost_view.appearance = vib_ap;
     if (s->glass_view && ![s->glass_view.appearance.name isEqualToString:vib_name]) s->glass_view.appearance = vib_ap;
@@ -814,7 +861,9 @@ static bool apply_appearance(MacShell *s, bool light) {
 }
 
 // Lays s->glass onto the window: glass and frost behind the Metal view at their opacities, tinted
-// and rounded, and the opaque backing hidden while either shows.
+// and rounded, and the opaque backing hidden while either shows. Still clips the content view to
+// corner_radius (and clears a prior clip) when neither shows, without creating glass or frost
+// views.
 static void apply_glass(MacShell *s) {
     if (!s || s->headless || !s->window || !s->metal_view) return;
     const GlassKnobs *k = &s->glass;
@@ -824,7 +873,13 @@ static void apply_glass(MacShell *s) {
     bool want_glass = gop > 0.002;
     bool want = want_glass || want_frost;
     NSView *root = s->window.contentView;
-    if (!root || (!want && !s->glass_view && !s->frost_view)) return;
+    if (!root) return;
+    float ui_sc = s->ui_scale > 0.0f ? s->ui_scale : 1.0f;
+    CGFloat radius = (isfinite(k->corner_radius) && k->corner_radius > 0.0f)
+        ? ((CGFloat)k->corner_radius * (CGFloat)ui_sc)
+        : 0.0;
+    bool had_radius = root.layer && root.layer.cornerRadius > 0.0;
+    if (!want && !s->glass_view && !s->frost_view && radius <= 0.0 && !had_radius) return;
     NSRect full = root.bounds;
     if (!s->frost_view && want_frost) {
         NSVisualEffectView *fv = [[NSVisualEffectView alloc] initWithFrame:full];
@@ -849,8 +904,6 @@ static void apply_glass(MacShell *s) {
         ap_changed = apply_appearance(s, s->theme_light);
     }
     s->glass_was_active = want;
-    float ui_sc = s->ui_scale > 0.0f ? s->ui_scale : 1.0f;
-    CGFloat radius = (isfinite(k->corner_radius) && k->corner_radius > 0.0f) ? (CGFloat)(k->corner_radius * ui_sc) : 0.0;
     root.wantsLayer = YES;
     root.layer.cornerRadius = radius;
     root.layer.cornerCurve = kCACornerCurveContinuous;
@@ -951,8 +1004,8 @@ static void set_display_link_active(MacShell *s, bool active) {
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
-static int hotkey_slot(const MacShell *s, uint32_t id) {
-    for (int i = 0; i < MAX_HOTKEYS; i++) if (s->hotkeys[i].used && s->hotkeys[i].id == id) return i;
+static ptrdiff_t hotkey_slot(const MacShell *s, uint32_t id) {
+    for (size_t i = 0; i < s->hotkeys_cap; i++) if (s->hotkeys[i].used && s->hotkeys[i].id == id) return (ptrdiff_t)i;
     return -1;
 }
 
@@ -1093,8 +1146,7 @@ static uint32_t utf16_offset_to_utf8(const uint8_t *bytes, uint32_t len, NSUInte
 
 typedef struct ImePreeditSnap {
     UiImeCursor cursor;
-    uint8_t     bytes[UI_IME_BUF_CAP];
-    uint32_t    len;
+    UiImeBuf    buf;
     uint32_t    sel_start;
     uint32_t    sel_end;
 } ImePreeditSnap;
@@ -1102,14 +1154,68 @@ typedef struct ImePreeditSnap {
 static void snapshot_ime_preedit(MacShell *s, ImePreeditSnap *out) {
     pthread_mutex_lock(&s->mu);
     out->cursor = s->ime_cursor;
-    uint32_t len = s->ime_preedit_len;
-    if (len >= UI_IME_BUF_CAP) len = UI_IME_BUF_CAP - 1u;
-    out->len = len;
-    if (len > 0u) memcpy(out->bytes, s->ime_preedit, len);
-    out->sel_start = s->ime_preedit_sel_start <= len ? s->ime_preedit_sel_start : len;
-    out->sel_end = s->ime_preedit_sel_end <= len ? s->ime_preedit_sel_end : len;
-    if (out->sel_end < out->sel_start) out->sel_end = out->sel_start;
+    const uint8_t *src = (const uint8_t *)ui_ime_buf_data(&s->ime_preedit);
+    if (!ui_ime_buf_set(&out->buf, src, (size_t)s->ime_preedit.len)) {
+        ui_ime_buf_clear(&out->buf);
+        out->sel_start = 0u;
+        out->sel_end = 0u;
+    } else {
+        uint32_t len = out->buf.len;
+        out->sel_start = s->ime_preedit_sel_start <= len ? s->ime_preedit_sel_start : len;
+        out->sel_end = s->ime_preedit_sel_end <= len ? s->ime_preedit_sel_end : len;
+        if (out->sel_end < out->sel_start) out->sel_end = out->sel_start;
+    }
     pthread_mutex_unlock(&s->mu);
+}
+
+enum { IME_ENCODE_STACK_CAP = 1024u };
+
+static bool ime_encode_nsstring(NSString *str, uint8_t *stack, size_t stack_cap,
+                                const uint8_t **out_bytes, size_t *out_len,
+                                uint8_t **out_heap) {
+    *out_bytes = stack;
+    *out_len = 0u;
+    *out_heap = NULL;
+    if (!str || str.length == 0u) return true;
+    NSUInteger u16_len = str.length;
+    if (u16_len <= stack_cap / 3u) {
+        *out_len = nsstring_to_utf8(str, stack, stack_cap);
+        return true;
+    }
+    NSUInteger exact = [str lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    if (exact > 0u) {
+        if (exact > (NSUInteger)INT32_MAX) return false;
+        if (exact <= stack_cap) {
+            *out_len = nsstring_to_utf8(str, stack, stack_cap);
+            return true;
+        }
+        uint8_t *buf = (uint8_t *)malloc((size_t)exact);
+        if (!buf) return false;
+        NSUInteger used = 0u;
+        NSRange rem = NSMakeRange(0u, 0u);
+        BOOL ok = [str getBytes:buf
+                      maxLength:exact
+                     usedLength:&used
+                       encoding:NSUTF8StringEncoding
+                        options:0
+                          range:NSMakeRange(0u, u16_len)
+                 remainingRange:&rem];
+        if (ok && rem.length == 0u && used == exact) {
+            *out_len = ui_utf8_clamp(buf, (size_t)used, (size_t)exact);
+            *out_bytes = buf;
+            *out_heap = buf;
+            return true;
+        }
+        free(buf);
+    }
+    if (u16_len > (NSUInteger)INT32_MAX / 3u) return false;
+    size_t cap = (size_t)u16_len * 3u;
+    uint8_t *buf = (uint8_t *)malloc(cap);
+    if (!buf) return false;
+    *out_len = nsstring_to_utf8(str, buf, cap);
+    *out_bytes = buf;
+    *out_heap = buf;
+    return true;
 }
 
 static NSString *plain_string_from_ime(id string) {
@@ -1181,7 +1287,11 @@ static inline double shell_overlay_edge_eps(double ui_sc) {
 
 static inline void shell_clear_pointer_latch(MacShell *s) {
     s->left_drag_owner = 0u;
+    s->right_drag_owner = 0u;
+    s->middle_drag_owner = 0u;
     s->left_drag_sibling = nil;
+    s->right_drag_sibling = nil;
+    s->middle_drag_sibling = nil;
     s->pointer_on_sibling = false;
 }
 
@@ -1359,9 +1469,63 @@ static _Thread_local bool     tl_test_ime_skip_saw_repeat = false;
     NSTrackingArea *_trackingArea;
 }
 @property (nonatomic, assign) uint64_t shellHandle;
+- (void)pushNonPanelMouseDown:(NSEvent *)e button:(uint32_t)button;
+@end
+
+@interface UiMetalView () <NSUserInterfaceValidations>
 @end
 
 static uint32_t translate_mods(NSEventModifierFlags flags);
+
+// Maps standard Edit menu responder actions to the EV_KEY chords Blood handles for keyboard
+// shortcuts (shared by action dispatch and NSUserInterfaceValidations).
+static bool ui_edit_action_key(SEL action, uint32_t *mods_out, int32_t *ch_out, int32_t *kc_out) {
+    uint32_t mods = UI_MOD_CMD;
+    int32_t ch = 0;
+    int32_t kc = 0;
+    if (action == @selector(undo:))           { ch = 'z'; kc = kVK_ANSI_Z; }
+    else if (action == @selector(redo:))      { mods = UI_MOD_CMD | UI_MOD_SHIFT; ch = 'z'; kc = kVK_ANSI_Z; }
+    else if (action == @selector(cut:))       { ch = 'x'; kc = kVK_ANSI_X; }
+    else if (action == @selector(copy:))      { ch = 'c'; kc = kVK_ANSI_C; }
+    else if (action == @selector(paste:))     { ch = 'v'; kc = kVK_ANSI_V; }
+    else if (action == @selector(selectAll:)) { ch = 'a'; kc = kVK_ANSI_A; }
+    else return false;
+    if (mods_out) *mods_out = mods;
+    if (ch_out) *ch_out = ch;
+    if (kc_out) *kc_out = kc;
+    return true;
+}
+
+// Reject nil-target AppKit fallback from a different key window (e.g. a sheet or floating panel)
+// onto a background main window; allow hidden/windowless calls when no window is key or attached.
+static bool edit_action_targets_view(NSView *view) {
+    NSWindow *win = view.window;
+    NSWindow *kw = NSApp ? [NSApp keyWindow] : nil;
+    return !kw || !win || kw == win;
+}
+
+static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
+    if (!edit_action_targets_view(view)) return;
+    uint32_t mods = 0u;
+    int32_t ch = 0;
+    int32_t kc = 0;
+    if (!ui_edit_action_key(action, &mods, &ch, &kc)) return;
+    bool wake = false;
+    {
+        BORROW_SHELL(s, handle);
+        if (!s || ui_shell_core_is_closing(&s->core)) return;
+        HostEvent ev = {
+            .kind = UI_INBOX_EV_KEY,
+            .mods = mods,
+            .a = ch,
+            .b = kc,
+            .t_ns = shell_now_ns(s),
+        };
+        bool pushed = inbox_push(s, ev);
+        wake = pushed && !s->headless && !tl_live_poll.in_appkit_send;
+    }
+    if (wake) post_wakeup_event();
+}
 
 @implementation UiMetalView
 - (CALayer *)makeBackingLayer { return [CAMetalLayer layer]; }
@@ -1387,30 +1551,7 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
 }
 #endif
 
-// ---- files dragged in from other programs ----
-
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
-    NSDictionary *only = @{ NSPasteboardURLReadingFileURLsOnlyKey: @YES };
-    if (!ui_drops_wanted() || ![sender.draggingPasteboard canReadObjectForClasses:@[[NSURL class]] options:only]) return NSDragOperationNone;
-    ui_drops_hang(true);
-    return NSDragOperationCopy;
-}
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender { (void)sender; return ui_drops_wanted() ? NSDragOperationCopy : NSDragOperationNone; }
-- (void)draggingExited:(id<NSDraggingInfo>)sender { (void)sender; ui_drops_hang(false); }
-- (void)draggingEnded:(id<NSDraggingInfo>)sender { (void)sender; ui_drops_hang(false); }
-- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
-    NSDictionary *only = @{ NSPasteboardURLReadingFileURLsOnlyKey: @YES };
-    NSArray<NSURL *> *all = [sender.draggingPasteboard readObjectsForClasses:@[[NSURL class]] options:only];
-    NSMutableString *text = [NSMutableString string];
-    for (NSURL *u in all) [text appendFormat:@"%@\n", u.filePathURL.absoluteString];
-    NSData *d = [text dataUsingEncoding:NSUTF8StringEncoding];
-    ui_drops_hang(false);
-    if (d.length == 0) return NO;
-    ui_drops_give((const uint8_t *)d.bytes, (uint64_t)d.length);
-    return YES;
-}
-
-- (void)mouseDown:(NSEvent *)e {
+- (void)pushNonPanelMouseDown:(NSEvent *)e button:(uint32_t)button {
     {
         BORROW_SHELL(s, self.shellHandle);
         if (s && !s->is_panel) {
@@ -1419,14 +1560,25 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
             NSPoint pt = [self convertPoint:e.locationInWindow fromView:nil];
             inbox_push(s, (HostEvent){
                 .kind = 4u,
-                .mods = translate_mods(e.modifierFlags),
+                .mods = translate_mods(e.modifierFlags) | (button << UI_BUTTON_SHIFT),
                 .a = (int32_t)lround(pt.x * inv_ui * 16.0),
                 .b = (int32_t)lround(pt.y * inv_ui * 16.0),
                 .t_ns = shell_now_ns(s),
             });
         }
     }
+}
+- (void)mouseDown:(NSEvent *)e {
+    [self pushNonPanelMouseDown:e button:UI_BUTTON_LEFT];
     [super mouseDown:e];
+}
+- (void)rightMouseDown:(NSEvent *)e {
+    [self pushNonPanelMouseDown:e button:UI_BUTTON_RIGHT];
+    [super rightMouseDown:e];
+}
+- (void)otherMouseDown:(NSEvent *)e {
+    if (e.buttonNumber == 2) [self pushNonPanelMouseDown:e button:UI_BUTTON_MIDDLE];
+    [super otherMouseDown:e];
 }
 
 - (void)updateTrackingAreas {
@@ -1447,7 +1599,7 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
     (void)e;
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return;
-    if (s->left_drag_owner != 0u || ([NSEvent pressedMouseButtons] & 1u) != 0u) return;
+    if (s->left_drag_owner != 0u || s->right_drag_owner != 0u || s->middle_drag_owner != 0u || ([NSEvent pressedMouseButtons] & 7u) != 0u) return;
     inbox_push(s, (HostEvent){ .kind = 3u, .a = -16, .b = -16, .t_ns = shell_now_ns(s) });
     post_wakeup_event();
 }
@@ -1610,65 +1762,88 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return;
     NSString *str = plain_string_from_ime(string);
-    uint8_t utf8[UI_IME_BUF_CAP];
-    size_t raw_len = nsstring_to_utf8(str, utf8, UI_IME_BUF_CAP - 1u);
+    uint8_t stack_utf8[IME_ENCODE_STACK_CAP];
+    const uint8_t *utf8 = stack_utf8;
+    size_t raw_len = 0u;
+    uint8_t *heap_utf8 = NULL;
+    if (!ime_encode_nsstring(str, stack_utf8, sizeof(stack_utf8), &utf8, &raw_len, &heap_utf8)) {
+        pthread_mutex_lock(&s->mu);
+        s->ime_handled_key = false;
+        pthread_mutex_unlock(&s->mu);
+        return;
+    }
     uint64_t ts = shell_now_ns(s);
     uint32_t scalar = first_scalar(str);
     pthread_mutex_lock(&s->mu);
     bool pushed = false;
-    bool composed = s->ime_preedit_len > 0u || s->ime_had_preedit;
+    bool accepted = false;
+    bool had_preedit = s->ime_preedit.len > 0u;
+    bool composed = had_preedit || s->ime_had_preedit;
     bool repeat = s->ime_in_key && s->ime_key_repeat && !composed;
-    s->ime_had_preedit = false;
-    s->ime_key_repeat = false;
-    bool had_preedit = s->ime_preedit_len > 0u;
-    if (had_preedit) {
-        s->ime_preedit_len = 0u;
-        s->ime_preedit_sel_start = 0u;
-        s->ime_preedit_sel_end = 0u;
-        s->ime_preedit[0] = '\0';
-    }
-    inbox_drop_stale_preedit_locked(s);
-    bool need_clear = had_preedit && !inbox_tail_is_preedit_clear_locked(s);
     if (raw_len > 0u) {
         uint32_t queued = ui_ime_commit_queue_push(&s->ime_commits, utf8, raw_len);
         if (queued > 0u) {
+            inbox_drop_stale_preedit_locked(s);
+            bool need_clear = had_preedit && !inbox_tail_is_preedit_clear_locked(s);
             uint32_t want = need_clear ? 2u : 1u;
             while (inbox_free_locked(s) < want) {
                 if (!ui_inbox_evict_one(s->inbox, INBOX_CAP, s->inbox_head, &s->inbox_tail)) break;
             }
-            uint32_t free_slots = inbox_free_locked(s);
-            if (free_slots == 0u) {
+            if (inbox_free_locked(s) == 0u) {
                 ui_ime_commit_queue_unpush(&s->ime_commits);
             } else {
-                if (need_clear && free_slots >= 2u &&
-                    inbox_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts })) {
-                    need_clear = false;
+                if (need_clear && inbox_free_locked(s) >= 2u &&
+                    inbox_push_locked(s, (HostEvent){
+                        .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts,
+                    })) {
                     pushed = true;
                 }
+                uint32_t mods = (composed ? UI_COMMIT_COMPOSED : 0u)
+                              | (repeat ? UI_MOD_REPEAT : 0u);
                 if (inbox_push_locked(s, (HostEvent){
                     .kind = UI_EV_COMMIT,
-                    .mods = (composed ? UI_COMMIT_COMPOSED : 0u) | (repeat ? UI_MOD_REPEAT : 0u),
+                    .mods = mods,
                     .a = (int32_t)queued,
                     .b = (int32_t)scalar,
                     .t_ns = ts,
                 })) {
-                    // With only one inbox slot left, `UI_COMMIT_COMPOSED` clears preedit atomically.
-                    need_clear = false;
+                    // With one inbox slot left, UI_COMMIT_COMPOSED clears preedit atomically.
                     pushed = true;
+                    accepted = true;
+                    if (had_preedit) {
+                        ui_ime_buf_clear(&s->ime_preedit);
+                        s->ime_preedit_sel_start = 0u;
+                        s->ime_preedit_sel_end = 0u;
+                    }
+                    s->ime_had_preedit = false;
+                    s->ime_key_repeat = false;
                 } else {
                     ui_ime_commit_queue_unpush(&s->ime_commits);
                 }
             }
         }
-    }
-    if (need_clear) {
-        if (inbox_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts })) {
-            pushed = true;
+    } else {
+        s->ime_had_preedit = false;
+        s->ime_key_repeat = false;
+        if (had_preedit) {
+            ui_ime_buf_clear(&s->ime_preedit);
+            s->ime_preedit_sel_start = 0u;
+            s->ime_preedit_sel_end = 0u;
         }
+        inbox_drop_stale_preedit_locked(s);
+        if (had_preedit && !inbox_tail_is_preedit_clear_locked(s)) {
+            if (inbox_push_locked(s, (HostEvent){
+                .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts,
+            })) {
+                pushed = true;
+            }
+        }
+        accepted = true;
     }
     bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
-    s->ime_handled_key = true;
+    s->ime_handled_key = accepted;
     pthread_mutex_unlock(&s->mu);
+    free(heap_utf8);
     if (wake) post_wakeup_event();
 }
 
@@ -1687,8 +1862,17 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return;
     NSString *str = plain_string_from_ime(string);
-    uint8_t utf8[UI_IME_BUF_CAP];
-    uint32_t copy_len = (uint32_t)nsstring_to_utf8(str, utf8, UI_IME_BUF_CAP - 1u);
+    uint8_t stack_utf8[IME_ENCODE_STACK_CAP];
+    const uint8_t *utf8 = stack_utf8;
+    size_t raw_len = 0u;
+    uint8_t *heap_utf8 = NULL;
+    if (!ime_encode_nsstring(str, stack_utf8, sizeof(stack_utf8), &utf8, &raw_len, &heap_utf8)) {
+        pthread_mutex_lock(&s->mu);
+        s->ime_handled_key = false;
+        pthread_mutex_unlock(&s->mu);
+        return;
+    }
+    uint32_t copy_len = (uint32_t)raw_len;
     uint32_t sel_s = 0u;
     uint32_t sel_e = 0u;
     if (selectedRange.location != NSNotFound && copy_len > 0u) {
@@ -1701,9 +1885,15 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
     }
     uint64_t ts = shell_now_ns(s);
     pthread_mutex_lock(&s->mu);
-    if (copy_len > 0u) memcpy(s->ime_preedit, utf8, copy_len);
-    s->ime_preedit[copy_len] = '\0';
-    s->ime_preedit_len = copy_len;
+    if (!ui_ime_buf_set(&s->ime_preedit, utf8, raw_len)) {
+        s->ime_handled_key = false;
+        pthread_mutex_unlock(&s->mu);
+        free(heap_utf8);
+        return;
+    }
+    copy_len = s->ime_preedit.len;
+    if (sel_s > copy_len) sel_s = copy_len;
+    if (sel_e > copy_len) sel_e = copy_len;
     if (s->ime_in_key && copy_len > 0u) s->ime_had_preedit = true;
     s->ime_key_repeat = false;
     s->ime_preedit_sel_start = sel_s;
@@ -1722,6 +1912,7 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
     bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
     s->ime_handled_key = true;
     pthread_mutex_unlock(&s->mu);
+    free(heap_utf8);
     if (wake) post_wakeup_event();
 }
 
@@ -1731,12 +1922,11 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
     uint64_t ts = shell_now_ns(s);
     pthread_mutex_lock(&s->mu);
     bool pushed = false;
-    bool had = s->ime_preedit_len > 0u;
-    s->ime_preedit_len = 0u;
+    bool had = s->ime_preedit.len > 0u;
+    ui_ime_buf_clear(&s->ime_preedit);
     s->ime_key_repeat = false;
     s->ime_preedit_sel_start = 0u;
     s->ime_preedit_sel_end = 0u;
-    s->ime_preedit[0] = '\0';
     inbox_drop_stale_preedit_locked(s);
     if (had && !inbox_tail_is_preedit_clear_locked(s)) {
         pushed = inbox_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts });
@@ -1752,15 +1942,21 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
 - (NSRange)selectedRange {
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return NSMakeRange(NSNotFound, 0);
-    ImePreeditSnap snap;
+    ImePreeditSnap snap = { 0 };
     snapshot_ime_preedit(s, &snap);
-    if (!snap.cursor.active && snap.len == 0u) return NSMakeRange(NSNotFound, 0);
+    if (!snap.cursor.active && snap.buf.len == 0u) {
+        ui_ime_buf_free(&snap.buf);
+        return NSMakeRange(NSNotFound, 0);
+    }
     NSUInteger anchor = snap.cursor.active ? (NSUInteger)snap.cursor.sel_start : 0u;
-    if (snap.len > 0u) {
-        NSUInteger s16 = utf8_byte_offset_to_utf16(snap.bytes, snap.len, snap.sel_start);
-        NSUInteger e16 = utf8_byte_offset_to_utf16(snap.bytes, snap.len, snap.sel_end);
+    if (snap.buf.len > 0u) {
+        const uint8_t *bytes = (const uint8_t *)ui_ime_buf_data(&snap.buf);
+        NSUInteger s16 = utf8_byte_offset_to_utf16(bytes, snap.buf.len, snap.sel_start);
+        NSUInteger e16 = utf8_byte_offset_to_utf16(bytes, snap.buf.len, snap.sel_end);
+        ui_ime_buf_free(&snap.buf);
         return NSMakeRange(anchor + s16, e16 >= s16 ? (e16 - s16) : 0u);
     }
+    ui_ime_buf_free(&snap.buf);
     uint32_t end = snap.cursor.sel_end >= snap.cursor.sel_start ? snap.cursor.sel_end : snap.cursor.sel_start;
     return NSMakeRange(anchor, (NSUInteger)(end - snap.cursor.sel_start));
 }
@@ -1768,18 +1964,24 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
 - (NSRange)markedRange {
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return NSMakeRange(NSNotFound, 0);
-    ImePreeditSnap snap;
+    ImePreeditSnap snap = { 0 };
     snapshot_ime_preedit(s, &snap);
-    if (snap.len == 0u) return NSMakeRange(NSNotFound, 0);
+    if (snap.buf.len == 0u) {
+        ui_ime_buf_free(&snap.buf);
+        return NSMakeRange(NSNotFound, 0);
+    }
     NSUInteger anchor = snap.cursor.active ? (NSUInteger)snap.cursor.sel_start : 0u;
-    return NSMakeRange(anchor, utf8_byte_offset_to_utf16(snap.bytes, snap.len, snap.len));
+    const uint8_t *bytes = (const uint8_t *)ui_ime_buf_data(&snap.buf);
+    NSUInteger len16 = utf8_byte_offset_to_utf16(bytes, snap.buf.len, snap.buf.len);
+    ui_ime_buf_free(&snap.buf);
+    return NSMakeRange(anchor, len16);
 }
 
 - (BOOL)hasMarkedText {
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return NO;
     pthread_mutex_lock(&s->mu);
-    bool has = s->ime_preedit_len > 0u;
+    bool has = s->ime_preedit.len > 0u;
     pthread_mutex_unlock(&s->mu);
     return has ? YES : NO;
 }
@@ -1788,22 +1990,40 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
     if (actualRange) *actualRange = NSMakeRange(NSNotFound, 0);
     BORROW_SHELL(s, self.shellHandle);
     if (!s || range.location == NSNotFound) return nil;
-    ImePreeditSnap snap;
+    ImePreeditSnap snap = { 0 };
     snapshot_ime_preedit(s, &snap);
-    if (snap.len == 0u) return nil;
+    if (snap.buf.len == 0u) {
+        ui_ime_buf_free(&snap.buf);
+        return nil;
+    }
+    const uint8_t *bytes = (const uint8_t *)ui_ime_buf_data(&snap.buf);
     NSUInteger anchor = snap.cursor.active ? (NSUInteger)snap.cursor.sel_start : 0u;
-    NSRange inter = NSIntersectionRange(range, NSMakeRange(anchor, utf8_byte_offset_to_utf16(snap.bytes, snap.len, snap.len)));
-    if (inter.length == 0u) return nil;
-    uint32_t b0 = utf16_offset_to_utf8(snap.bytes, snap.len, inter.location - anchor);
-    uint32_t b1 = utf16_offset_to_utf8(snap.bytes, snap.len, (inter.location - anchor) + inter.length);
-    if (b1 <= b0) return nil;
-    NSString *sub = [[NSString alloc] initWithBytes:snap.bytes + b0 length:(NSUInteger)(b1 - b0) encoding:NSUTF8StringEncoding];
-    if (!sub) return nil;
+    NSUInteger total16 = utf8_byte_offset_to_utf16(bytes, snap.buf.len, snap.buf.len);
+    NSRange inter = NSIntersectionRange(range, NSMakeRange(anchor, total16));
+    if (inter.length == 0u) {
+        ui_ime_buf_free(&snap.buf);
+        return nil;
+    }
+    uint32_t b0 = utf16_offset_to_utf8(bytes, snap.buf.len, inter.location - anchor);
+    uint32_t b1 = utf16_offset_to_utf8(bytes, snap.buf.len,
+                                       (inter.location - anchor) + inter.length);
+    if (b1 <= b0) {
+        ui_ime_buf_free(&snap.buf);
+        return nil;
+    }
+    NSString *sub = [[NSString alloc] initWithBytes:bytes + b0
+                                             length:(NSUInteger)(b1 - b0)
+                                           encoding:NSUTF8StringEncoding];
+    if (!sub) {
+        ui_ime_buf_free(&snap.buf);
+        return nil;
+    }
     if (actualRange) {
-        NSUInteger a0 = utf8_byte_offset_to_utf16(snap.bytes, snap.len, b0);
-        NSUInteger a1 = utf8_byte_offset_to_utf16(snap.bytes, snap.len, b1);
+        NSUInteger a0 = utf8_byte_offset_to_utf16(bytes, snap.buf.len, b0);
+        NSUInteger a1 = utf8_byte_offset_to_utf16(bytes, snap.buf.len, b1);
         *actualRange = NSMakeRange(anchor + a0, a1 >= a0 ? (a1 - a0) : 0u);
     }
+    ui_ime_buf_free(&snap.buf);
     return [[NSAttributedString alloc] initWithString:sub];
 }
 
@@ -1833,6 +2053,25 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
     (void)point;
     return NSNotFound;
 }
+
+// --- Standard Edit menu actions (their chords skip g_edit_menu in menu_bar_perform_key) ---
+- (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+    SEL action = item ? item.action : NULL;
+    if (!action) return NO;
+    if (ui_edit_action_key(action, NULL, NULL, NULL)) {
+        if (!edit_action_targets_view(self)) return NO;
+        BORROW_SHELL(s, self.shellHandle);
+        return (s != NULL && !ui_shell_core_is_closing(&s->core)) ? YES : NO;
+    }
+    return [self respondsToSelector:action];
+}
+
+- (void)undo:(id)sender      { (void)sender; dispatch_edit_action(self, self.shellHandle, _cmd); }
+- (void)redo:(id)sender      { (void)sender; dispatch_edit_action(self, self.shellHandle, _cmd); }
+- (void)cut:(id)sender       { (void)sender; dispatch_edit_action(self, self.shellHandle, _cmd); }
+- (void)copy:(id)sender      { (void)sender; dispatch_edit_action(self, self.shellHandle, _cmd); }
+- (void)paste:(id)sender     { (void)sender; dispatch_edit_action(self, self.shellHandle, _cmd); }
+- (void)selectAll:(id)sender { (void)sender; dispatch_edit_action(self, self.shellHandle, _cmd); }
 @end
 
 typedef struct {
@@ -1887,6 +2126,8 @@ static bool visit_pick_reopen_shell(void *ptr, void *ctx_ptr) {
 // Process-wide application delegate initialized once across all open shells.
 @interface UiAppDelegate : NSObject <NSApplicationDelegate>
 - (void)cmdQuit:(id)sender;
+- (void)handleQuitAppleEvent:(NSAppleEventDescriptor *)event
+              withReplyEvent:(NSAppleEventDescriptor *)replyEvent;
 @end
 
 @implementation UiAppDelegate
@@ -1901,6 +2142,24 @@ static bool visit_pick_reopen_shell(void *ptr, void *ctx_ptr) {
 - (void)cmdQuit:(id)sender {
     (void)sender;
     (void)fan_out_quit_app();
+}
+- (void)handleQuitAppleEvent:(NSAppleEventDescriptor *)event
+              withReplyEvent:(NSAppleEventDescriptor *)replyEvent {
+    (void)event;
+    (void)replyEvent;
+    // AppKit's default kAEQuitApplication handler calls terminate:, which turns
+    // applicationShouldTerminate:'s NSTerminateCancel into userCanceledErr (-128) even when
+    // Blood proceeds to exit. Deliver EV_QUIT(UI_QUIT_APP) directly and leave the reply at noErr;
+    // because the host has no async quit-reply callback, a quit later declined by the app also
+    // answers noErr.
+    // Skip fan_out_quit_app() when no live windowed shell is open so an open headless shell does
+    // not latch a pending event that makes blood_ui_wait return before the deferred terminate:.
+    if (!any_live_windowed_shell() || fan_out_quit_app() == 0u) {
+        // Defer terminate: until after this handler returns so the noErr reply is sent first.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSApp terminate:nil];
+        });
+    }
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
     (void)sender;
@@ -1927,6 +2186,54 @@ static bool visit_pick_reopen_shell(void *ptr, void *ctx_ptr) {
 }
 @end
 
+static bool shell_set_window_toolbar_preserving_frame(MacShell *s, NSWindow *target, NSToolbar *toolbar) {
+    NSRect frame = target.frame;
+    bool prev_prog = s->resizing_programmatic;
+    s->resizing_programmatic = true;
+    target.toolbar = toolbar;
+    bool restored_frame = false;
+    if (s->window == target && !ui_shell_core_is_closing(&s->core) && !NSEqualRects(target.frame, frame)) {
+        [target setFrame:frame display:NO];
+        restored_frame = true;
+    }
+    s->resizing_programmatic = prev_prog;
+    return restored_frame;
+}
+
+// Detach the host's own empty unified toolbar for native full screen so AppKit does not display
+// an empty overlay toolbar bar across the top of the window when the menu bar is revealed.
+static bool shell_stash_fullscreen_toolbar(MacShell *s, NSWindow *target) {
+    if (!s || !target || s->window != target || !s->unified_toolbar || s->fullscreen_toolbar) return false;
+    NSToolbar *toolbar = target.toolbar;
+    if (!toolbar || toolbar.delegate != nil || toolbar.items.count != 0) return false;
+    if (![toolbar.identifier isEqualToString:@"blood.unified"]) return false;
+    s->fullscreen_toolbar = toolbar;
+    bool restored_frame = shell_set_window_toolbar_preserving_frame(s, target, nil);
+    if (s->window == target && target.toolbar != nil) {
+        s->fullscreen_toolbar = nil;
+    }
+    return restored_frame;
+}
+
+static bool shell_restore_fullscreen_toolbar(MacShell *s, NSWindow *target) {
+    if (!s || !target || s->window != target || !s->fullscreen_toolbar) return false;
+    NSToolbar *saved = s->fullscreen_toolbar;
+    s->fullscreen_toolbar = nil;
+    if (target.toolbar != nil) return false;
+    return shell_set_window_toolbar_preserving_frame(s, target, saved);
+}
+
+// Reconcile toolbar attachment against AppKit's live full-screen bit once not mid-enter, covering
+// native tabbed windows (NSWindowTabGroup) and direct restores that skip willEnter/didExit.
+static bool shell_sync_fullscreen_toolbar(MacShell *s, NSWindow *target) {
+    if (!s || !target || s->window != target || s->entering_fullscreen) return false;
+    if (!s->unified_toolbar && !s->fullscreen_toolbar) return false;
+    if ((target.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+        return shell_stash_fullscreen_toolbar(s, target);
+    }
+    return shell_restore_fullscreen_toolbar(s, target);
+}
+
 static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *window, NSNotificationName name) {
     NSWindow *target = window;
     if (!target || !name) return;
@@ -1940,8 +2247,10 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
             s->in_live_resize = false;
         }
         s->sync_next_present = true;
+        s->entering_fullscreen = false;
         if ((target.styleMask & NSWindowStyleMaskFullScreen) == 0) {
             s->shadow_dirty = true;
+            (void)shell_restore_fullscreen_toolbar(s, target);
         }
         should_wake = !s->headless;
     }
@@ -1959,6 +2268,45 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
 @end
 
 @implementation UiWinDelegate
+- (void)windowWillEnterFullScreen:(NSNotification *)n {
+    NSWindow *target = n ? (NSWindow *)n.object : nil;
+    if (!target) return;
+    bool wake = false;
+    {
+        BORROW_SHELL(s, self.shellHandle);
+        if (s && s->window == target) {
+            s->entering_fullscreen = true;
+            wake = shell_stash_fullscreen_toolbar(s, target) && !s->headless;
+        }
+    }
+    if (wake) post_wakeup_event();
+}
+- (void)windowDidEnterFullScreen:(NSNotification *)n {
+    NSWindow *target = n ? (NSWindow *)n.object : nil;
+    if (!target) return;
+    bool wake = false;
+    {
+        BORROW_SHELL(s, self.shellHandle);
+        if (s && s->window == target) {
+            s->entering_fullscreen = false;
+            wake = shell_sync_fullscreen_toolbar(s, target) && !s->headless;
+        }
+    }
+    if (wake) post_wakeup_event();
+}
+- (void)windowDidExitFullScreen:(NSNotification *)n {
+    NSWindow *target = n ? (NSWindow *)n.object : nil;
+    if (!target) return;
+    bool wake = false;
+    {
+        BORROW_SHELL(s, self.shellHandle);
+        if (s && s->window == target) {
+            s->entering_fullscreen = false;
+            wake = shell_sync_fullscreen_toolbar(s, target) && !s->headless;
+        }
+    }
+    if (wake) post_wakeup_event();
+}
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
     notify_fullscreen_transition_failed(
         self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_ENTER_FULLSCREEN_NOTIFICATION
@@ -1976,9 +2324,7 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
     {
         BORROW_SHELL(s, self.shellHandle);
         if (s) {
-            s->left_drag_owner = 0u;
-            s->left_drag_sibling = nil;
-            s->pointer_on_sibling = false;
+            shell_clear_pointer_latch(s);
             win = s->window;
             resync = s->tabbed || g_close_menu_tabbed || g_close_menu_desired;
             inbox_push(s, (HostEvent){ .kind = UI_EV_BLUR, .t_ns = shell_now_ns(s) });
@@ -1996,6 +2342,7 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
         if (s) {
             have = true;
             tabbed = s->tabbed;
+            (void)shell_sync_fullscreen_toolbar(s, s->window);
             inbox_push(s, (HostEvent){ .kind = UI_EV_FOCUS, .t_ns = shell_now_ns(s) });
             post_wakeup_event();
         }
@@ -2010,8 +2357,10 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
         BORROW_SHELL(s, self.shellHandle);
         if (s) {
             live = true;
-            wake = !s->headless;
-            inbox_push_quit(s);
+            if (!s->window || !s->window.attachedSheet) {
+                wake = !s->headless;
+                inbox_push_quit(s);
+            }
         }
     }
     if (!live) return YES;
@@ -2082,18 +2431,54 @@ static void detach_appkit(MacShell *s) {
     if (s->delegate) s->delegate.shellHandle = 0uLL;
     if ([s->metal_view isKindOfClass:[UiMetalView class]]) ((UiMetalView *)s->metal_view).shellHandle = 0uLL;
     if ([s->overlay_metal_view isKindOfClass:[UiOverlayMetalView class]]) ((UiOverlayMetalView *)s->overlay_metal_view).shellHandle = 0uLL;
+    s->fullscreen_toolbar = nil;
+    s->entering_fullscreen = false;
+    NSWindow *old_sheet = s->alert_sheet;
+    NSAlert *old_alert = s->active_alert;
+    s->alert_sheet = nil;
+    s->active_alert = nil;
+    s->alert_token = 0u;
+    s->alert_pending = false;
+    s->alert_pending_ev = (HostEvent){ 0 };
+    (void)old_alert;
     if (s->window) {
-        if (s->tabbed || g_close_menu_tabbed || g_close_menu_desired) sync_close_menu_for_key_window(s->window);
-        s->window.delegate = nil;
-        [s->window orderOut:nil];
-        [s->window close];
+        NSWindow *closing = s->window;
+        s->window = nil;
+        bool was_key = closing.isKeyWindow || (NSApp != nil && [NSApp keyWindow] == closing)
+            || (old_sheet != nil && (old_sheet.isKeyWindow || (NSApp != nil && [NSApp keyWindow] == old_sheet)));
+        bool resync = s->tabbed || g_close_menu_tabbed || g_close_menu_desired;
+        closing.delegate = nil;
+        if (old_sheet) [closing endSheet:old_sheet returnCode:NSModalResponseAbort];
+        // Close directly without a prior orderOut: so AppKit can run its normal key-window handoff.
+        [closing close];
+        if (was_key && NSApp && NSApp.isActive) {
+            NSWindow *kw = [NSApp keyWindow];
+            if (!kw || kw == closing || kw == old_sheet) {
+                __block NSWindow *next = nil;
+                // Unlike orderedWindows (scripting API), this includes activating NSPanels.
+                [NSApp enumerateWindowsWithOptions:NSWindowListOrderedFrontToBack
+                                        usingBlock:^(NSWindow *cand, BOOL *stop) {
+                    if (cand == closing || cand == old_sheet || !cand.isVisible || cand.isMiniaturized) return;
+                    if (!cand.canBecomeKeyWindow) return;
+                    if ((cand.collectionBehavior & NSWindowCollectionBehaviorIgnoresCycle) != 0)
+                        return;
+                    if ([cand isKindOfClass:[NSPanel class]] &&
+                        (cand.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0) return;
+                    next = cand;
+                    *stop = YES;
+                }];
+                if (next) { [next makeKeyWindow]; resync = true; }
+            }
+        }
+        if (resync) sync_close_menu_for_key_window(closing);
     }
     s->display_link = nil;
     s->delegate = nil;
-    s->window = nil;
     if (s->metal) ui_metal_set_overlay_layer(s->metal, NULL);
     s->overlay_metal_view = nil;
     s->left_drag_sibling = nil;
+    s->right_drag_sibling = nil;
+    s->middle_drag_sibling = nil;
     s->pointer_on_sibling = false;
     s->metal_view = nil;
     s->vibrancy = nil;
@@ -2105,19 +2490,19 @@ static void detach_appkit(MacShell *s) {
 // Installs standard macOS App, Edit, View, and Window menus. Edit items target the first responder
 // (target = nil) so embedded native subviews (e.g. WKWebView, NSTextView) and auxiliary NSWindows
 // receive standard Cmd+Z/X/C/V/A shortcuts through [NSApp sendEvent:].
-static void build_native_menus(UiAppDelegate *del, NSString *title) {
+static void build_native_menus(UiAppDelegate *del, NSString *app_name) {
     NSMenu *menubar = [[NSMenu alloc] init];
     [NSApp setMainMenu:menubar];
 
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
     [menubar addItem:appItem];
-    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:title];
-    [appMenu addItemWithTitle:[@"Hide " stringByAppendingString:title] action:@selector(hide:) keyEquivalent:@"h"];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:app_name];
+    [appMenu addItemWithTitle:[@"Hide " stringByAppendingString:app_name] action:@selector(hide:) keyEquivalent:@"h"];
     NSMenuItem *hideOthers = [appMenu addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
     hideOthers.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [appMenu addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
     [appMenu addItem:[NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle:[@"Quit " stringByAppendingString:title] action:@selector(cmdQuit:) keyEquivalent:@"q"].target = del;
+    [appMenu addItemWithTitle:[@"Quit " stringByAppendingString:app_name] action:@selector(cmdQuit:) keyEquivalent:@"q"].target = del;
     [appItem setSubmenu:appMenu];
 
     NSMenuItem *editItem = [[NSMenuItem alloc] init];
@@ -2206,33 +2591,160 @@ static bool event_is_close_key(NSEvent *e) {
     return e.keyCode == 13; // kVK_ANSI_W: covers non-Latin layouts where AppKit falls back to ANSI keyCode.
 }
 
-// Dispatches a Cmd key equivalent through the main menu bar, skipping the Edit submenu when a
-// Blood view (or an active Blood overlay) owns the key so Cmd+Z/X/C/V/A stay routed to Blood
-// fields rather than being swallowed by AppKit or an obscured hosted sibling view. When
-// `skip_close_key` is true (a Cmd chord addressed to a non-key tabbed window), skips the Window
-// submenu on W/keyCode 13 without mutating `g_close_menu_item` or closing the key window.
+static unichar ascii_lower(unichar c) {
+    return (c >= 'A' && c <= 'Z') ? (unichar)(c + 32u) : c;
+}
+
+static bool is_ascii_lower(unichar c) {
+    return c >= 'a' && c <= 'z';
+}
+
+static bool event_matches_edit_char(NSEvent *e, unichar lower, bool has_cmd) {
+    if (!e || e.type != NSEventTypeKeyDown) return false;
+    // Use the Command layer for Cmd chords (handles non-Latin layouts such as Russian and
+    // Tifinagh-AZERTY without misfiring on non-ASCII letters like Turkish o-umlaut) and the
+    // unshifted layer otherwise.
+    NSString *tr = [e charactersByApplyingModifiers:has_cmd ? NSEventModifierFlagCommand : 0];
+    if (tr.length > 0) {
+        if (tr.length == 1) {
+            unichar tc = ascii_lower([tr characterAtIndex:0]);
+            if (tc == lower) return true;
+            // Keep ASCII letters on Command chords bound to the Command layer so layouts like
+            // Dvorak-QWERTY Cmd do not cross-match base-layer letters or punctuation.
+            if (has_cmd && (is_ascii_lower(lower) || is_ascii_lower(tc))) return false;
+        } else if (has_cmd && is_ascii_lower(lower)) {
+            return false;
+        }
+    }
+    // Also check charactersIgnoringModifiers for shifted punctuation (e.g. "!" vs "1"),
+    // 0xF700..0xF8FF function/nav keys (where UCKeyTranslate yields control codes), and empty tr.
+    NSString *ign = e.charactersIgnoringModifiers;
+    return ign.length == 1 && ascii_lower([ign characterAtIndex:0]) == lower;
+}
+
+// Matches one of the six nil-target Edit items Blood handles itself (ui_edit_action_key) and writes
+// its canonical (mods, ch) chord so remapped equivalents and non-Latin layouts deliver the chord
+// edit_core.blood expects while other Edit items (Emoji & Symbols, Dictation, custom) still run.
+static bool match_blood_edit_key(NSEvent *e, uint32_t *mods_out, int32_t *ch_out) {
+    NSMenu *bar = [NSApp mainMenu];
+    if (!bar || !e || e.type != NSEventTypeKeyDown) return false;
+    if (!g_edit_menu || g_edit_menu.supermenu != bar) return false;
+    const NSEventModifierFlags mask =
+        NSEventModifierFlagCommand | NSEventModifierFlagShift |
+        NSEventModifierFlagOption | NSEventModifierFlagControl |
+        NSEventModifierFlagFunction;
+    NSEventModifierFlags ev_mods = e.modifierFlags & mask;
+    bool has_cmd = (ev_mods & NSEventModifierFlagCommand) != 0;
+    bool auto_en = g_edit_menu.autoenablesItems;
+    for (NSMenuItem *it in g_edit_menu.itemArray) {
+        uint32_t def_mods = 0u;
+        int32_t def_ch = 0;
+        if (it.target != nil
+            || (it.isHiddenOrHasHiddenAncestor && !it.allowsKeyEquivalentWhenHidden)) continue;
+        if (!auto_en && !it.isEnabled) continue;
+        if (!ui_edit_action_key(it.action, &def_mods, &def_ch, NULL)) continue;
+        NSString *eq = it.keyEquivalent;
+        if (eq.length != 1) continue;
+        unichar ec = [eq characterAtIndex:0];
+        NSEventModifierFlags want_mods = it.keyEquivalentModifierMask & mask;
+        if (ec >= 'A' && ec <= 'Z') {
+            ec = (unichar)(ec + 32u);
+            want_mods |= NSEventModifierFlagShift;
+        }
+        // AppKit sets Function on 0xF700..0xF8FF events even when menu items omit it; keep
+        // Function for ordinary keys so Fn+Cmd+C stays distinct from Cmd+C.
+        NSEventModifierFlags cmp_mask = mask;
+        if (ec >= 0xF700u && ec <= 0xF8FFu) cmp_mask &= ~NSEventModifierFlagFunction;
+        if ((ev_mods & cmp_mask) != (want_mods & cmp_mask)) continue;
+        if (event_matches_edit_char(e, ec, has_cmd)) {
+            if (mods_out) *mods_out = def_mods;
+            if (ch_out) *ch_out = def_ch;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Dispatches a Cmd or Globe key equivalent through the main menu bar. Stops before the Edit submenu
+// on Blood-owned Edit items (Cmd+Z/Shift+Z/X/C/V/A, or their remapped equivalents) so the caller
+// delivers their canonical chord to Blood instead of AppKit or an obscured hosted sibling view.
+// When `skip_close_key` is true (a Cmd chord addressed to a non-key tabbed window), skips the
+// Window submenu on W/keyCode 13 without mutating `g_close_menu_item` or closing the key window.
 static bool menu_bar_perform_key(NSEvent *e, bool skip_close_key) {
     NSMenu *bar = [NSApp mainMenu];
     if (!bar || !e || e.type != NSEventTypeKeyDown) return false;
-    NSMenu *skip_menu = (skip_close_key && g_close_menu_item && event_is_close_key(e))
+    bool has_cmd = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
+    NSMenu *skip_menu = (skip_close_key && has_cmd && g_close_menu_item && event_is_close_key(e))
         ? g_close_menu_item.menu : nil;
     for (NSMenuItem *top in bar.itemArray) {
         NSMenu *sub = top.submenu;
-        if (!sub || sub == g_edit_menu || sub == skip_menu) continue;
+        if (!sub || sub == skip_menu) continue;
+        if (sub == g_edit_menu && match_blood_edit_key(e, NULL, NULL)) return false;
         if ([sub performKeyEquivalent:e]) return true;
     }
     return false;
 }
 
-static void ensure_app_initialized(NSString *title) {
+static NSString *bundle_nonempty_string(NSBundle *bundle, NSString *key) {
+    NSDictionary *dicts[2] = { bundle.localizedInfoDictionary, bundle.infoDictionary };
+    for (size_t i = 0; i < 2; i++) {
+        id val = dicts[i][key];
+        if ([val isKindOfClass:[NSString class]] && ((NSString *)val).length > 0) {
+            return (NSString *)val;
+        }
+    }
+    return nil;
+}
+
+static NSString *resolve_app_name(NSBundle *bundle) {
+    NSString *name = bundle_nonempty_string(bundle, @"CFBundleDisplayName");
+    if (!name) name = bundle_nonempty_string(bundle, @"CFBundleName");
+    if (!name) name = [[NSProcessInfo processInfo] processName];
+    return name ? name : @"";
+}
+
+static bool bundle_info_bool(NSDictionary *info, NSString *key) {
+    id val = info[key];
+    if ([val isKindOfClass:[NSNumber class]]) return [(NSNumber *)val boolValue] != NO;
+    if ([val isKindOfClass:[NSString class]]) {
+        NSString *str = (NSString *)val;
+        return [str isEqualToString:@"1"] ||
+               [str caseInsensitiveCompare:@"yes"] == NSOrderedSame ||
+               [str caseInsensitiveCompare:@"true"] == NSOrderedSame;
+    }
+    return false;
+}
+
+static NSApplicationActivationPolicy initial_activation_policy(NSDictionary *info) {
+    if (bundle_info_bool(info, @"LSBackgroundOnly")) {
+        return NSApplicationActivationPolicyProhibited;
+    }
+    if (bundle_info_bool(info, @"LSUIElement")) {
+        return NSApplicationActivationPolicyAccessory;
+    }
+    return NSApplicationActivationPolicyRegular;
+}
+
+static void ensure_app_initialized(void) {
     if (g_app_inited) return;
+    bool had_app = (NSApp != nil);
     [NSApplication sharedApplication];
     NSWindow.allowsAutomaticWindowTabbing = NO;
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    NSBundle *bundle = [NSBundle mainBundle];
+    NSApplicationActivationPolicy policy = initial_activation_policy(bundle.infoDictionary);
+    NSApplicationActivationPolicy cur = [NSApp activationPolicy];
+    if (had_app && cur != NSApplicationActivationPolicyProhibited) policy = cur;
+    if (cur != policy) [NSApp setActivationPolicy:policy];
     g_app_delegate = [[UiAppDelegate alloc] init];
     [NSApp setDelegate:g_app_delegate];
-    build_native_menus(g_app_delegate, title);
+    build_native_menus(g_app_delegate, resolve_app_name(bundle));
     [NSApp finishLaunching];
+    // Install after finishLaunching so AppKit does not replace it with its default quit handler.
+    [[NSAppleEventManager sharedAppleEventManager]
+        setEventHandler:g_app_delegate
+            andSelector:@selector(handleQuitAppleEvent:withReplyEvent:)
+          forEventClass:kCoreEventClass
+             andEventID:kAEQuitApplication];
     NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
     pid_t self_pid = getpid();
     if (front && front.processIdentifier > 0 && front.processIdentifier != self_pid &&
@@ -2268,6 +2780,41 @@ static void print_percentiles(const char *label, uint64_t *arr, uint32_t n) {
 }
 
 uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t title_len, uint64_t kind) {
+    bool headless_daemon = (kind & UI_WINDOW_HEADLESS_DAEMON) != 0;
+    bool headless = headless_daemon;
+    bool custom_headless = headless_daemon;
+    const char *png_path = NULL;
+    int script_len = 240;
+    int max_frames = 0;
+    // Inspect process CLI flags via _NSGetArgc/_NSGetArgv (supports --headless-render on headless
+    // macOS without waking displays).
+    int argc = *_NSGetArgc();
+    char **argv = *_NSGetArgv();
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--headless-render") == 0 && i + 1 < argc) {
+            headless = true;
+            png_path = argv[++i];
+        } else if (strcmp(argv[i], "--headless-daemon") == 0) {
+            headless = true;
+            custom_headless = true;
+            headless_daemon = true;
+        } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
+            int n = atoi(argv[++i]);
+            script_len = n < 16 ? 16 : (n > 100000 ? 100000 : n);
+            max_frames = n < 1 ? 1 : (n > 100000 ? 100000 : n);
+        }
+    }
+    if (!headless) {
+        @autoreleasepool {
+            // AppKit forbids windows while LSBackgroundOnly stays Prohibited; reject before
+            // allocating a shell slot or initializing NSApp.
+            if (bundle_info_bool([NSBundle mainBundle].infoDictionary, @"LSBackgroundOnly") &&
+                (!NSApp || [NSApp activationPolicy] == NSApplicationActivationPolicyProhibited)) {
+                return 0;
+            }
+        }
+    }
+
     MacShell *s = calloc(1, sizeof(MacShell));
     if (!s) return 0;
     if (pthread_mutex_init(&s->mu, NULL) != 0) { free(s); return 0; }
@@ -2275,7 +2822,6 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
     if (pthread_cond_init(&s->cv, NULL) != 0) { pthread_mutex_destroy(&s->a11y_mu); pthread_mutex_destroy(&s->mu); free(s); return 0; }
     ui_shell_core_init(&s->core, false);
     bool start_hidden = (kind & UI_WINDOW_START_HIDDEN) != 0;
-    bool headless_daemon = (kind & UI_WINDOW_HEADLESS_DAEMON) != 0;
     bool unified_toolbar = (kind & UI_WINDOW_UNIFIED_TOOLBAR) != 0;
     bool start_light = (kind & UI_WINDOW_LIGHT) != 0;
     s->theme_light = start_light;
@@ -2286,38 +2832,20 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
     s->ev_h_16 = (int32_t)(s->h_pt * 16u);
     s->scale = (kind & UI_WINDOW_SCALE_1X) != 0 ? 1.0f : 2.0f;
     s->ui_scale = 1.0f;
-    s->script_len = 240;
+    s->script_len = script_len;
+    s->max_frames = max_frames;
     atomic_init(&s->hotkey_sig, (uint32_t)mac_next_hotkey_signature());
     s->is_overlay = base_kind == UI_WINDOW_OVERLAY_HUD;
     s->is_panel = base_kind == UI_WINDOW_FLOATING_PANEL || s->is_overlay;
     s->no_key = (kind & UI_WINDOW_NO_KEY) != 0 || s->is_overlay;
     s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0;
     s->activating = (kind & UI_WINDOW_ACTIVATING) != 0 && !s->no_key;
-    s->dock_icon_visible = true;
-    if (headless_daemon) {
-        s->headless = true;
-        s->custom_headless = true;
-        s->headless_daemon = true;
-    }
-
-    // Inspect process CLI flags via _NSGetArgc/_NSGetArgv (supports --headless-render on headless macOS without waking displays).
-    int argc = *_NSGetArgc();
-    char **argv = *_NSGetArgv();
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--headless-render") == 0 && i + 1 < argc) {
-            s->headless = true;
-            s->png_path = argv[++i];
-        } else if (strcmp(argv[i], "--headless-daemon") == 0) {
-            s->headless = true;
-            s->custom_headless = true;
-            s->headless_daemon = true;
-        } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-            int n = atoi(argv[++i]);
-            s->script_len = n < 16 ? 16 : (n > 100000 ? 100000 : n);
-            s->max_frames = n < 1 ? 1 : (n > 100000 ? 100000 : n);
-        }
-    }
+    s->headless = headless;
+    s->custom_headless = custom_headless;
+    s->headless_daemon = headless_daemon;
+    s->png_path = png_path;
     s->tabbed = base_kind == UI_WINDOW_STANDARD && (kind & UI_WINDOW_TABBED) != 0 && !s->headless;
+    s->unified_toolbar = unified_toolbar && !s->is_panel;
     if (s->headless_daemon) {
         s->max_frames = 0;
     } else if (s->headless && !s->custom_headless) {
@@ -2363,7 +2891,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             : nil;
         // A title that is not UTF-8 still names the window: the process's own name stands in.
         if (!tstr || tstr.length == 0) tstr = [[NSProcessInfo processInfo] processName];
-        ensure_app_initialized(tstr);
+        ensure_app_initialized();
         s->launch_prev_pid = g_launch_prev_pid;
 
         UiWinDelegate *del = [[UiWinDelegate alloc] init];
@@ -2469,7 +2997,6 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
         // contentsGravity to top-left instead of kCAGravityResize (preventing frame stretch).
         UiMetalView *mv = [[UiMetalView alloc] initWithFrame:rect];
         mv.shellHandle = handle;
-        [mv registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         mv.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
         mv.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
         mv.wantsLayer = YES;
@@ -2548,7 +3075,7 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
             [s->window makeKeyAndOrderFront:nil];
             [NSApp activateIgnoringOtherApps:YES];
         }
-        if (visible && !s->no_key && s->metal_view) [s->window makeFirstResponder:s->metal_view];
+        if (visible && !s->no_key && s->metal_view && !s->window.attachedSheet) [s->window makeFirstResponder:s->metal_view];
     }
     return 1;
 }
@@ -2578,12 +3105,10 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
     BORROW_SHELL(s, host);
     if (!s || light > 1uLL) return 0;
     s->theme_light = (light != 0uLL);
+    s->glass.appearance = s->theme_light ? GlassAppearance_Light : GlassAppearance_Dark;
     if (s->headless || !s->window) return 1;
-    bool glass_active = clamp01(s->glass.glass_opacity) > 0.002 || clamp01(s->glass.frost_opacity) > 0.002;
-    if (!glass_active) {
-        @autoreleasepool {
-            if (apply_appearance(s, s->theme_light)) [s->window invalidateShadow];
-        }
+    @autoreleasepool {
+        if (apply_appearance(s, s->theme_light)) [s->window invalidateShadow];
     }
     return 1;
 }
@@ -2629,7 +3154,7 @@ static uint32_t pack_wheel_mods(
     return translate_mods(flags)
         | (p << UI_WHEEL_PHASE_SHIFT)
         | (m << UI_WHEEL_MOMENTUM_SHIFT)
-        | (precise ? UI_WHEEL_PRECISE : 0u);
+        | (precise ? UI_WHEEL_PRECISE : UI_WHEEL_NOTCH);
 }
 
 // The HostEvent key code of a named key (pkg/ui/shell_core.blood's mac_key reads the same table):
@@ -2679,6 +3204,27 @@ static uint32_t first_scalar(NSString *str) {
     return hi;
 }
 
+static bool is_printable_key_scalar(uint32_t ch) {
+    return ch >= 32u && ch != 127u && (ch < 0xF700u || ch > 0xF8FFu);
+}
+
+// Cmd chords and printable non-named Globe/Fn chords (e.g. Globe+F, Globe+E) try the menu bar.
+// AppKit also sets NSEventModifierFlagFunction on arrows, F1-F35, and nav/edit keys (Home, End,
+// PageUp, PageDown, ForwardDelete, Help, Clear), so named and 0xF700..0xF8FF keys stay excluded.
+static bool key_tries_menu(NSEventModifierFlags flags, int32_t named, uint32_t ign_scalar) {
+    if ((flags & NSEventModifierFlagCommand) != 0) return true;
+    return (flags & NSEventModifierFlagFunction) != 0
+        && named == 0
+        && is_printable_key_scalar(ign_scalar);
+}
+
+// Non-Cmd keys go to IME when a cursor is active and either a composition is in progress
+// (including Ctrl chords and named keys) or the key is a non-Ctrl, non-named key.
+static bool key_tries_ime(uint32_t mods, int32_t named, bool ime_active, bool ime_composing) {
+    if ((mods & UI_MOD_CMD) != 0u || !ime_active) return false;
+    return ime_composing || ((mods & UI_MOD_CTRL) == 0u && named == 0);
+}
+
 // Opt-in headless smoke script (enabled only when BLOOD_UI_HEADLESS_SCRIPT=1 without
 // --headless-daemon / UI_WINDOW_HEADLESS_DAEMON): a move to the centre, Tab, Space, Right, Down,
 // a typed 'a' and Ctrl+Cmd+F, then 120 Hz ticks until script_len events have run, and a quit.
@@ -2697,7 +3243,7 @@ static uint64_t headless_next_event(MacShell *s, HostEvent *ev_buf) {
         case 6: ev.kind = 7u; ev.mods = 1u | 8u; ev.a = 'f'; break;
         case 7: ev.kind = 1u;
             // The first registered hotkey fires once, as Carbon would deliver it.
-            for (int i = 0; i < MAX_HOTKEYS; i++) {
+            for (size_t i = 0; i < s->hotkeys_cap; i++) {
                 if (s->hotkeys[i].used) { ev.kind = UI_EV_HOTKEY; ev.a = (int32_t)s->hotkeys[i].id; break; }
             }
             break;
@@ -2903,8 +3449,9 @@ static uint64_t blood_ui_poll_impl(
     flush_fd_overflow(host, s);
     pthread_mutex_lock(&s->mu);
     (void)inbox_flush_quit_locked(s);
+    (void)inbox_flush_alert_locked(s);
     (void)inbox_flush_repaint_locked(s);
-    bool wake_pending = s->wake_pending || s->fd_overflow || s->quit_pending;
+    bool wake_pending = s->wake_pending || s->fd_overflow || s->quit_pending || s->alert_pending;
     s->wake_pending = false;
     pthread_mutex_unlock(&s->mu);
     // Check all live shell inboxes before blocking on NSApp; wait_ms == 0 is strictly non-blocking.
@@ -2939,29 +3486,71 @@ static uint64_t blood_ui_poll_impl(
                 if (!dst && e.window == nil && t == NSEventTypeFlagsChanged) {
                     dst = borrow_shell_for_nswindow([NSApp keyWindow], &dst_handle);
                 }
-                if (!dst) {
-                    tl_live_poll.in_appkit_send = true;
-                    [NSApp sendEvent:e];
-                    tl_live_poll.in_appkit_send = false;
+                if (!dst || (dst->window && dst->window.attachedSheet != nil)) {
+                    bool drop_repeat_enter = false;
+                    if (dst) {
+                        shell_clear_pointer_latch(dst);
+                        end_shell_borrow(dst);
+                        dst = NULL;
+                    } else if (t == NSEventTypeKeyDown && e.isARepeat &&
+                               named_key_code(e.keyCode) == UI_KEY_ENTER &&
+                               e.window != nil && e.window.sheetParent != nil) {
+                        // Ignore auto-repeated Return/Enter on host-owned alert sheets so a key
+                        // held before the sheet appeared cannot immediately confirm it.
+                        uint64_t ph = 0uLL;
+                        MacShell *ps __attribute__((cleanup(shell_borrow_cleanup))) =
+                            borrow_shell_for_nswindow(e.window.sheetParent, &ph);
+                        drop_repeat_enter = (ps != NULL && ps->alert_sheet == e.window);
+                    }
+                    if (!drop_repeat_enter) {
+                        tl_live_poll.in_appkit_send = true;
+                        [NSApp sendEvent:e];
+                        tl_live_poll.in_appkit_send = false;
+                    }
                 } else {
                     uint64_t ts = shell_now_ns(dst);
                     double inv_ui = (dst->ui_scale > 0.0f) ? (1.0 / (double)dst->ui_scale) : 1.0;
                     bool has_sibling = shell_has_sibling_above_metal(dst);
                     bool overlay_active = dst->overlay_metal_view && !dst->overlay_metal_view.isHidden;
-                    if (t == NSEventTypeMouseMoved || t == NSEventTypeLeftMouseDragged) {
+                    bool is_middle_ev = (t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp || t == NSEventTypeOtherMouseDragged)
+                        && e.buttonNumber == 2;
+                    bool is_btn_drag = (t == NSEventTypeLeftMouseDragged || t == NSEventTypeRightMouseDragged
+                        || (is_middle_ev && t == NSEventTypeOtherMouseDragged));
+                    bool is_btn_down = (t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown
+                        || (is_middle_ev && t == NSEventTypeOtherMouseDown));
+                    bool is_btn_up = (t == NSEventTypeLeftMouseUp || t == NSEventTypeRightMouseUp
+                        || (is_middle_ev && t == NSEventTypeOtherMouseUp));
+                    bool is_extra_mouse = (t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp || t == NSEventTypeOtherMouseDragged)
+                        && !is_middle_ev;
+                    if (t == NSEventTypeMouseMoved || is_btn_drag) {
+                        uint8_t *owner_ptr = NULL;
+                        NSView *__strong *sib_ptr = NULL;
                         if (t == NSEventTypeMouseMoved) {
                             dst->left_drag_owner = 0u;
+                            dst->right_drag_owner = 0u;
+                            dst->middle_drag_owner = 0u;
                             dst->left_drag_sibling = nil;
+                            dst->right_drag_sibling = nil;
+                            dst->middle_drag_sibling = nil;
+                        } else if (t == NSEventTypeLeftMouseDragged) {
+                            owner_ptr = &dst->left_drag_owner;
+                            sib_ptr = &dst->left_drag_sibling;
+                        } else if (t == NSEventTypeRightMouseDragged) {
+                            owner_ptr = &dst->right_drag_owner;
+                            sib_ptr = &dst->right_drag_sibling;
+                        } else {
+                            owner_ptr = &dst->middle_drag_owner;
+                            sib_ptr = &dst->middle_drag_sibling;
                         }
                         bool send_to_sibling = false;
                         bool hit_checked = false;
                         NSView *hit_v = nil;
-                        if (t == NSEventTypeLeftMouseDragged && dst->left_drag_owner != 0u) {
-                            // Route drags by the owner latched at LeftMouseDown so drags crossing the
+                        if (is_btn_drag && *owner_ptr != 0u) {
+                            // Route drags by the owner latched at MouseDown so drags crossing the
                             // Blood / hosted-NSView boundary never stall or get hijacked mid-gesture.
-                            NSView *drag_sib = (dst->left_drag_owner == 2u && has_sibling)
-                                ? hosted_sibling_root(dst, dst->left_drag_sibling) : nil;
-                            if (dst->left_drag_owner == 2u && drag_sib == nil) dst->left_drag_sibling = nil;
+                            NSView *drag_sib = (*owner_ptr == 2u && has_sibling)
+                                ? hosted_sibling_root(dst, *sib_ptr) : nil;
+                            if (*owner_ptr == 2u && drag_sib == nil) *sib_ptr = nil;
                             send_to_sibling = (drag_sib != nil)
                                 && !shell_overlay_blocks_view(dst, overlay_active, drag_sib);
                         } else if (overlay_active || has_sibling) {
@@ -2980,17 +3569,23 @@ static uint64_t blood_ui_poll_impl(
                             [NSApp sendEvent:e];
                             tl_live_poll.in_appkit_send = false;
                         } else {
-                            bool sibling_drag = (t == NSEventTypeLeftMouseDragged && dst->left_drag_owner == 2u);
+                            bool sibling_drag = is_btn_drag && *owner_ptr == 2u;
                             if (!hit_checked && overlay_active) hit_v = shell_hit_view(dst, e.locationInWindow);
                             bool over_overlay = overlay_active && hit_v == dst->overlay_metal_view;
                             if (dst->metal_view && !sibling_drag) {
                                 dst->pointer_on_sibling = false;
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 3u, .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){
+                                    .kind = 3u,
+                                    .mods = translate_mods(e.modifierFlags),
+                                    .a = (int32_t)lround(pt.x * inv_ui * 16.0),
+                                    .b = (int32_t)lround(pt.y * inv_ui * 16.0),
+                                    .t_ns = ts,
+                                });
                             }
-                            // Forward standard-window motion to AppKit (matching LeftMouseDown/Up and
-                            // RightMouse*) so native resize-edge tracking, titlebar hover, and cursor
-                            // rects stay live without leaking through an active overlay.
+                            // Forward standard-window motion to AppKit (matching mouseDown/Up) so
+                            // native resize-edge tracking, titlebar hover, and cursor rects stay live
+                            // without leaking through an active overlay.
                             if (!dst->is_panel && !over_overlay && !sibling_drag) {
                                 end_shell_borrow(dst);
                                 dst = NULL;
@@ -2999,22 +3594,28 @@ static uint64_t blood_ui_poll_impl(
                                 tl_live_poll.in_appkit_send = false;
                             }
                         }
-                    } else if (t == NSEventTypeLeftMouseDown) {
+                    } else if (is_btn_down) {
+                        uint32_t btn = (t == NSEventTypeLeftMouseDown) ? UI_BUTTON_LEFT
+                            : (t == NSEventTypeRightMouseDown ? UI_BUTTON_RIGHT : UI_BUTTON_MIDDLE);
+                        uint8_t *owner_ptr = (btn == UI_BUTTON_LEFT) ? &dst->left_drag_owner
+                            : (btn == UI_BUTTON_RIGHT ? &dst->right_drag_owner : &dst->middle_drag_owner);
+                        NSView *__strong *sib_ptr = (btn == UI_BUTTON_LEFT) ? &dst->left_drag_sibling
+                            : (btn == UI_BUTTON_RIGHT ? &dst->right_drag_sibling : &dst->middle_drag_sibling);
                         NSView *hit_v = (overlay_active || has_sibling) ? shell_hit_view(dst, e.locationInWindow) : nil;
                         bool over_overlay = overlay_active && hit_v == dst->overlay_metal_view;
                         if (over_overlay) {
-                            dst->left_drag_owner = 1u;
-                            dst->left_drag_sibling = nil;
+                            *owner_ptr = 1u;
+                            *sib_ptr = nil;
                             dst->pointer_on_sibling = false;
                             // Route clicks on an active Blood overlay straight to Blood without
                             // forwarding to AppKit so they never leak through to occluded sibling NSViews.
                             if (dst->metal_view) {
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 4u, .mods = translate_mods(e.modifierFlags), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){ .kind = 4u, .mods = translate_mods(e.modifierFlags) | (btn << UI_BUTTON_SHIFT), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                             }
                             NSWindow *win = dst->window;
                             NSView *mv = dst->metal_view;
-                            bool need_key = !dst->is_panel && win && !win.isKeyWindow;
+                            bool need_key = !dst->is_panel && btn == UI_BUTTON_LEFT && win && !win.isKeyWindow;
                             bool need_resign = win && mv && win.firstResponder != mv
                                 && [win.firstResponder isKindOfClass:[NSView class]]
                                 && hosted_sibling_for_view(dst, (NSView *)win.firstResponder);
@@ -3029,15 +3630,15 @@ static uint64_t blood_ui_poll_impl(
                         } else {
                             NSView *sib_root = has_sibling ? hosted_sibling_root(dst, hit_v) : nil;
                             bool hit_sibling = sib_root != nil;
-                            dst->left_drag_owner = hit_sibling ? 2u : 1u;
-                            dst->left_drag_sibling = sib_root;
-                            // Standard windows push EV_DOWN inside -[UiMetalView mouseDown:] so resize-edge
-                            // drags and traffic-light clicks (which AppKit tracks modally without calling
+                            *owner_ptr = hit_sibling ? 2u : 1u;
+                            *sib_ptr = sib_root;
+                            // Standard windows push EV_DOWN inside -[UiMetalView mouseDown:]/-rightMouseDown:/-otherMouseDown:
+                            // so resize-edge drags and traffic-light clicks (which AppKit tracks modally without calling
                             // mouseDown:) never leave an unmatched phantom EV_DOWN in the inbox.
                             if (dst->is_panel && !hit_sibling && dst->metal_view) {
                                 dst->pointer_on_sibling = false;
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 4u, .mods = translate_mods(e.modifierFlags), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){ .kind = 4u, .mods = translate_mods(e.modifierFlags) | (btn << UI_BUTTON_SHIFT), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                             }
                             end_shell_borrow(dst);
                             dst = NULL;
@@ -3045,10 +3646,16 @@ static uint64_t blood_ui_poll_impl(
                             [NSApp sendEvent:e];
                             tl_live_poll.in_appkit_send = false;
                         }
-                    } else if (t == NSEventTypeLeftMouseUp) {
-                        uint8_t drag_owner = dst->left_drag_owner;
-                        dst->left_drag_owner = 0u;
-                        dst->left_drag_sibling = nil;
+                    } else if (is_btn_up) {
+                        uint32_t btn = (t == NSEventTypeLeftMouseUp) ? UI_BUTTON_LEFT
+                            : (t == NSEventTypeRightMouseUp ? UI_BUTTON_RIGHT : UI_BUTTON_MIDDLE);
+                        uint8_t *owner_ptr = (btn == UI_BUTTON_LEFT) ? &dst->left_drag_owner
+                            : (btn == UI_BUTTON_RIGHT ? &dst->right_drag_owner : &dst->middle_drag_owner);
+                        NSView *__strong *sib_ptr = (btn == UI_BUTTON_LEFT) ? &dst->left_drag_sibling
+                            : (btn == UI_BUTTON_RIGHT ? &dst->right_drag_sibling : &dst->middle_drag_sibling);
+                        uint8_t drag_owner = *owner_ptr;
+                        *owner_ptr = 0u;
+                        *sib_ptr = nil;
                         bool over_overlay = overlay_active && shell_hit_view(dst, e.locationInWindow) == dst->overlay_metal_view;
                         if (drag_owner == 2u) {
                             // Always finish a hosted-sibling drag in AppKit so the sibling never stays stuck pressed.
@@ -3062,9 +3669,12 @@ static uint64_t blood_ui_poll_impl(
                             // drag that ended somewhere else.
                             if (dst->metal_view) {
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 5u, .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){ .kind = 5u, .mods = translate_mods(e.modifierFlags) | (btn << UI_BUTTON_SHIFT), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                                 if (!NSPointInRect(pt, dst->metal_view.bounds)) {
-                                    inbox_push(dst, (HostEvent){ .kind = 3u, .a = -16, .b = -16, .t_ns = ts });
+                                    if (dst->left_drag_owner == 0u && dst->right_drag_owner == 0u && dst->middle_drag_owner == 0u
+                                        && ([NSEvent pressedMouseButtons] & 7u) == 0u) {
+                                        inbox_push(dst, (HostEvent){ .kind = 3u, .a = -16, .b = -16, .t_ns = ts });
+                                    }
                                 } else {
                                     dst->pointer_on_sibling = false;
                                 }
@@ -3076,6 +3686,15 @@ static uint64_t blood_ui_poll_impl(
                                 [NSApp sendEvent:e];
                                 tl_live_poll.in_appkit_send = false;
                             }
+                        }
+                    } else if (is_extra_mouse) {
+                        bool over_overlay = overlay_active && shell_hit_view(dst, e.locationInWindow) == dst->overlay_metal_view;
+                        if (!over_overlay) {
+                            end_shell_borrow(dst);
+                            dst = NULL;
+                            tl_live_poll.in_appkit_send = true;
+                            [NSApp sendEvent:e];
+                            tl_live_poll.in_appkit_send = false;
                         }
                     } else if (t == NSEventTypeScrollWheel) {
                         if (has_sibling && hosted_sibling_for_view(dst, shell_hit_view(dst, e.locationInWindow))) {
@@ -3090,7 +3709,13 @@ static uint64_t blood_ui_poll_impl(
                             if (dst->metal_view) {
                                 dst->pointer_on_sibling = false;
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 3u, .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){
+                                    .kind = 3u,
+                                    .mods = translate_mods(e.modifierFlags),
+                                    .a = (int32_t)lround(pt.x * inv_ui * 16.0),
+                                    .b = (int32_t)lround(pt.y * inv_ui * 16.0),
+                                    .t_ns = ts,
+                                });
                             }
                             bool precise = e.hasPreciseScrollingDeltas;
                             // 640.0 (40 pt * 16) for discrete wheel steps (40 pt per notch at 1/16 pt fixed-point).
@@ -3102,33 +3727,6 @@ static uint64_t blood_ui_poll_impl(
                                 .b = (int32_t)lround(e.scrollingDeltaY * unit),
                                 .t_ns = ts,
                             });
-                        }
-                    } else if (t == NSEventTypeRightMouseDown || t == NSEventTypeRightMouseUp || t == NSEventTypeRightMouseDragged ||
-                               ((t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp || t == NSEventTypeOtherMouseDragged) && e.buttonNumber == 2)) {
-                        NSView *hit_v = (overlay_active || has_sibling) ? shell_hit_view(dst, e.locationInWindow) : nil;
-                        bool over_overlay = overlay_active && hit_v == dst->overlay_metal_view;
-                        // The button is told in the bits above the modifiers: 1 right, 2 middle.
-                        if (dst->metal_view && !(has_sibling && hosted_sibling_for_view(dst, hit_v))) {
-                            uint32_t button = e.buttonNumber == 2 ? 2u : 1u;
-                            bool down = t == NSEventTypeRightMouseDown || t == NSEventTypeOtherMouseDown;
-                            bool drag = t == NSEventTypeRightMouseDragged || t == NSEventTypeOtherMouseDragged;
-                            NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                            if (!down || NSPointInRect(pt, dst->metal_view.bounds)) {
-                                inbox_push(dst, (HostEvent){
-                                    .kind = drag ? 3u : down ? 4u : 5u,
-                                    .mods = drag ? 0u : translate_mods(e.modifierFlags) | (button << 16),
-                                    .a = (int32_t)lround(pt.x * inv_ui * 16.0),
-                                    .b = (int32_t)lround(pt.y * inv_ui * 16.0),
-                                    .t_ns = ts,
-                                });
-                            }
-                        }
-                        if (!over_overlay) {
-                            end_shell_borrow(dst);
-                            dst = NULL;
-                            tl_live_poll.in_appkit_send = true;
-                            [NSApp sendEvent:e];
-                            tl_live_poll.in_appkit_send = false;
                         }
                     } else if (t == NSEventTypeKeyDown && shell_key_goes_to_sibling(dst, has_sibling, overlay_active)) {
                         bool pass_close = dst->tabbed;
@@ -3144,15 +3742,20 @@ static uint64_t blood_ui_poll_impl(
                             tl_live_poll.in_appkit_send = false;
                         }
                     } else if (t == NSEventTypeKeyDown) {
-                        uint32_t mods = translate_mods(e.modifierFlags);
+                        NSEventModifierFlags flags = e.modifierFlags;
+                        uint32_t mods = translate_mods(flags);
                         uint32_t key_mods = mods | (e.isARepeat ? UI_MOD_REPEAT : 0u);
                         int32_t named = named_key_code(e.keyCode);
                         int32_t hw_kc = (int32_t)e.keyCode;
-                        // A Cmd chord the menu bar owns (Quit, Enter Full Screen, Minimize, Close) runs there
-                        // and nowhere else; Edit chords stay with Blood fields when no hosted sibling owns focus.
-                        // Release borrow before menu dispatch and re-borrow afterward in case the window closed.
+                        uint32_t ign_scalar = first_scalar(e.charactersIgnoringModifiers);
+                        // Cmd and Globe chords owned by the menu bar run there and nowhere else;
+                        // Blood-owned Edit chords stay with Blood fields when no sibling has focus.
+                        // Release borrow before menu dispatch and re-borrow in case it closed.
                         bool by_menu = false;
-                        if ((mods & 1u) != 0) {
+                        bool is_edit = false;
+                        uint32_t edit_mods = 0u;
+                        int32_t edit_ch = 0;
+                        if (key_tries_menu(flags, named, ign_scalar)) {
                             bool pass_close = dst->tabbed;
                             bool is_key = (e.window == [NSApp keyWindow]);
                             end_shell_borrow(dst);
@@ -3161,19 +3764,24 @@ static uint64_t blood_ui_poll_impl(
                             tl_live_poll.in_appkit_send = true;
                             by_menu = menu_bar_perform_key(e, !is_key && pass_close);
                             tl_live_poll.in_appkit_send = false;
-                            if (!by_menu) dst = borrow_shell(dst_handle);
+                            if (!by_menu) {
+                                is_edit = match_blood_edit_key(e, &edit_mods, &edit_ch);
+                                dst = borrow_shell(dst_handle);
+                            }
                         }
                         bool by_ime = false;
-                        if (dst && !by_menu && (mods & (1u | 8u)) == 0 && dst->metal_view) {
+                        if (dst && !by_menu && !is_edit && dst->metal_view) {
                             pthread_mutex_lock(&dst->mu);
-                            bool ime_on = dst->ime_cursor.active != 0u && (named == 0 || dst->ime_preedit_len > 0u);
+                            bool ime_on = key_tries_ime(
+                                mods, named, dst->ime_cursor.active != 0u,
+                                dst->ime_preedit.len > 0u);
                             // Default to true so candidate-panel navigation keys consumed silently by
                             // the IME without calling insertText:/setMarkedText:/doCommandBySelector:
                             // never leak through to the app; doCommandBySelector: clears it to false.
                             if (ime_on) {
                                 dst->ime_handled_key = true;
                                 dst->ime_in_key = true;
-                                dst->ime_had_preedit = dst->ime_preedit_len > 0u;
+                                dst->ime_had_preedit = dst->ime_preedit.len > 0u;
                                 dst->ime_key_repeat = (e.isARepeat == YES);
                             }
                             pthread_mutex_unlock(&dst->mu);
@@ -3197,6 +3805,11 @@ static uint64_t blood_ui_poll_impl(
                         }
                         if (!dst || by_menu || by_ime) {
                             // closed during dispatch, or handled by its menu item or NSTextInputClient IME
+                        } else if (is_edit) {
+                            uint32_t em = edit_mods | (e.isARepeat ? UI_MOD_REPEAT : 0u);
+                            inbox_push(dst, (HostEvent){
+                                .kind = 7u, .mods = em, .a = edit_ch, .b = hw_kc, .t_ns = ts,
+                            });
                         } else if (named != 0) {
                             inbox_push(dst, (HostEvent){ .kind = 7u, .mods = key_mods, .a = named, .b = hw_kc, .t_ns = ts });
                         } else if ((mods & (1u | 4u | 8u)) != 0) {
@@ -3210,7 +3823,7 @@ static uint64_t blood_ui_poll_impl(
                             // Typed text: the character with Shift and Option applied; AppKit's private-use
                             // function keys (F1, Home, ...) are not text.
                             uint32_t ch = first_scalar(e.characters);
-                            if (ch >= 32u && ch != 127u && (ch < 0xF700u || ch > 0xF8FFu)) {
+                            if (is_printable_key_scalar(ch)) {
                                 inbox_push(dst, (HostEvent){ .kind = 8u, .mods = key_mods, .b = (int32_t)ch, .t_ns = ts });
                             }
                         }
@@ -3230,7 +3843,7 @@ static uint64_t blood_ui_poll_impl(
                                 NSString *base = [e charactersByApplyingModifiers:0];
                                 uint32_t ch = first_scalar(base.length ? base : e.charactersIgnoringModifiers);
                                 if (ch >= 'A' && ch <= 'Z') ch += 32u;
-                                if (ch >= 32u && ch != 127u && (ch < 0xF700u || ch > 0xF8FFu)) a = (int32_t)ch;
+                                if (is_printable_key_scalar(ch)) a = (int32_t)ch;
                             }
                             inbox_push(dst, (HostEvent){ .kind = UI_EV_KEY_UP, .mods = mods, .a = a, .b = hw_kc, .t_ns = ts });
                         }
@@ -3546,18 +4159,47 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
     return 1;
 }
 
-uint64_t blood_ui_is_fullscreen(uint64_t host) {
-    BORROW_SHELL(s, host);
-    if (!s || s->headless || !s->window || s->is_panel) return 0;
-    return (s->window.styleMask & NSWindowStyleMaskFullScreen) != 0 ? 1 : 0;
-}
-
 static uint64_t unregister_hotkey_shell(MacShell *s, uint32_t id) {
-    int i = hotkey_slot(s, id);
+    ptrdiff_t i = hotkey_slot(s, id);
     if (i < 0) return 0;
     if (s->hotkeys[i].ref) UnregisterEventHotKey(s->hotkeys[i].ref);
     s->hotkeys[i] = (HotkeySlot){ 0 };
     return 1;
+}
+
+static void clear_hotkeys_shell(MacShell *s) {
+    for (size_t i = 0; i < s->hotkeys_cap; i++) {
+        if (s->hotkeys[i].used) (void)unregister_hotkey_shell(s, s->hotkeys[i].id);
+    }
+    if (s->hotkey_handler) {
+        RemoveEventHandler(s->hotkey_handler);
+        s->hotkey_handler = NULL;
+    }
+    free(s->hotkeys);
+    s->hotkeys = NULL;
+    s->hotkeys_cap = 0u;
+}
+
+static ptrdiff_t reserve_hotkey_slot(MacShell *s) {
+    _Static_assert(HOTKEYS_INIT_CAP > 0u
+                   && (size_t)HOTKEYS_INIT_CAP <= (size_t)PTRDIFF_MAX
+                   && (size_t)HOTKEYS_INIT_CAP <= SIZE_MAX / sizeof(HotkeySlot),
+                   "HOTKEYS_INIT_CAP must fit in ptrdiff_t and size_t");
+    for (size_t i = 0; i < s->hotkeys_cap; i++) {
+        if (!s->hotkeys[i].used) return (ptrdiff_t)i;
+    }
+    if (s->hotkeys_cap > (size_t)PTRDIFF_MAX / 2u
+        || s->hotkeys_cap > (SIZE_MAX / sizeof(HotkeySlot)) / 2u) {
+        return -1;
+    }
+    size_t new_cap = (s->hotkeys_cap == 0u) ? (size_t)HOTKEYS_INIT_CAP : s->hotkeys_cap * 2u;
+    HotkeySlot *grown = realloc(s->hotkeys, new_cap * sizeof(HotkeySlot));
+    if (!grown) return -1;
+    memset(grown + s->hotkeys_cap, 0, (new_cap - s->hotkeys_cap) * sizeof(HotkeySlot));
+    ptrdiff_t idx = (ptrdiff_t)s->hotkeys_cap;
+    s->hotkeys = grown;
+    s->hotkeys_cap = new_cap;
+    return idx;
 }
 
 uint64_t blood_ui_unregister_hotkey(uint64_t host, uint64_t id) {
@@ -3570,8 +4212,7 @@ uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key_code,
     BORROW_SHELL(s, host);
     if (!s || id > UINT32_MAX || key_code > UINT32_MAX) return 0;
     (void)unregister_hotkey_shell(s, (uint32_t)id);
-    int free_i = -1;
-    for (int i = 0; i < MAX_HOTKEYS && free_i < 0; i++) if (!s->hotkeys[i].used) free_i = i;
+    ptrdiff_t free_i = reserve_hotkey_slot(s);
     if (free_i < 0) return 0;
     EventHotKeyRef ref = NULL;
     if (!s->headless) {
@@ -3740,7 +4381,9 @@ uint64_t blood_ui_set_screen_share_private(uint64_t host, uint64_t hidden) {
     s->screen_share_private = hidden != 0;
     if (s->headless || !s->window) return 1;
     @autoreleasepool {
-        [s->window setSharingType:s->screen_share_private ? NSWindowSharingNone : NSWindowSharingReadOnly];
+        NSWindowSharingType st = s->screen_share_private ? NSWindowSharingNone : NSWindowSharingReadOnly;
+        [s->window setSharingType:st];
+        if (s->alert_sheet) [s->alert_sheet setSharingType:st];
     }
     return 1;
 }
@@ -3748,11 +4391,10 @@ uint64_t blood_ui_set_screen_share_private(uint64_t host, uint64_t hidden) {
 uint64_t blood_ui_set_dock_icon_visible(uint64_t host, uint64_t visible) {
     BORROW_SHELL(s, host);
     if (!s || visible > 1u) return 0;
-    s->dock_icon_visible = visible != 0;
     if (s->headless) return 1;
     bool ok = false;
     @autoreleasepool {
-        NSApplicationActivationPolicy policy = s->dock_icon_visible
+        NSApplicationActivationPolicy policy = visible != 0
             ? NSApplicationActivationPolicyRegular
             : NSApplicationActivationPolicyAccessory;
         s->changing_policy = true;
@@ -3848,7 +4490,8 @@ uint64_t blood_ui_window_display(uint64_t host, UiDisplayMetrics *out, uint64_t 
 
 uint64_t blood_ui_panel_has_key_focus(uint64_t host) {
     BORROW_SHELL(s, host);
-    if (!s || s->headless || !s->is_panel || !ui_shell_core_is_visible(&s->core) || s->changing_policy) return 1u;
+    if (!s) return 0u;
+    if (s->headless || !s->is_panel || !ui_shell_core_is_visible(&s->core) || s->changing_policy) return 1u;
     bool focused = true;
     @autoreleasepool {
         if (s->window && s->window.isVisible) {
@@ -3879,29 +4522,53 @@ uint64_t blood_ui_panel_origin(uint64_t host, float *xy_out, uint64_t xy_cap) {
     return 0u;
 }
 
+static bool mac_frame_intersects_visible_screens(NSRect want, const NSRect *visible_frames, size_t count) {
+    if (!visible_frames || count == 0u) return false;
+    CGFloat min_w = want.size.width < 32.0 ? want.size.width : 32.0;
+    CGFloat min_h = want.size.height < 24.0 ? want.size.height : 24.0;
+    if (!(min_w > 0.0 && min_h > 0.0)) return false;
+    for (size_t i = 0u; i < count; i++) {
+        NSRect inter = NSIntersectionRect(want, visible_frames[i]);
+        if (inter.size.width >= min_w && inter.size.height >= min_h) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool mac_frame_on_any_screen(NSRect want) {
+    for (NSScreen *scr in [NSScreen screens]) {
+        NSRect vf = scr.visibleFrame;
+        if (mac_frame_intersects_visible_screens(want, &vf, 1u)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 uint64_t blood_ui_set_panel_origin(uint64_t host, float x, float y) {
     BORROW_SHELL(s, host);
     if (!s || !isfinite(x) || !isfinite(y)) return 0u;
-    s->has_origin = true;
-    s->win_x = x;
-    s->win_y = y;
-    if (s->headless || !s->window) return 1u;
+    if (s->headless || !s->window) {
+        s->has_origin = true;
+        s->win_x = x;
+        s->win_y = y;
+        return 1u;
+    }
+    bool moved = false;
     @autoreleasepool {
         NSRect cur = s->window.frame;
         NSRect want = NSMakeRect((CGFloat)x, (CGFloat)y, cur.size.width, cur.size.height);
-        bool on_any_screen = false;
-        for (NSScreen *scr in [NSScreen screens]) {
-            NSRect inter = NSIntersectionRect(want, scr.visibleFrame);
-            if (inter.size.width >= 32.0 && inter.size.height >= 24.0) {
-                on_any_screen = true;
-                break;
-            }
-        }
-        if (on_any_screen) {
+        if (mac_frame_on_any_screen(want)) {
             [s->window setFrameOrigin:NSMakePoint((CGFloat)x, (CGFloat)y)];
+            NSPoint actual = s->window.frame.origin;
+            s->has_origin = true;
+            s->win_x = (float)actual.x;
+            s->win_y = (float)actual.y;
+            moved = true;
         }
     }
-    return 1u;
+    return moved ? 1u : 0u;
 }
 
 static float clamp_min_dim_pt(float v) {
@@ -4357,10 +5024,9 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
     deactivated = (s->ime_cursor.active != 0u && next.active == 0u);
     s->ime_cursor = next;
     if (next.active == 0u) {
-        s->ime_preedit_len = 0u;
+        ui_ime_buf_clear(&s->ime_preedit);
         s->ime_preedit_sel_start = 0u;
         s->ime_preedit_sel_end = 0u;
-        s->ime_preedit[0] = '\0';
         s->ime_had_preedit = false;
         s->ime_key_repeat = false;
     }
@@ -4375,26 +5041,20 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
 
 uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     BORROW_SHELL(s, host);
-    if (!s || !out || out_cap == 0u) return 0u;
-    size_t cap = out_cap > (uint64_t)UI_IME_BUF_CAP ? (size_t)UI_IME_BUF_CAP : (size_t)out_cap;
-    uint64_t n = 0u;
+    if (!s || (!out && out_cap > 0u)) return 0u;
+    size_t cap = out_cap > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)out_cap;
     pthread_mutex_lock(&s->mu);
-    if (s->ime_preedit_len > 0u) {
-        n = (uint64_t)ui_utf8_clamp((const uint8_t *)s->ime_preedit, s->ime_preedit_len, cap);
-        if (n > 0u) memcpy(out, s->ime_preedit, (size_t)n);
-        if (n < cap) out[n] = 0u;
-    }
+    uint64_t n = (uint64_t)ui_ime_buf_read(&s->ime_preedit, out, cap);
     pthread_mutex_unlock(&s->mu);
     return n;
 }
 
 uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     BORROW_SHELL(s, host);
-    if (!s || !out || out_cap == 0u) return 0u;
-    size_t cap = out_cap > (uint64_t)UI_IME_BUF_CAP ? (size_t)UI_IME_BUF_CAP : (size_t)out_cap;
-    uint64_t n = 0u;
+    if (!s || (!out && out_cap > 0u)) return 0u;
+    size_t cap = out_cap > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)out_cap;
     pthread_mutex_lock(&s->mu);
-    n = (uint64_t)ui_ime_commit_queue_pop(&s->ime_commits, out, cap);
+    uint64_t n = (uint64_t)ui_ime_commit_queue_pop(&s->ime_commits, out, cap);
     pthread_mutex_unlock(&s->mu);
     return n;
 }
@@ -4459,6 +5119,7 @@ static void flush_fd_overflow(uint64_t host, MacShell *s) {
     if (!s) return;
     pthread_mutex_lock(&s->mu);
     (void)inbox_flush_quit_locked(s);
+    (void)inbox_flush_alert_locked(s);
     (void)inbox_flush_repaint_locked(s);
     if (!s->fd_overflow) {
         pthread_mutex_unlock(&s->mu);
@@ -4760,6 +5421,190 @@ uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *fea
     return ok ? 1uLL : 0uLL;
 }
 
+static bool alert_copy_utf8(
+    const uint8_t *ptr, uint64_t len, uint64_t max_len, bool require_nonempty,
+    NSString *__autoreleasing *out
+) {
+    if (len > max_len) return false;
+    if (len == 0uLL) {
+        if (require_nonempty) return false;
+        *out = @"";
+        return true;
+    }
+    if (!ptr || memchr(ptr, 0, (size_t)len) != NULL) return false;
+    NSString *ns = [[NSString alloc] initWithBytes:ptr length:(NSUInteger)len encoding:NSUTF8StringEncoding];
+    if (!ns) return false;
+    *out = ns;
+    return true;
+}
+
+uint64_t blood_ui_show_alert(
+    uint64_t host,
+    const uint8_t *title, uint64_t title_len,
+    const uint8_t *message, uint64_t message_len,
+    const uint8_t *confirm, uint64_t confirm_len,
+    const uint8_t *cancel, uint64_t cancel_len,
+    uint64_t flags
+) {
+    if (host == 0uLL || (flags & ~UI_ALERT_FLAGS_MASK) != 0uLL) return 0uLL;
+    uint64_t style_bits = flags & UI_ALERT_STYLE_MASK;
+    if (style_bits > UI_ALERT_STYLE_CRITICAL) return 0uLL;
+    if (tl_live_poll.in_callback || ![NSThread isMainThread] || NSApp == nil) return 0uLL;
+    bool destructive = (flags & UI_ALERT_DESTRUCTIVE) != 0uLL;
+    bool replace = (flags & UI_ALERT_REPLACE) != 0uLL;
+
+    @autoreleasepool {
+        NSString *ns_title = nil;
+        NSString *ns_message = nil;
+        NSString *ns_confirm = nil;
+        NSString *ns_cancel = nil;
+        if (!alert_copy_utf8(title, title_len, UI_ALERT_MAX_TEXT_BYTES, true, &ns_title) ||
+            !alert_copy_utf8(message, message_len, UI_ALERT_MAX_TEXT_BYTES, false, &ns_message) ||
+            !alert_copy_utf8(confirm, confirm_len, UI_ALERT_MAX_BUTTON_BYTES, true, &ns_confirm) ||
+            !alert_copy_utf8(cancel, cancel_len, UI_ALERT_MAX_BUTTON_BYTES, false, &ns_cancel)) {
+            return 0uLL;
+        }
+
+        NSWindow *win = nil;
+        NSWindow *old_sheet = nil;
+        NSAlert *old_alert = nil;
+        uint32_t old_tok = 0u;
+        uint32_t tok = 0u;
+        {
+            BORROW_SHELL(s, host);
+            if (!s || s->headless || s->no_key || !s->window) return 0uLL;
+            win = s->window;
+            if (!win.canBecomeKeyWindow) return 0uLL;
+            if (!win.isVisible && !win.isMiniaturized) return 0uLL;
+            NSWindow *attached = win.attachedSheet;
+            // Never dismiss or queue behind a sheet owned by external AppKit code.
+            if (attached != nil && attached != s->alert_sheet) return 0uLL;
+            if (s->alert_sheet != nil && !replace) return 0uLL;
+
+            pthread_mutex_lock(&s->mu);
+            (void)inbox_flush_alert_locked(s);
+            // A latched completion belongs to an already-finished sheet; never drop it on replace.
+            bool busy = s->alert_pending || (s->alert_token != 0u && !replace);
+            if (ui_shell_core_is_closing(&s->core) || busy) {
+                pthread_mutex_unlock(&s->mu);
+                return 0uLL;
+            }
+            old_tok = s->alert_token;
+            uint32_t next = s->next_alert_token;
+            next = (next == 0u || next >= 0x7FFFFFFFu) ? 1u : (next + 1u);
+            s->next_alert_token = next;
+            s->alert_token = next;
+            tok = next;
+            pthread_mutex_unlock(&s->mu);
+
+            old_sheet = s->alert_sheet;
+            old_alert = s->active_alert;
+            s->alert_sheet = nil;
+            s->active_alert = nil;
+        }
+        (void)old_alert;
+        if (old_sheet) {
+            [win endSheet:old_sheet returnCode:NSModalResponseAbort];
+        }
+        if (win.isMiniaturized) [win deminiaturize:nil];
+
+        NSAlert *alert = [[NSAlert alloc] init];
+        if (style_bits == UI_ALERT_STYLE_INFORMATIONAL) alert.alertStyle = NSAlertStyleInformational;
+        else if (style_bits == UI_ALERT_STYLE_CRITICAL) alert.alertStyle = NSAlertStyleCritical;
+        else alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = ns_title;
+        alert.informativeText = ns_message;
+        NSButton *primary = [alert addButtonWithTitle:ns_confirm];
+        if (destructive) {
+            if (@available(macOS 11.0, *)) primary.hasDestructiveAction = YES;
+        }
+        if (ns_cancel.length > 0u) {
+            NSButton *secondary = [alert addButtonWithTitle:ns_cancel];
+            secondary.keyEquivalent = @"\x1b";
+        }
+        NSWindow *sheet = alert.window;
+
+        bool aborted = false;
+        bool wake_cancel = false;
+        {
+            BORROW_SHELL(s, host);
+            if (!s || s->window != win) return 0uLL;
+            NSWindow *attached = win.attachedSheet;
+            bool foreign = (attached != nil && attached != old_sheet);
+            pthread_mutex_lock(&s->mu);
+            bool closing = ui_shell_core_is_closing(&s->core);
+            bool ok = !closing && s->alert_token == tok && !foreign;
+            if (!ok && s->alert_token == tok) {
+                s->alert_token = 0u;
+                if (!closing && old_tok != 0u) {
+                    // The prior host-owned sheet was already ended; deliver its cancel so callers
+                    // do not stay blocked waiting on a dismissed sheet.
+                    inbox_push_alert_locked(s, (HostEvent){
+                        .kind = UI_EV_ALERT,
+                        .mods = 0u,
+                        .a = (int32_t)old_tok,
+                        .b = UI_ALERT_CANCEL,
+                        .t_ns = shell_now_ns(s),
+                    });
+                    wake_cancel = true;
+                }
+            }
+            pthread_mutex_unlock(&s->mu);
+            if (!ok) {
+                aborted = true;
+            } else {
+                if (win.appearance) sheet.appearance = win.appearance;
+                [sheet setSharingType:s->screen_share_private ? NSWindowSharingNone : NSWindowSharingReadOnly];
+                s->active_alert = alert;
+                s->alert_sheet = sheet;
+            }
+        }
+        if (aborted) {
+            if (wake_cancel) post_wakeup_event();
+            return 0uLL;
+        }
+
+        [alert beginSheetModalForWindow:win completionHandler:^(NSModalResponse resp) {
+            bool wake = false;
+            __attribute__((objc_precise_lifetime)) NSAlert *drop_alert = nil;
+            __attribute__((objc_precise_lifetime)) NSWindow *drop_sheet = nil;
+            {
+                BORROW_SHELL(cs, host);
+                if (cs) {
+                    bool matched = false;
+                    pthread_mutex_lock(&cs->mu);
+                    if (cs->alert_token == tok && !ui_shell_core_is_closing(&cs->core)) {
+                        cs->alert_token = 0u;
+                        matched = true;
+                        int32_t btn = (resp == NSAlertFirstButtonReturn) ? UI_ALERT_CONFIRM : UI_ALERT_CANCEL;
+                        inbox_push_alert_locked(cs, (HostEvent){
+                            .kind = UI_EV_ALERT,
+                            .mods = 0u,
+                            .a = (int32_t)tok,
+                            .b = btn,
+                            .t_ns = shell_now_ns(cs),
+                        });
+                        wake = true;
+                    }
+                    pthread_mutex_unlock(&cs->mu);
+                    if (matched) {
+                        drop_alert = cs->active_alert;
+                        drop_sheet = cs->alert_sheet;
+                        cs->active_alert = nil;
+                        cs->alert_sheet = nil;
+                    }
+                }
+            }
+            (void)drop_alert;
+            (void)drop_sheet;
+            drop_alert = nil;
+            drop_sheet = nil;
+            if (wake) post_wakeup_event();
+        }];
+        return (uint64_t)tok;
+    }
+}
+
 // Cancels every live one-shot FD watch bound to host through fd_watch_cancel_and_drain_locked.
 // Caller holds a borrow on host and MUST NOT hold s->mu or g_shells.
 static void unwatch_all_fds_for_host(uint64_t host) {
@@ -4831,11 +5676,7 @@ static void finish_close_shell(MacShell *s) {
     ui_metal_set_shader_ready_cb(s->metal, NULL, NULL);
     ui_metal_set_post_pass(s->metal, NULL, NULL);
     ui_metal_set_overlay_layer(s->metal, NULL);
-    for (int i = 0; i < MAX_HOTKEYS; i++) if (s->hotkeys[i].used) (void)unregister_hotkey_shell(s, s->hotkeys[i].id);
-    if (s->hotkey_handler) {
-        RemoveEventHandler(s->hotkey_handler);
-        s->hotkey_handler = NULL;
-    }
+    clear_hotkeys_shell(s);
     if (!s->headless) {
         @autoreleasepool {
             detach_appkit(s);
@@ -4845,11 +5686,18 @@ static void finish_close_shell(MacShell *s) {
     ui_mac_a11y_destroy(s->a11y);
     s->a11y = NULL;
     pthread_mutex_unlock(&s->a11y_mu);
+    if (s->fullscreen_toolbar) {
+        @autoreleasepool {
+            s->fullscreen_toolbar = nil;
+        }
+    }
     ui_metal_destroy(s->metal);
     s->metal = NULL;
     free(s->overlay_hits_heap);
     s->overlay_hits_heap = NULL;
     s->overlay_hits_len = 0u;
+    ui_ime_buf_free(&s->ime_preedit);
+    ui_ime_commit_queue_free(&s->ime_commits);
     pthread_cond_destroy(&s->cv);
     pthread_mutex_destroy(&s->mu);
     pthread_mutex_destroy(&s->a11y_mu);
@@ -4890,11 +5738,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
 
     unwatch_all_fds_for_host(host);
     if (s->metal) ui_metal_set_post_pass(s->metal, NULL, NULL);
-    for (int i = 0; i < MAX_HOTKEYS; i++) if (s->hotkeys[i].used) (void)unregister_hotkey_shell(s, s->hotkeys[i].id);
-    if (s->hotkey_handler) {
-        RemoveEventHandler(s->hotkey_handler);
-        s->hotkey_handler = NULL;
-    }
+    clear_hotkeys_shell(s);
     bool focused = true;
     if (!s->headless && s->window) {
         @autoreleasepool {
@@ -4926,17 +5770,19 @@ uint64_t blood_ui_adopt(uint64_t host) {
     s->overlay_hits_blocking = 0u;
     s->overlay_hits_explicit = false;
     s->left_drag_owner = 0u;
+    s->right_drag_owner = 0u;
+    s->middle_drag_owner = 0u;
     s->pointer_on_sibling = false;
     s->ime_cursor = (UiImeCursor){ 0 };
-    s->ime_preedit_len = 0u;
+    ui_ime_buf_free(&s->ime_preedit);
     s->ime_preedit_sel_start = 0u;
     s->ime_preedit_sel_end = 0u;
-    s->ime_preedit[0] = '\0';
-    s->ime_commits = (UiImeCommitQueue){ 0 };
+    ui_ime_commit_queue_free(&s->ime_commits);
     s->ime_handled_key = false;
     s->ime_in_key = false;
     s->ime_had_preedit = false;
     s->ime_key_repeat = false;
+    s->alert_token = 0u;
     inbox_drop_non_quit_locked(s);
     if (s->headless) s->custom_headless = true;
     if (s->headless || s->is_panel || s->ev_w_16 <= 0 || s->ev_h_16 <= 0) {
@@ -4959,6 +5805,12 @@ uint64_t blood_ui_adopt(uint64_t host) {
     @autoreleasepool {
         if (!s->headless) {
             s->left_drag_sibling = nil;
+            s->right_drag_sibling = nil;
+            s->middle_drag_sibling = nil;
+            NSWindow *old_sheet = s->alert_sheet;
+            s->alert_sheet = nil;
+            s->active_alert = nil;
+            if (old_sheet && s->window) [s->window endSheet:old_sheet returnCode:NSModalResponseAbort];
             if (s->window) {
                 pthread_mutex_lock(&s->a11y_mu);
                 if (s->a11y) ui_mac_a11y_reset_cursor_rects(s->a11y);
@@ -4992,8 +5844,12 @@ void ui_shell_test_reopen(bool has_visible);
 bool ui_shell_test_async_wakes(void);
 bool ui_shell_test_icon_ready_wake(void);
 bool ui_shell_test_ime_repeat(void);
+void ui_shell_test_set_ime_handled_key(uint64_t host, bool handled);
+bool ui_shell_test_ime_handled_key(uint64_t host);
 bool ui_shell_test_modal_present_no_glyph_budget(void);
 uint32_t ui_shell_test_hotkey_sig(uint64_t host);
+bool ui_shell_test_frame_intersects_screens(NSRect want, const NSRect *visible_frames, size_t count);
+bool ui_shell_test_stored_origin(uint64_t host, float *x_out, float *y_out);
 bool ui_metal_test_budget_active_for_live(UiMetal *m);
 void ui_metal_test_set_glyph_budget(UiMetal *m, uint32_t min_per_frame, uint64_t budget_ns, bool force);
 bool ui_metal_test_glyph_budget_short(UiMetal *m);
@@ -5006,6 +5862,23 @@ void ui_shell_test_seed_flags(uint64_t host, uint8_t drag_owner, bool in_live_re
     s->in_live_resize = in_live_resize;
     s->sync_next_present = sync_next;
     s->shadow_dirty = shadow_dirty;
+}
+
+void ui_shell_test_set_ime_handled_key(uint64_t host, bool handled) {
+    BORROW_SHELL(s, host);
+    if (!s) return;
+    pthread_mutex_lock(&s->mu);
+    s->ime_handled_key = handled;
+    pthread_mutex_unlock(&s->mu);
+}
+
+bool ui_shell_test_ime_handled_key(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s) return false;
+    pthread_mutex_lock(&s->mu);
+    bool handled = s->ime_handled_key;
+    pthread_mutex_unlock(&s->mu);
+    return handled;
 }
 
 uint32_t ui_shell_test_flags(uint64_t host) {
@@ -5021,6 +5894,18 @@ uint32_t ui_shell_test_hotkey_sig(uint64_t host) {
     BORROW_SHELL(s, host);
     if (!s) return 0u;
     return atomic_load_explicit(&s->hotkey_sig, memory_order_acquire);
+}
+
+bool ui_shell_test_frame_intersects_screens(NSRect want, const NSRect *visible_frames, size_t count) {
+    return mac_frame_intersects_visible_screens(want, visible_frames, count);
+}
+
+bool ui_shell_test_stored_origin(uint64_t host, float *x_out, float *y_out) {
+    BORROW_SHELL(s, host);
+    if (!s || !s->has_origin) return false;
+    if (x_out) *x_out = s->win_x;
+    if (y_out) *y_out = s->win_y;
+    return true;
 }
 
 uint32_t ui_shell_test_pack_wheel_mods(uint64_t flags, uint64_t phase, uint64_t momentum_phase, bool precise) {
@@ -6326,7 +7211,7 @@ bool ui_shell_test_modal_present_no_glyph_budget(void) {
         TextRun tr;
         memset(&tr, 0, sizeof(tr));
         tr.rect = (blood_f32x4){ 2.0f, 2.0f, 300.0f, 48.0f };
-        tr.size_milli = 20u * 16u;
+        tr.size_milli = 20u * 64u;
         tr.rgba[0] = tr.rgba[1] = tr.rgba[2] = tr.rgba[3] = 255u;
         tr.byte_len = 6u;
         static const uint8_t txt1[] = "ABCDEF";

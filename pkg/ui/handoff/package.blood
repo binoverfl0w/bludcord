@@ -2,7 +2,4 @@
 Package {
     name: "ui.handoff"
     caps: []
-    batches: [
-        Batch { name: "ui.handoff", include: ["pkg/ui/handoff/*.blood"] }
-    ]
 }

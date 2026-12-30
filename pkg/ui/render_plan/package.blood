@@ -2,7 +2,5 @@
 Package {
     name: "ui.render_plan"
     caps: []
-    batches: [
-        Batch { name: "ui.render_plan", include: ["pkg/ui/render_plan/*.blood"] }
-    ]
+    deps: [Dep { name: "gpu", source: .Blood }]
 }

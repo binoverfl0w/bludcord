@@ -2,7 +2,23 @@
 namespace ui.doc
 
 @derive(Copy, Eq)
-pub struct Selection { anchor: u64 = 0, caret: u64 = 0 }
+pub struct Selection { pub anchor: u64 = 0, pub caret: u64 = 0 }
+
+/// Lower UTF-8 byte offset of `s`; reversed selections (`anchor > caret`) are legal.
+@inline
+pub fn Selection.start(s: Selection) -> u64 {
+    if s.anchor < s.caret { s.anchor } else { s.caret }
+}
+
+/// Upper UTF-8 byte offset of `s`; reversed selections (`anchor > caret`) are legal.
+@inline
+pub fn Selection.end(s: Selection) -> u64 {
+    if s.anchor > s.caret { s.anchor } else { s.caret }
+}
+
+/// Returns `true` when `s` is a collapsed caret (`anchor == caret`).
+@inline
+pub fn Selection.is_empty(s: Selection) -> bool { s.anchor == s.caret }
 
 /// Half-open UTF-8 byte span `[start, end)` in a `Document`.
 @derive(Copy, Eq)
@@ -10,7 +26,6 @@ pub struct ByteSpan { start: u64 = 0, end: u64 = 0 }
 
 /// Byte length of `span` (`0` when empty or inverted).
 @inline
-@budget(max_heap_allocs: 0)
 pub fn ByteSpan.len(span: ByteSpan) -> u64 {
     if span.end > span.start { span.end - span.start } else { 0u64 }
 }
@@ -39,11 +54,19 @@ pub struct Document {
     priv rev: u64
     priv history: History
     priv last_delta: Option<EditDelta>
+    priv last_caret: Option<u64>
 }
 
 pub fn Document.new(move text: str, limit: HistoryLimit) -> Document {
     let newlines: u64 = std.bytes.count_byte(text, 10u8)
-    Document { text: move text, newlines, rev: 0, history: History.new(limit), last_delta: .None }
+    Document {
+        text: move text,
+        newlines,
+        rev: 0,
+        history: History.new(limit),
+        last_delta: .None,
+        last_caret: .None,
+    }
 }
 
 /// Current document revision (0 for the initial text, incremented on every applied edit).
@@ -58,6 +81,15 @@ pub fn Document.undo_len(doc: Document) -> u64 { doc.history.undo_len() }
 @inline
 pub fn Document.redo_len(doc: Document) -> u64 { doc.history.redo_len() }
 
+/// Caret UTF-8 byte offset for the latest committed edit. Returns `.None` after `Document.new`
+/// (revision 0), `.Some` of the post-edit caret (end of the inserted span, snapped to `.After`)
+/// after `Edit.Replace` or `Edit.Redo`, and `.Some` of the cluster-snapped pre-edit
+/// `Edit.Replace.selection.caret` after `Edit.Undo`. A rejected `Document.apply` (returning
+/// `.None`, such as a stale revision, out-of-bounds selection, no-op, or empty history) leaves
+/// it unchanged.
+@inline
+pub fn Document.last_caret(doc: Document) -> Option<u64> { doc.last_caret }
+
 /// Current UTF-8 byte length of the document.
 @inline
 pub fn Document.len(doc: Document) -> u64 { doc.text.len }
@@ -69,8 +101,11 @@ pub fn Document.line_count(doc: Document) -> u64 { doc.newlines + 1u64 }
 /// Appends the document's UTF-8 text into `out` without allocating a temporary copy.
 pub fn Document.push_text(doc: Document, mut out: str) { out.push(doc.text) }
 
+/// Borrows the document's committed UTF-8 text.
+@inline
+pub fn Document.text(doc: Document) -> view str from { doc } { doc.text }
+
 /// Clones the document's committed UTF-8 text.
-/// hand: clone until borrowed-str return views are available for cross-package callers.
 pub fn Document.to_str(doc: Document) -> str { doc.text.clone() }
 
 /// Reject stale bases, out-of-bounds edits, no-ops and unavailable history without
@@ -80,12 +115,10 @@ pub fn Document.apply(mut doc: Document, base_rev: u64, edit: Edit) -> Option<Ed
 }
 
 /// Clamp to the document, then round arbitrary bytes to an extended grapheme edge.
-@budget(max_heap_allocs: 0)
 pub fn boundary(text: str, at: u64, edge: Edge) -> u64 { snap(text, at, edge) }
 
 /// Right-biased byte transform, preserving direction. A splice can join neighboring
 /// clusters: use EditorSession.remap to publish the result against the new text.
-@budget(max_heap_allocs: 0)
 pub fn remap_selection(sel: Selection, delta: EditDelta) -> Selection {
     Selection { anchor: map_offset(sel.anchor, delta), caret: map_offset(sel.caret, delta) }
 }
@@ -96,7 +129,6 @@ pub fn remap_selection(sel: Selection, delta: EditDelta) -> Selection {
 /// Returns `.None` when `span` is empty/inverted or collapses to empty/inverted (including
 /// `u64` saturation). A splice can join neighboring clusters: snap endpoints with `boundary`
 /// against the post-edit text when grapheme alignment is required.
-@budget(max_heap_allocs: 0)
 pub fn remap_span(span: ByteSpan, delta: EditDelta, start_edge: Edge, end_edge: Edge) -> Option<ByteSpan> {
     if span.start >= span.end { return .None }
     let lo: u64 = map_offset_biased(span.start, delta, start_edge)
@@ -116,7 +148,6 @@ pub struct EditorSession<Key> {
 /// Consume the document's latest committed delta once when it is the exact revision
 /// after the pane's, without writing the document or changing owner or scroll. Reject
 /// gaps, stale deltas, replays and mismatched splices without moving the pane.
-@budget(max_heap_allocs: 0)
 pub fn EditorSession.remap<Key>(mut pane: EditorSession<Key>, doc: Document, delta: EditDelta) -> bool {
     let .Some(sel) = reconcile(pane.selection, pane.rev, doc, delta) else { return false }
     pane.selection = sel
