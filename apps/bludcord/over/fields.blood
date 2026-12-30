@@ -269,7 +269,7 @@ priv fn draw_entry(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, y: f32) {
         .Tall => draw_tall(a, s, mut v, i, e, x, fy)
         .Pick => draw_pick(a, s, mut v, i, e, x, fy)
         .Flag => {
-            let t = ui.clamp01(v.spring("on$i", if e.on { 1.0 } else { 0.0 }, ui.motion.SETTLE))
+            let t = ui.clamp01(v.spring("on$i", if e.on { 1.0 } else { 0.0 }, motion.SETTLE))
             let two = e.hint != ""
             tap(mut v, "flag", i, x - 10.0, y, FIELD_W + 20.0, if two { 50.0 } else { 38.0 }, soft(s, 11.0), .FieldOn { n: i }) { mut v =>
                 let label = cut(mut v, e.label, 14.0, ui.FACE_MEDIUM, FIELD_W - 70.0)

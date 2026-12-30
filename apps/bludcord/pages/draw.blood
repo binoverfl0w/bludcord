@@ -196,7 +196,7 @@ pub fn seconds(t: ui.Time) -> f32 { ((t.ns / 1_000_000) % 3_600_000).to_f32() / 
 /// The mark at the window's edge: a dot for news, longer under the mouse, long where one is.
 priv fn pip(s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, here: bool, over: bool, news: bool) {
     let want: f32 = if here { 34.0 } else if over { 18.0 } else if news { 8.0 } else { 0.0 }
-    let h = v.spring("pip$n", want, ui.motion.SWIFT)
+    let h = v.spring("pip$n", want, motion.SWIFT)
     if h > 1.0 { plate(mut v, 0.0, y + 23.0 - h * 0.5, 4.0, h, 2.0, if here { s.love } else { s.text }) }
 }
 

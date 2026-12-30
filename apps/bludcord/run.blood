@@ -42,7 +42,7 @@ pub fn box_id() -> ui.Id {
 }
 
 pub fn open(site: Site, demo: bool, script: str) -> u8 needs { std.sys.Stdio,
-    ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
+    ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, http.Client, desk.Desk, desk.Native,
 } {
     let orders = std.sync.Channel.unbounded<Order>()
@@ -208,7 +208,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
         }
     }
     let play = Play.new(script)
-    let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1240.0, h: 800.0 }, min: .Some(ui.app.Size { w: 760.0, h: 480.0 }) } }
+    let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1240.0, h: 800.0 }, min: .Some(ui.Size { w: 760.0, h: 480.0 }) } }
     let known: u64 = 0
     // Whose colours the sleeping drop has and how fine it is; how fine the other is, and whether it moved.
     let napped: (u64, f32) = (99999, 0.0)
