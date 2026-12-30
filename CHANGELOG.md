@@ -2,6 +2,11 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- What bludcord and Discord say to each other is encrypted by AWS-LC, Amazon's library, instead of Blood's own code, which
+  has not been audited yet. The program is 2 MB larger for it.
+
 ## 0.3.1
 
 - A GIF of the search moves while the mouse is on it, and so does a sticker. The search has begun to send its GIFs as moving

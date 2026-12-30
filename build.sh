@@ -43,6 +43,7 @@ fi
 cp -f LICENSE "$out/licenses/bludcord"
 cp -f pkg/LICENSE "$out/licenses/blood"
 cp -f pkg/THIRD-PARTY-NOTICES.md "$out/licenses/blood-third-party.md"
+cp -f pkg/AWS-LC-LICENSE.txt "$out/licenses/aws-lc"
 cp -f pkg/UNICODE-LICENSE.txt "$out/licenses/"
 if [ "$os" = Linux ]; then
     cp -f tools/install.sh assets/icon/bludcord.png "$out/"

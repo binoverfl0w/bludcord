@@ -15,5 +15,6 @@ Package {
         Dep { name: "image", source: .Blood }
         Dep { name: "motion", source: .Blood }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
     ]
 }

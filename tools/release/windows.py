@@ -3,10 +3,10 @@
 
     windows.py IR_FOLDER OUT.exe VERSION
 
-There is no Blood compiler for Windows yet, but the one for Linux writes LLVM IR for it, and with it the C of every
-package. This compiles both with clang, and links them with the libraries of Visual Studio.
+Blood for Linux writes LLVM IR for Windows, and with it the C of every package. This compiles both with clang, and links
+them with the libraries of Visual Studio and those that lie in the folder's `native`.
 """
-import concurrent.futures, os, re, subprocess, sys, tempfile
+import concurrent.futures, glob, os, re, subprocess, sys, tempfile
 
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Of the C library only the part that belongs to Visual Studio is linked in: every Windows has the rest.
@@ -28,7 +28,8 @@ def main():
     env = studio()
 
     def run(words):
-        done = subprocess.run(words, env=env, capture_output=True, text=True)
+        # In that folder, as some of the flags name others in it.
+        done = subprocess.run(words, env=env, cwd=ir, capture_output=True, text=True)
         return done.returncode, " ".join(words[-3:]) + "\n" + done.stdout + done.stderr
 
     obj = tempfile.mkdtemp(prefix="bludcord-obj-")
@@ -84,7 +85,7 @@ END
         f.write("\n".join('"' + os.path.join(obj, n).replace("\\", "/") + '"' for n in sorted(os.listdir(obj)) if n.endswith((".obj", ".res"))))
     os.makedirs(os.path.dirname(exe), exist_ok=True)
     code, said = run(["lld-link", "/NOLOGO", "/Brepro", "/SUBSYSTEM:WINDOWS", "/ENTRY:mainCRTStartup", "/STACK:8388608", *(f"/NODEFAULTLIB:{l}" for l in ("msvcrt", "vcruntime", "libucrt")), "/OPT:REF", "/OPT:SAFEICF",
-                      "/DEBUG:NONE", "/MANIFEST:NO", f"/OUT:{exe}", *(f"{l}.lib" for l in LIBS), "@" + os.path.join(obj, "all.rsp")])
+                      "/DEBUG:NONE", "/MANIFEST:NO", f"/OUT:{exe}", *(f"{l}.lib" for l in LIBS), *sorted(glob.glob(os.path.join(ir, "native", "*.lib"))), "@" + os.path.join(obj, "all.rsp")])
     if code:
         sys.exit(said[:20000])
     print(f"{exe}: {os.path.getsize(exe) >> 20} MB")

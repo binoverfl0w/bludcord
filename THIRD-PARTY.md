@@ -18,6 +18,7 @@ letters beside the letters.
 
 | | in | licence |
 |---|---|---|
+| [AWS-LC](https://github.com/aws/aws-lc), by Amazon, as Blood builds it | `bludcord` | Apache 2.0, and those of OpenSSL and BoringSSL; [pkg/AWS-LC-LICENSE.txt](pkg/AWS-LC-LICENSE.txt) |
 | [ThorVG](https://github.com/thorvg/thorvg) | `bludcord-sticker` | MIT |
 | [wgpu-native](https://github.com/gfx-rs/wgpu-native) | `bludcord` on Linux | MIT or Apache 2.0 |
 | [libdave](https://github.com/discord/libdave), by Discord, with mlspp, BoringSSL and nlohmann/json | `libdave.so` | MIT, and theirs |
