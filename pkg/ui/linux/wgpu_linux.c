@@ -101,7 +101,6 @@ struct UiGpu {
     WGPUTextureFormat   surface_fmt;
     WGPUTextureFormat   view_fmt;
     WGPUCompositeAlphaMode alpha_mode;
-    WGPUPresentMode     present_mode;
     bool                surface_ok;
     bool                surface_configured;
     bool                headless;
@@ -277,12 +276,8 @@ static WGPUTextureFormat srgb_of(WGPUTextureFormat f) {
 }
 
 // Picks the swapchain format (an sRGB one, or an 8-bit one drawn through an sRGB view of it) and
-// an opaque alpha mode, before any pipeline is made for that format, and how frames are handed over.
-// `paced` says that the shell waits for the compositor before each frame. Fifo would then wait a
-// second time, inside the driver, where the window answers nothing for up to a second a frame.
-// Mailbox does not, and is used where the driver has it.
-static void choose_surface_format(UiGpu *g, bool paced) {
-    g->present_mode = WGPUPresentMode_Fifo;
+// an opaque alpha mode, before any pipeline is made for that format.
+static void choose_surface_format(UiGpu *g) {
     WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
     if (wgpuSurfaceGetCapabilities(g->surface, g->adapter, &caps) != WGPUStatus_Success) return;
     WGPUTextureFormat pick = WGPUTextureFormat_Undefined;
@@ -300,9 +295,6 @@ static void choose_surface_format(UiGpu *g, bool paced) {
     g->alpha_mode = WGPUCompositeAlphaMode_Auto;
     for (size_t i = 0; i < caps.alphaModeCount; i++) {
         if (caps.alphaModes[i] == WGPUCompositeAlphaMode_Opaque) { g->alpha_mode = WGPUCompositeAlphaMode_Opaque; break; }
-    }
-    for (size_t i = 0; paced && i < caps.presentModeCount; i++) {
-        if (caps.presentModes[i] == WGPUPresentMode_Mailbox) { g->present_mode = WGPUPresentMode_Mailbox; break; }
     }
     wgpuSurfaceCapabilitiesFreeMembers(caps);
 }
@@ -343,7 +335,7 @@ static bool configure_targets(UiGpu *g) {
     cfg.viewFormatCount = g->view_fmt != g->surface_fmt ? 1 : 0;
     cfg.viewFormats = &g->view_fmt;
     cfg.alphaMode = g->alpha_mode;
-    cfg.presentMode = g->present_mode;
+    cfg.presentMode = WGPUPresentMode_Fifo;
     wgpuSurfaceConfigure(g->surface, &cfg);
     g->px_w = pw; g->px_h = ph;
     g->surface_ok = true;
@@ -567,7 +559,7 @@ UiGpu *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_p
     if (!g->device) { ui_gpu_destroy(g); return NULL; }
     g->queue = wgpuDeviceGetQueue(g->device);
 
-    if (!g->headless) choose_surface_format(g, surf->kind == UI_SURFACE_WAYLAND);
+    if (!g->headless) choose_surface_format(g);
     g->text = ui_text_create(g->scale);
     if (!g->queue || !g->text || !make_pipelines(g) || !make_resources(g) || !configure_targets(g)) {
         fprintf(stderr, "ui wgpu: could not build the renderer\n");
@@ -591,7 +583,10 @@ void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale)
         ui_text_set_scale(g->text, next_sc);
     }
     g->surface_ok = false;
-    configure_targets(g);
+    // A window makes its swapchain anew once, for the next frame, at the size it has by then. Made
+    // for each size on the way, it could take longer than the next one took to come while an edge
+    // was dragged, and nothing was drawn until the mouse stood still. (Blood's PR #6619.)
+    if (g->headless) configure_targets(g);
 }
 
 bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {

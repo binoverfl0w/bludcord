@@ -4,9 +4,8 @@ What people who use bludcord will notice, newest first.
 
 ## Not released yet
 
-- On Linux under Wayland the window no longer waits inside the graphics driver for its turn to be shown. It could stand still
-  there for a second at a time and be called “not responding”, as was seen while its size was changed beside a running game.
-  A picture that could not be shown is drawn again at once.
+- On Linux the window follows the mouse while you drag its edge. On a fast screen, or beside a running game, it could stand
+  still until the mouse did and be called “not responding”. A picture that could not be shown is drawn again at once.
 
 ## 0.3.0
 

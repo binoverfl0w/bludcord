@@ -19,8 +19,8 @@ Linux, so a plain `source: .Blood` dependency does not build. Changes from the o
 - `ui` starts with a 512 pixel sheet for its letters and grows it to 2048 when it is full; the original always
   takes 2048. A letter that finds no room is drawn in the same frame, after the sheet was made larger or emptied
 - `ui` asks wgpu for Vulkan alone, so a start does not wait for OpenGL to be tried as well
-- `ui` hands its frames over by mailbox on Wayland where the driver can, since it waits for the compositor by itself; the
-  original also waits in the driver (fifo), up to a second for a frame. A frame that was lost is painted again
+- `ui` makes the swapchain anew once for the next frame instead of for every size on the way to it (Blood's PR #6619, which
+  came after v0.0.19), and paints a frame that was lost again; the original does not
 - a view carries a number for the program (`View.look`), by which bludcord tells its themes apart where it draws
 - `ui` lets files be dragged into the window, on every system (`ui.FileDrops` and `ui.dropped_files` in `drops.blood`,
   `ui_drops.c`); the original takes no drops
