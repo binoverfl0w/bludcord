@@ -11,9 +11,9 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         if !a.signed { draw_door(a, s, mut v); draw_toasts(a, s, mut v); return }
         if s.glass {
             draw_wall(a, s, mut v)
-            if a.store.ready && a.open != 0 && !a.is_forum() && !(a.stage_big && a.stage_h > 0.0 && a.in_call(a.open)) {
+            if a.store.ready && a.open != 0 && !(a.stage_big && a.stage_h > 0.0 && a.in_call(a.open)) {
                 let hold = v.open_stack_at("under", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: a.main_x() } })
-                draw_log(a, s, mut v)
+                if !a.is_forum() { draw_log(a, s, mut v) } else if a.posts.len() > 0 { draw_posts(a, s, mut v, a.main_w()) }
                 v.end(move hold)
             }
             draw_panes(a, s, mut v)

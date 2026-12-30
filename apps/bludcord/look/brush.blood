@@ -434,7 +434,14 @@ pub fn picture(mut v: ui.View<Msg>, a: App, key: str, ix: u64, p: Pic, x: f32, y
         }
     }
     let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x + (w - pw) * 0.5, top: y + (h - ph) * 0.5 } })
-    let style = v.style(if is_round(v.look) && radius > 0.0 { cornered(v.look, ui.Style { fade_enter: true, clip_children: true, radius: std.num.min(radius, std.num.min(pw, ph) * 0.5) }, pw, ph) } else { ui.Style { fade_enter: true } })
+    let st = ui.Style { fade_enter: true }
+    if is_round(v.look) && radius > 0.0 {
+        let half = std.num.min(pw, ph) * 0.5
+        st = cornered(v.look, ui.Style { fade_enter: true, clip_children: true, radius: std.num.min(radius, half) }, pw, ph)
+        // Glass makes square buttons round. A picture would lose its corners by that.
+        if look_in(v.look) == GLASS && radius < half { st.radius = std.num.min(st.radius, std.num.max(radius, half * 0.4)) }
+    }
+    let style = v.style(st)
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: pw }, h: .Fixed { pt: ph }, style })
     v.image("p", ui.Size { w: pw, h: ph }, id)
     v.end(move g)
