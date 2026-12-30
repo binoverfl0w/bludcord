@@ -2,6 +2,12 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- On Linux under Wayland the window no longer waits inside the graphics driver for its turn to be shown. It could stand still
+  there for a second at a time and be called “not responding”, as was seen while its size was changed beside a running game.
+  A picture that could not be shown is drawn again at once.
+
 ## 0.3.0
 
 - A new look, **Vein**, easy on the eyes and like nothing else: one thin line runs through the talk and everyone hangs on it

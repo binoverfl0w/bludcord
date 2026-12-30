@@ -947,7 +947,17 @@ static uint64_t present_scene(
     uint32_t cn = (uint32_t)(clip_count < UINT32_MAX ? clip_count : UINT32_MAX);
     uint64_t us = ui_gpu_render_scene(s->gpu, tris, (uint32_t)(tri_count < UINT32_MAX ? tri_count : UINT32_MAX), quads, qn, runs, rn, text_bytes, text_len, strokes, sn, images, in, clips, cn, (float)sidebar_w_milli / 256.0f);
     // No frame, no commit: the compositor will never answer this request.
-    if (us == 0 && s->kind == UI_SURFACE_WAYLAND) wayland_drop_frame(s);
+    if (us == 0 && s->kind == UI_SURFACE_WAYLAND) {
+        wayland_drop_frame(s);
+        // The host counts it as shown, so the window would keep its old picture, at its old size,
+        // until something else happens. Painted again, but not for ever where nothing can be drawn.
+        if (s->frames_lost < WL_FRAMES_LOST_MAX) {
+            s->frames_lost++;
+            ui_linux_request_repaint(s);
+        }
+    } else {
+        s->frames_lost = 0u;
+    }
     if (s->kind == UI_SURFACE_WAYLAND && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) {
         shell_die(s);
     }

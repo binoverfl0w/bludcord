@@ -65,6 +65,7 @@
 #define MAX_OUTPUTS 8u
 #define TICK_NS     8333333uLL
 #define WL_FRAME_WAIT_NS 100000000uLL
+#define WL_FRAMES_LOST_MAX 8u
 
 #define EV_TICK   1u
 #define EV_RESIZE 2u
@@ -163,6 +164,7 @@ typedef struct LinuxShell {
 #endif
     struct wl_callback   *frame_cb;
     bool                  frame_skipped;
+    uint32_t              frames_lost; // in a row
     bool                  configured;
     int32_t               pending_w, pending_h;
     bool                  pending_full;
