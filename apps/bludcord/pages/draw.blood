@@ -237,8 +237,8 @@ priv fn folder(a: App, s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, f: Folder, 
     let here = false
     for g in f.guilds { let (x, p) = a.store.guild_news(g); news = news || x; pings += p; if g == a.place { here = true } }
     let tint = if f.color != 0 { hue(f.color) } else { s.iris }
-    if !open { pip(s, mut v, n, y, here, over, news) } else { plate(mut v, 9.0, y - 4.0, 54.0, 54.0, 0.0, s.fade(s.text, 0.045)) }
-    tap_in(mut v, "folder", n, 13.0, y, 46.0, 46.0, ui.Style { radius: if s.vein { 23.0 } else { 15.0 }, squircle: true, bg: .Some(mix(s.card, tint, if over { 0.38 } else { 0.24 })), clip_children: true, opacity: if a.carried(what) { 0.3 } else { 1.0 } }, .Folder { id: f.id }, { move ev => rung_reply(a, what, move ev) }) { mut v =>
+    if !open { pip(s, mut v, n, y, here, over, news) } else { plate(mut v, 9.0, y - 4.0, 54.0, 54.0, if s.vein { 27.0 } else { 18.0 }, s.fade(s.text, 0.045)) }
+    tap_in(mut v, "folder", n, 13.0, y, 46.0, 46.0, ui.Style { radius: if s.vein { 23.0 } else { 15.0 }, bg: .Some(mix(s.card, tint, if over { 0.38 } else { 0.24 })), clip_children: true, opacity: if a.carried(what) { 0.3 } else { 1.0 } }, .Folder { id: f.id }, { move ev => rung_reply(a, what, move ev) }) { mut v =>
         if open { icon(mut v, "i", 0, .Folder, 12.0, 12.0, 22.0, mix(tint, s.text, 0.3)); return }
         for i in 0..std.num.min(f.guilds.len(), 4) {
             let x = 5.0 + (i % 2).to_f32() * 19.0
@@ -260,7 +260,7 @@ pub fn side_tip(a: App, s: Skin, mut v: ui.View<Msg>, name: str, x: f32, y: f32)
 }
 
 pub fn tip_at(a: App, s: Skin, mut v: ui.View<Msg>, name: str, x: f32, y: f32, w: f32) {
-    put(mut v, "tip", 1, x, y, w, 29.0, ui.Style { bg: .Some(s.text), radius: 8.0, overlay: true, blocks_input: false, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.3 }) { mut v =>
+    put(mut v, "tip", 1, x, y, w, 29.0, s.afloat(.Tip)) { mut v =>
         tell_line(mut v, a, name, 0.0, 0.0, w, 29.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: s.back, mid: true })
     }
 }
@@ -391,7 +391,7 @@ priv fn draw_talks(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
     let waiting: u64 = 0
     a.store.bonds.for_each { _, b => if b is .Asking { waiting += 1 } }
     if !a.store.bot {
-        tap(mut v, "friends", 0, 8.0, y, a.side_w() - 16.0, 42.0, ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if here { ui.Color.clear() } else { s.fade(s.text, 0.07) }) }, .Open { id: 0 }) { mut v =>
+        tap(mut v, "friends", 0, 8.0, y, a.side_w() - 16.0, 42.0, if here { ui.Style {} } else { soft(s, 10.0) }, .Open { id: 0 }) { mut v =>
             if here { chosen_one(mut v, s, 0.0, 2.0, a.side_w() - 16.0, 38.0, 11) }
             icon(mut v, "i", 0, .Friends, 14.0, 10.0, 21.0, if here { s.here_ink() } else { s.dim })
             say(mut v, "Friends", 48.0, 0.0, 120.0, 42.0, Pen { size: 14.5, face: ui.FACE_BOLD, color: if here { s.here_ink() } else { s.dim } })
@@ -579,7 +579,7 @@ priv fn draw_toasts(a: App, s: Skin, mut v: ui.View<Msg>) {
         let text = "bludcord $newer is out"
         let tw = width_of(mut v, text, 13.0, ui.FACE_MEDIUM)
         let w = tw + 41.0 + 18.0 + 116.0 + 44.0
-        put(mut v, "newer", 0, (a.w - w) * 0.5, y, w, 44.0, ui.Style { bg: .Some(s.raise), radius: 12.0, overlay: true, fade_enter: true, shadow_blur: 22.0, shadow_dy: 6.0, shadow_alpha: 0.35 }) { mut v =>
+        put(mut v, "newer", 0, (a.w - w) * 0.5, y, w, 44.0, s.afloat(.Note)) { mut v =>
             icon(mut v, "i", 0, .Download, 13.0, 12.5, 19.0, s.iris)
             say(mut v, text, 41.0, 0.0, tw + 8.0, 44.0, Pen { size: 13.0, face: ui.FACE_MEDIUM, color: s.text })
             word_button(mut v, s, "look", 0, "What is new", tw + 59.0, 7.0, 108.0, 30.0, s.mark(), s.back, .PassRelease { look: true })
@@ -592,7 +592,7 @@ priv fn draw_toasts(a: App, s: Skin, mut v: ui.View<Msg>) {
         let text = cut(mut v, t.text, 13.0, ui.FACE_MEDIUM, std.num.min(a.w - 120.0, 560.0))
         let w = width_of(mut v, text, 13.0, ui.FACE_MEDIUM) + 56.0
         let n = a.toasts.len() - 1 - i
-        tap(mut v, "toast", n, (a.w - w) * 0.5, y, w, 40.0, ui.Style { bg: .Some(s.raise), radius: 12.0, overlay: true, fade_enter: true, shadow_blur: 22.0, shadow_dy: 6.0, shadow_alpha: 0.35 }, .Toastless { n }) { mut v =>
+        tap(mut v, "toast", n, (a.w - w) * 0.5, y, w, 40.0, s.afloat(.Note), .Toastless { n }) { mut v =>
             icon(mut v, "i", 0, if t.bad { .Warn } else { .Check }, 13.0, 10.5, 19.0, if t.bad { s.love } else { s.foam })
             tell_line(mut v, a, text, 41.0, 0.0, w, 40.0, Pen { size: 13.0, face: ui.FACE_MEDIUM, color: s.text })
         }

@@ -277,7 +277,7 @@ pub fn draw_ringing(a: App, s: Skin, mut v: ui.View<Msg>) {
     for i in 0..a.ringing.len() {
         let id = a.ringing[i].0
         let name = a.store.title(id)
-        put(mut v, "ring", id, (a.w - w) * 0.5, 66.0 + i.to_f32() * 82.0, w, 74.0, ui.Style { bg: .Some(s.raise), radius: 18.0, overlay: true, fade_enter: true, shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: 0.45, border_w: 1.0, border: .Some(s.fade(s.foam, 0.5)) }) { mut v =>
+        put(mut v, "ring", id, (a.w - w) * 0.5, 66.0 + i.to_f32() * 82.0, w, 74.0, ui.Style { border: .Some(s.fade(s.foam, 0.5)), ..s.afloat(.Note) }) { mut v =>
             let who = if a.store.channels.get_view(id) is .Some(c) { if c.people.len() > 0 { a.store.user(c.people[0]) } else { User { id } } } else { User { id } }
             face(mut v, a, s, "f", 0, who, 14.0, 15.0, 44.0, AVATAR)
             let shown = cut(mut v, name, 15.0, ui.FACE_BOLD, w - 200.0)

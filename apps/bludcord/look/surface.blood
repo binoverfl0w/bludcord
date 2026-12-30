@@ -1,0 +1,73 @@
+/// What every look decides once for the whole program: how round corners are, and what lies over the page.
+/// Pages say what a thing is and not what it looks like in one look or another.
+namespace bludcord
+
+// ---- corners ----
+
+/// How round something `w` by `h` is, where a page asks for `radius`. Circles and bars with round ends stay what they
+/// are everywhere but in the look of Blood, which has no round corners at all.
+pub fn corner(look: u8, radius: f32, w: f32, h: f32) -> f32 {
+    let look = look_in(look)
+    if look == BLOODY || radius <= 0.0 { return 0.0 }
+    let small = std.num.min(w, h)
+    if radius >= small * 0.5 { return small * 0.5 }
+    let large = small >= 56.0
+    match look {
+        OFFICE => std.num.min(radius, if large { 8.0 } else { 4.0 })
+        _ => radius
+    }
+}
+
+/// A style with the corners of its look. All boxes go through this.
+pub fn cornered(look: u8, st: ui.Style, w: f32, h: f32) -> ui.Style {
+    if look_in(look) == BLOODY { return ui.Style { radius: 0.0, squircle: false, shadow_blur: 0.0, shadow_dy: 0.0, shadow_alpha: 0.0, ..st } }
+    let st = ui.Style { squircle: false, radius: corner(look, st.radius, w, h), ..st }
+    if is_vein(look) { tipped(st, w, h) } else { st }
+}
+
+// ---- what lies over the page ----
+
+@derive(Copy, Eq, Show)
+pub enum Float {
+    /// The name of something, beside it.
+    Tip
+    /// Buttons for what is under the mouse, and what is being dragged.
+    Tools
+    /// A menu, suggestions, or more about something.
+    List
+    /// News that come by themselves.
+    Note
+    /// A window in the window.
+    Sheet
+}
+
+/// What something that floats looks like. `Tip` is written in `s.back`, all others in the usual colours.
+pub fn Skin.afloat(s: Skin, what: Float) -> ui.Style {
+    let over = what is .Tip | .Note
+    let comes = what is .Note | .Sheet
+    if what is .Tip { return ui.Style { bg: .Some(s.text), radius: 8.0, overlay: true, blocks_input: false, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.25 } }
+    let radius: f32 = match what { .Tools => 11.0, .Sheet => if s.vein { 18.0 } else { 12.0 }, _ => if s.vein { 16.0 } else { 12.0 } }
+    let (blur, down): (f32, f32) = match what { .Tools => (12.0, 3.0), .Sheet => (28.0, 10.0), _ => (22.0, 6.0) }
+    let line = if s.office { s.tone(0xe0e0e0, s.text, 0.16) } else if s.clear || what is .Tools { s.raise } else { s.faint }
+    ui.Style { bg: .Some(if what is .Note && !s.office { s.raise } else { s.card }), radius, border_w: 1.0, border: .Some(line)
+        shadow_blur: blur, shadow_dy: down, shadow_alpha: if s.dark { 0.4 } else { 0.2 }, overlay: over, fade_enter: comes }
+}
+
+// ---- boxes for writing ----
+
+/// What the box for writing stands in, `lit` while it is written in.
+pub fn Skin.writer(s: Skin, lit: bool) -> ui.Style {
+    if s.office { return ui.Style { radius: 4.0, bg: .Some(s.ground), border_w: 1.0, border: .Some(s.tone(0xc7c7c7, s.text, 0.28)), clip_children: true } }
+    if s.vein { return ui.Style { radius: 25.0, bg: .Some(s.raise) } }
+    ui.Style { radius: 13.0, bg: .Some(s.card), border_w: 1.0, border: .Some(if lit { if s.clear { s.faint } else { s.fade(s.iris, 0.45) } } else if s.clear { s.raise } else { s.card }) }
+}
+
+/// The button that sends, at the end of such a box; `ready` when there is something to send.
+pub fn send_button(mut v: ui.View<Msg>, s: Skin, i: Icon, x: f32, y: f32, ready: bool, move msg: Msg) {
+    let full = if s.clear { s.love } else { s.iris }
+    let none = ui.Color.clear()
+    let bg = if s.office { none } else if ready { full } else if s.vein { mix(s.raise, s.love, 0.22) } else { none }
+    let over = if s.office { s.fade(s.text, 0.05) } else if ready { mix(full, s.text, 0.2) } else { bg }
+    let ink = if !ready { if s.office { s.faint } else { s.fade(s.faint, 0.6) } } else if s.office { s.iris } else if s.clear { s.on_love() } else { s.back }
+    tap(mut v, "send", 0, x, y, 36.0, 36.0, ui.Style { radius: if s.vein { 18.0 } else { 11.0 }, bg: .Some(bg), hover_bg: .Some(over) }, move msg) { mut v => icon(mut v, "i", 0, i, 8.5, 8.0, 20.0, ink) }
+}

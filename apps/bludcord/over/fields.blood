@@ -185,7 +185,7 @@ pub fn draw_form(a: App, s: Skin, mut v: ui.View<Msg>) {
     let room = a.form_room()
     let head: f32 = if f.note != "" { 82.0 } else { 62.0 }
     let h = head + room + 68.0
-    floating(mut v, s, "form", a.form_x(), a.form_y(h), FORM_W, h, 18.0, { move ev => wheel(.Form, move ev) }) { mut v =>
+    floating(mut v, s, "form", a.form_x(), a.form_y(h), FORM_W, h, .Sheet, { move ev => wheel(.Form, move ev) }) { mut v =>
         let title = cut(mut v, s.head(f.title), s.head_size(26.0), FACE_TALL, FIELD_W - 30.0)
         tell_line(mut v, a, title, FORM_PAD, 15.0, FIELD_W, 30.0, Pen { size: s.head_size(26.0), face: FACE_TALL, color: s.text })
         if f.note != "" { let t = cut(mut v, f.note, 12.5, 0, FIELD_W); tell_line(mut v, a, t, FORM_PAD, 44.0, FIELD_W, 20.0, Pen { size: 12.5, color: s.dim }) }
@@ -297,7 +297,7 @@ priv fn draw_entry(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, y: f32) {
 /// A well that is pressed instead of written in.
 priv fn Skin.presses(s: Skin, lit: bool) -> ui.Style {
     let w = s.well(lit)
-    ui.Style { radius: if s.office { 4.0 } else { 10.0 }, hover_bg: .Some(mix(if s.office { s.ground } else { s.back }, s.text, 0.05)), ..w }
+    ui.Style { radius: 10.0, hover_bg: .Some(mix(if s.office { s.ground } else { s.back }, s.text, 0.05)), ..w }
 }
 
 priv fn choice_row(a: App, s: Skin, mut v: ui.View<Msg>, key: str, k: u64, c: Choice, lit: bool, x: f32, y: f32, move msg: Msg) {
@@ -406,7 +406,7 @@ pub fn draw_shelf(a: App, s: Skin, mut v: ui.View<Msg>) {
     let foot: f32 = if k.most > 0 || k.also.len() > 0 { 58.0 } else { 10.0 }
     let h = top + room + foot
     let at = Pane.Shelf.ix()
-    floating(mut v, s, "shelf", (a.w - SHELF_W) * 0.5, std.num.max((a.h - h) * 0.42, 14.0), SHELF_W, h, 18.0, { move ev => wheel(.Shelf, move ev) }) { mut v =>
+    floating(mut v, s, "shelf", (a.w - SHELF_W) * 0.5, std.num.max((a.h - h) * 0.42, 14.0), SHELF_W, h, .Sheet, { move ev => wheel(.Shelf, move ev) }) { mut v =>
         let title = cut(mut v, s.head(k.title), s.head_size(26.0), FACE_TALL, SHELF_W - 90.0)
         tell_line(mut v, a, title, 22.0, 14.0, SHELF_W - 80.0, 30.0, Pen { size: s.head_size(26.0), face: FACE_TALL, color: s.text })
         if k.note != "" { let t = cut(mut v, k.note, 12.5, 0, SHELF_W - 60.0); tell_line(mut v, a, t, 22.0, 41.0, SHELF_W - 60.0, 18.0, Pen { size: 12.5, color: s.dim }) }

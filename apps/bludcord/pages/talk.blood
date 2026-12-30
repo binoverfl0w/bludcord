@@ -44,7 +44,9 @@ pub fn draw_log(a: App, s: Skin, mut v: ui.View<Msg>) {
             let news = a.store.unread(a.open)
             let label = if news { "New messages" } else { "Jump to the newest" }
             let w: f32 = if news { 142.0 } else { 172.0 }
-            tap(mut v, "down", 0, a.log_w - w - 22.0, a.log_h - 48.0, w, 36.0, ui.Style { bg: .Some(if news { s.iris } else { s.raise }), hover_bg: .Some(mix(if news { s.iris } else { s.raise }, s.text, 0.15)), radius: 12.0, shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.3 }, .Bottom) { mut v =>
+            let st = s.afloat(.Tools)
+            if news { st = ui.Style { radius: st.radius, bg: .Some(s.iris), hover_bg: .Some(mix(s.iris, s.text, 0.15)), shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: 0.4 } } else { st.hover_bg = .Some(mix(s.card, s.text, 0.12)) }
+            tap(mut v, "down", 0, a.log_w - w - 22.0, a.log_h - 48.0, w, 36.0, st, .Bottom) { mut v =>
                 let c = if news { s.back } else { s.text }
                 icon(mut v, "i", 0, .Down, 11.0, 9.0, 18.0, c)
                 say(mut v, label, 34.0, 0.0, w - 34.0, 36.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: c })
@@ -239,7 +241,7 @@ priv fn draw_bar(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = at.w
     let at_x = at.x
     let at_y = at.y
-    put(mut v, "tools", 0, at_x, at_y, w, 36.0, ui.Style { bg: .Some(s.card), radius: 11.0, border_w: 1.0, border: .Some(s.raise), shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: 0.22 }) { mut v =>
+    put(mut v, "tools", 0, at_x, at_y, w, 36.0, s.afloat(.Tools)) { mut v =>
         let x: f32 = 3.0
         if react { knob(mut v, s, "react", .Smile, x, 2.0, 32.0, false, "", .ReactBar { id }); x += 32.0 }
         if write { knob(mut v, s, "reply", .Reply, x, 2.0, 32.0, false, "", .Do(.Reply { id })); x += 32.0 }
@@ -270,7 +272,7 @@ pub fn draw_compose(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
     if a.rec.on || a.rec.path != "" { draw_recorder(a, s, mut v, y, w); return }
     if a.hints.len() > 0 && !a.hint_side { draw_hints(a, s, mut v, a.box_x(), y, w) }
     let extra = a.compose_more()
-    put(mut v, "compose", 0, a.box_x(), y, w, a.box_h + extra, if s.office { ui.Style { radius: 4.0, bg: .Some(s.ground), border_w: 1.0, border: .Some(s.tone(0xc7c7c7, s.text, 0.28)), clip_children: true } } else if s.vein { ui.Style { radius: 25.0, bg: .Some(s.raise) } } else { ui.Style { radius: 13.0, bg: .Some(s.card), border_w: 1.0, border: .Some(if a.box_on { if s.clear { s.faint } else { s.fade(s.iris, 0.45) } } else if s.clear { s.raise } else { s.card }) } }) { mut v =>
+    put(mut v, "compose", 0, a.box_x(), y, w, a.box_h + extra, s.writer(a.box_on)) { mut v =>
         let top: f32 = 0.0
         if a.reply_to != 0 || a.editing != 0 { draw_answer(a, s, mut v, w); top += 34.0 }
         if a.files.len() > 0 { draw_files(a, s, mut v, a.files, a.veils, false, top, w); top += files_h(a.files) }
@@ -285,7 +287,7 @@ pub fn draw_compose(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
         draw_box(a, s, mut v, a.edit, a.lines, a.stands, a.box_on, false, a.box_in(), top, a.box_w() + 8.0, a.box_h, hint)
         draw_tools(a, s, mut v, w, low)
         let ready = std.text.trim(a.edit.text) != "" || a.laden()
-        tap(mut v, "send", 0, w - 43.0, low, 36.0, 36.0, ui.Style { radius: if s.vein { 18.0 } else { 11.0 }, bg: .Some(if ready && !s.office { if s.clear { s.love } else { s.iris } } else if s.vein { mix(s.raise, s.love, 0.22) } else { ui.Color.clear() }), hover_bg: .Some(if s.office { s.fade(s.text, 0.05) } else if ready { mix(if s.vein { s.love } else { s.iris }, s.text, 0.2) } else { ui.Color.clear() }) }, .Send) { mut v => icon(mut v, "i", 0, if a.editing != 0 { .Check } else { .Send }, 8.5, 8.0, 20.0, if s.office { if ready { s.iris } else { s.faint } } else if ready { if s.vein { s.on_love() } else if s.clear { hue(0xffffff) } else { s.back } } else { s.fade(s.faint, 0.6) }) }
+        send_button(mut v, s, if a.editing != 0 { .Check } else { .Send }, w - 43.0, low, ready, .Send)
     }
 }
 
@@ -504,7 +506,7 @@ pub fn span_of(n: u64) -> str { if n < 60 { "$n s" } else if n < 3600 { "${n / 6
 /// Names, channels or emoji that fit what is being written.
 pub fn draw_hints(a: App, s: Skin, mut v: ui.View<Msg>, x: f32, bottom: f32, w: f32) {
     let h = a.hints.len().to_f32() * 38.0 + 12.0
-    put(mut v, "hints", 0, x, bottom - h - 8.0, w, h, ui.Style { radius: 13.0, bg: .Some(s.card), border_w: 1.0, border: .Some(s.raise), shadow_blur: 20.0, shadow_dy: 4.0, shadow_alpha: 0.25 }) { mut v =>
+    put(mut v, "hints", 0, x, bottom - h - 8.0, w, h, s.afloat(.List)) { mut v =>
         for i in 0..a.hints.len() {
             let k = a.hints[i].clone()
             tap(mut v, "hint", i, 6.0, 6.0 + i.to_f32() * 38.0, w - 12.0, 38.0, ui.Style { radius: 9.0, bg: .Some(if i == a.hint_at { s.fade(s.iris, 0.2) } else { ui.Color.clear() }), hover_bg: .Some(s.fade(s.iris, 0.26)) }, .Suggest { n: i }) { mut v =>

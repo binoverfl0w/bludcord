@@ -283,7 +283,7 @@ pub fn App.find_key(mut a: App, by: i64) {
 pub fn draw_find_hints(a: App, s: Skin, mut v: ui.View<Msg>, y: f32, w: f32) {
     let n = a.find_hints.len()
     if n == 0 { return }
-    put(mut v, "finds", 0, 12.0, y, w, n.to_f32() * 34.0 + 10.0, ui.Style { radius: 12.0, bg: .Some(s.card), border_w: 1.0, border: .Some(s.raise), shadow_blur: 22.0, shadow_dy: 6.0, shadow_alpha: 0.3 }) { mut v =>
+    put(mut v, "finds", 0, 12.0, y, w, n.to_f32() * 34.0 + 10.0, s.afloat(.List)) { mut v =>
         let key = std.text.lower(find_word(a.find))
         for i in 0..n {
             let k = a.find_hints[i].clone()

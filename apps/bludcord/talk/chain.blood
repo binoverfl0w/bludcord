@@ -508,7 +508,7 @@ priv fn draw_chain_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
         }
     }
     if ww > 0.0 {
-        tap(mut v, "all", 0, w - 46.0 - ww, 13.0, ww, 25.0, ui.Style { bg: .Some(s.fade(if a.chain.all { s.iris } else { s.text }, if a.chain.all { 0.2 } else { 0.06 })), hover_bg: .Some(s.fade(s.iris, 0.3)) }, .Side(.All)) { mut v =>
+        tap(mut v, "all", 0, w - 46.0 - ww, 13.0, ww, 25.0, ui.Style { radius: 8.0, bg: .Some(s.fade(if a.chain.all { s.iris } else { s.text }, if a.chain.all { 0.2 } else { 0.06 })), hover_bg: .Some(s.fade(s.iris, 0.3)) }, .Side(.All)) { mut v =>
             say(mut v, word, 0.0, 0.0, ww, 25.0, Pen { size: 12.0, face: ui.FACE_SEMIBOLD, color: s.dim, mid: true })
         }
     }
@@ -556,7 +556,7 @@ priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
         return
     }
     let d = a.chain.desk.on
-    put(mut v, "sidefield", 0, SIDE_PAD, y, fw, a.field_h(), if s.vein { ui.Style { radius: 20.0, bg: .Some(s.raise) } } else { ui.Style { radius: if s.office { 0.0 } else { 13.0 }, bg: .Some(s.card), border_w: 1.0, border: .Some(if d { s.fade(s.iris, 0.45) } else { s.card }) } }) { mut v =>
+    put(mut v, "sidefield", 0, SIDE_PAD, y, fw, a.field_h(), s.writer(d)) { mut v =>
         let to = a.chain_target()
         let m = a.find_message(to)
         let own = m.author.id == a.store.me.id
@@ -577,8 +577,8 @@ priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
         if a.chain.desk.gif is .Some(g) { draw_gif(a, s, mut v, g, true, top, fw); top += GIF_H }
         draw_box(a, s, mut v, a.chain.desk.edit, a.chain.desk.lines, a.chain.desk.stands, d, true, 14.0, top, a.side_box_w() + 8.0, a.chain.box_h, if a.chain.desk.gif is .Some(_) { WITH_GIF } else if own { "Go on" } else { "Answer $name" })
         let low = top + a.chain.box_h - a.keel()
-        knob(mut v, s, "smile", .Smile, fw - 77.0, low, 36.0, a.over is .Emoji { .. } && a.beside(), "", .Side(.Tray))
+        knob(mut v, s, "smile", .Smile, fw - 79.0, low, 36.0, a.over is .Emoji { .. } && a.beside(), "", .Side(.Tray))
         let ready = std.text.trim(a.chain.desk.edit.text) != "" || a.chain.desk.laden()
-        tap(mut v, "send", 0, fw - 41.0, low, 36.0, 36.0, ui.Style { radius: if s.vein { 18.0 } else if s.office { 0.0 } else { 11.0 }, bg: .Some(if ready { if s.clear { s.love } else { s.iris } } else { ui.Color.clear() }), hover_bg: .Some(if ready { mix(s.iris, s.text, 0.2) } else { ui.Color.clear() }) }, .Side(.Send)) { mut v => icon(mut v, "i", 0, .Send, 8.0, 8.0, 20.0, if ready { if s.clear { s.on_love() } else { s.back } } else { s.faint }) }
+        send_button(mut v, s, .Send, fw - 43.0, low, ready, .Side(.Send))
     }
 }

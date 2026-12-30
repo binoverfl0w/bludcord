@@ -119,7 +119,7 @@ pub fn draw_reactors(a: App, s: Skin, mut v: ui.View<Msg>) {
     let lines = wrap_plain(mut v, text, 13.0, REACT_W - 74.0, 5)
     let h = std.num.max(lines.len().to_f32() * 19.0 + 40.0, 62.0)
     let x = std.num.max(std.num.min(px, a.log_w - REACT_W - 12.0), 8.0)
-    put(mut v, "who", 0, x, if py + ph + 8.0 + h > a.log_h { py - h - 6.0 } else { py + ph + 6.0 }, REACT_W, h, ui.Style { bg: .Some(s.card), border_w: 1.0, border: .Some(s.love), blocks_input: false }) { mut v =>
+    put(mut v, "who", 0, x, if py + ph + 8.0 + h > a.log_h { py - h - 6.0 } else { py + ph + 6.0 }, REACT_W, h, ui.Style { blocks_input: false, ..s.afloat(.List) }) { mut v =>
         let _ = picture(mut v, a, "e", 0, emoji_pic(e, REACT_PIC, a.scene()), 13.0, 13.0, REACT_PIC, REACT_PIC, 0.0)
         for i in 0..lines.len() { tell_line(mut v, a, lines[i], 60.0, 9.0 + i.to_f32() * 19.0, REACT_W - 66.0, 19.0, Pen { size: 13.0, face: ui.FACE_MEDIUM, color: if bad { s.love } else { s.text } }) }
         say(mut v, if mine { "click takes yours back · right click lists all" } else { "click adds yours · right click lists all" }, 60.0, h - 25.0, REACT_W - 62.0, 17.0, Pen { size: 10.0, color: s.faint })

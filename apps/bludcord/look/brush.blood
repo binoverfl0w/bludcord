@@ -195,7 +195,7 @@ pub fn say(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, p: Pe
 
 pub fn plate(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: ui.Color) {
     if w <= 0.0 || h <= 0.0 { return }
-    let radius = if is_round(v.look) { std.num.min(radius, std.num.min(w, h) * 0.5) } else { 0.0 }
+    let radius = corner(v.look, radius, w, h)
     if is_vein(v.look) && is_card(radius, w, h) { leaf(mut v, x, y, w, h, radius, fill); return }
     if v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill, radius }) { return }
     let hold = v.open_stack_at("plate", spot_key(x, y), ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
@@ -261,7 +261,7 @@ priv fn rough(seed: u64, i: u64) -> f32 {
 
 /// A block of ink as a stamp leaves it: its ends are uneven. Goes before what stands on it.
 pub fn stamped(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, ink: ui.Color, seed: u64) {
-    if is_round(v.look) { plate(mut v, x, y, w, h, if h < 20.0 { h * 0.5 } else if look_in(v.look) == OFFICE { 4.0 } else { 8.0 }, ink); return }
+    if is_round(v.look) { plate(mut v, x, y, w, h, if h < 20.0 { h * 0.5 } else { 8.0 }, ink); return }
     let bite = std.num.min(w * 0.06, 3.0)
     plate(mut v, x + bite, y, w - bite * 2.0, h, 0.0, ink)
     let at: f32 = 0.0
@@ -311,9 +311,6 @@ pub fn stamp_word(mut v: ui.View<Msg>, word: str, x: f32, y: f32, w: f32, h: f32
 }
 
 // ---- nodes at a point ----
-
-/// Nothing here has round corners or a shadow: what floats is told apart by its edge. In Teams' clothes it has both.
-pub fn cornered(look: u8, st: ui.Style, w: f32, h: f32) -> ui.Style { if is_vein(look) { return tipped(st, w, h) }; if is_round(look) { return ui.Style { squircle: false, ..st } }; ui.Style { radius: 0.0, squircle: false, shadow_blur: 0.0, shadow_dy: 0.0, shadow_alpha: 0.0, ..st } }
 
 /// A box at a point of the open stack.
 @inline
@@ -386,7 +383,9 @@ pub fn icon(mut v: ui.View<Msg>, key: str, ix: u64, i: Icon, x: f32, y: f32, siz
 /// A round-cornered button that is only an icon; its name shows while the mouse is on it.
 pub fn knob(mut v: ui.View<Msg>, s: Skin, key: str, i: Icon, x: f32, y: f32, size: f32, lit: bool, name: str, move msg: Msg) {
     let over = on(mut v, key, 0)
-    let st = if s.office { ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(s.text, 0.05)) } } else { ui.Style { bg: .Some(if lit { s.fade(s.iris, 0.2) } else { ui.Color.clear() }), hover_bg: .Some(if lit { s.fade(s.iris, 0.3) } else { s.fade(s.text, 0.08) }), radius: size * 0.3 } }
+    // Teams says it with the icon alone.
+    let glows = lit && !s.office
+    let st = ui.Style { radius: size * 0.3, bg: .Some(if glows { s.fade(s.iris, 0.2) } else { ui.Color.clear() }), hover_bg: .Some(if glows { s.fade(s.iris, 0.3) } else { s.fade(s.text, if s.office { 0.05 } else { 0.08 }) }) }
     let k = std.num.min(size * 0.58, 21.0)
     tap(mut v, key, 0, x, y, size, size, st, move msg) { mut v =>
         let color = if lit { s.iris } else if over { if s.office { s.iris } else { s.text } } else { s.dim }
@@ -398,12 +397,7 @@ pub fn knob(mut v: ui.View<Msg>, s: Skin, key: str, i: Icon, x: f32, y: f32, siz
 /// A small label over everything, centred on a point below or beside what it names.
 pub fn tip(mut v: ui.View<Msg>, s: Skin, name: str, mid: f32, y: f32) {
     let w = width_of(mut v, name, 11.5, ui.FACE_MEDIUM) + 18.0
-    let hold = v.open_stack_at("tip", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: mid - w * 0.5, top: y } })
-    let style = v.style(ui.Style { bg: .Some(s.text), radius: if s.office { 4.0 } else if s.clear { 6.0 } else { 0.0 }, overlay: true, blocks_input: false })
-    let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 25.0 }, style })
-    say(mut v, name, 0.0, 0.0, w, 25.0, Pen { size: 11.5, face: ui.FACE_MEDIUM, color: s.back, mid: true })
-    v.end(move g)
-    v.end(move hold)
+    put(mut v, "tip", 0, mid - w * 0.5, y, w, 25.0, s.afloat(.Tip)) { mut v => say(mut v, name, 0.0, 0.0, w, 25.0, Pen { size: 11.5, face: ui.FACE_MEDIUM, color: s.back, mid: true }) }
 }
 
 // ---- pictures ----
@@ -482,7 +476,7 @@ pub fn draw_tag(a: App, s: Skin, mut v: ui.View<Msg>, t: ServerTag, x: f32, y: f
     if w <= 0.0 { return }
     let at = x + 7.0
     let top = y + (h - TAG_H) * 0.5
-    plate(mut v, at, top, w, TAG_H, if s.clear { 4.0 } else { 0.0 }, s.raise)
+    plate(mut v, at, top, w, TAG_H, 4.0, s.raise)
     if tag_pic(t, a.scene()) is .Some(p) { let _ = picture(mut v, a, "tagart", 0, p, at + 4.0, top + 2.0, TAG_ART, TAG_ART, 0.0) }
     let text = cut(mut v, t.text, TAG_TEXT, ui.FACE_BOLD, 60.0)
     tell_line(mut v, a, text, at + t.inset(), top, w, TAG_H, Pen { size: TAG_TEXT, face: ui.FACE_BOLD, color: s.dim })
@@ -519,8 +513,8 @@ pub fn badge(mut v: ui.View<Msg>, s: Skin, n: u64, right: f32, mid: f32) {
 
 /// What something to be filled in stands in; `lit` while it is.
 pub fn Skin.well(s: Skin, lit: bool) -> ui.Style {
-    if s.office { ui.Style { bg: .Some(s.ground), radius: 4.0, border_w: 1.0, border: .Some(if lit { s.iris } else { s.edge() }) } }
-    else { ui.Style { bg: .Some(s.back), radius: if s.clear { 8.0 } else { 0.0 }, border_w: 1.0, border: .Some(if lit { s.fade(s.iris, 0.5) } else { s.line }) } }
+    let line = if s.office { if lit { s.iris } else { s.edge() } } else if lit { s.fade(s.iris, 0.5) } else { s.line }
+    ui.Style { bg: .Some(if s.office { s.ground } else { s.back }), radius: 8.0, border_w: 1.0, border: .Some(line) }
 }
 
 /// A switch, `t` of the way from off to on.
@@ -539,7 +533,7 @@ pub fn line_field(mut v: ui.View<Msg>, s: Skin, key: str, i: Icon, hint: str, va
 /// The same, one of several by the same key, with or without a sign in front.
 pub fn text_field(mut v: ui.View<Msg>, s: Skin, key: str, n: u64, i: Option<Icon>, hint: str, value: str, x: f32, y: f32, w: f32, h: f32, send: |move str| -> Msg) {
     let hold = v.open_stack_at(key, n, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
-    let style = v.style(s.well(false))
+    let style = v.style(cornered(v.look, s.well(false), w, h))
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style })
     let left: f32 = 5.0
     if i is .Some(i) { icon(mut v, "i", 0, i, 11.0, (h - 17.0) * 0.5, 17.0, s.faint); left = 30.0 }
