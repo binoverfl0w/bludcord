@@ -128,7 +128,7 @@ priv fn draw_message(a: App, s: Skin, mut v: ui.View<Msg>, m: Message, k: Laid, 
     if a.grab is .Some(g) { if g.id == m.id { draw_grab(s, mut v, k.sheet, g) } }
     let past = a.main_x() + gutter(a.cast)
     let top = 8.0 + a.log_top() + r.y
-    draw_sheet(a, s, mut v, k.sheet, m.id, m.delivery is .Sending, Corner { x: a.main_x(), y: top, left: a.w, right: past - 8.0 })
+    draw_sheet(a, s, mut v, k.sheet, m.id, m.delivery is .Sending, Corner { x: a.main_x(), y: top, left: a.w, right: past - 8.0, floor: 8.0 + a.log_top() + a.log_h })
     if a.tune.id != "" && a.tune.message == m.id { draw_tune(a, s, mut v, k.sheet) }
     if k.top.first && m.is_talk() && !(s.office && m.author.id == a.store.me.id && !m.webhook) {
         let y = if s.office { k.sheet.seat } else { avatar_top(m, k.top) }
@@ -139,9 +139,10 @@ priv fn draw_message(a: App, s: Skin, mut v: ui.View<Msg>, m: Message, k: Laid, 
     }
 }
 
-/// Where in the window a laid message begins, and what the card of someone in it has to stand clear of besides their name.
+/// Where in the window a laid message begins, what the card of someone in it has to stand clear of besides their name, and
+/// where the list it stands in ends.
 @derive(Copy)
-pub struct Corner { pub x: f32, pub y: f32, pub left: f32, pub right: f32 }
+pub struct Corner { pub x: f32, pub y: f32, pub left: f32, pub right: f32, pub floor: f32 }
 
 /// A laid message: plates, words, pictures and what can be clicked.
 pub fn draw_sheet(a: App, s: Skin, mut v: ui.View<Msg>, k: Sheet, id: u64, pale: bool, at: Corner) {
@@ -205,10 +206,13 @@ pub fn draw_sheet(a: App, s: Skin, mut v: ui.View<Msg>, k: Sheet, id: u64, pale:
         if p.act is .React(_) { continue }
         if over && p.hint != "" {
             let hint = cut(mut v, p.hint, 11.5, ui.FACE_MEDIUM, 380.0)
-            tip(mut v, s, hint, std.num.max(p.x + p.w * 0.5, 60.0), p.y + p.h + 5.0)
+            tip(mut v, s, hint, std.num.max(p.x + p.w * 0.5, 60.0), label_y(p.y, p.h, at.floor - at.y))
         }
     }
 }
+
+/// Where the label goes of something from `y` on and `h` high: below it, or above where the list ends before the label would.
+pub fn label_y(y: f32, h: f32, floor: f32) -> f32 { if y + h + 5.0 + TIP_H > floor { y - 5.0 - TIP_H } else { y + h + 5.0 } }
 
 /// The words marked with the mouse.
 priv fn draw_grab(s: Skin, mut v: ui.View<Msg>, k: Sheet, g: Grab) {

@@ -394,10 +394,12 @@ pub fn knob(mut v: ui.View<Msg>, s: Skin, key: str, i: Icon, x: f32, y: f32, siz
     if over && name != "" { tip(mut v, s, name, x + size * 0.5, y + size + 6.0) }
 }
 
+const TIP_H: f32 = 25.0
+
 /// A small label over everything, centred on a point below or beside what it names.
 pub fn tip(mut v: ui.View<Msg>, s: Skin, name: str, mid: f32, y: f32) {
     let w = width_of(mut v, name, 11.5, ui.FACE_MEDIUM) + 18.0
-    put(mut v, "tip", 0, mid - w * 0.5, y, w, 25.0, s.afloat(.Tip)) { mut v => say(mut v, name, 0.0, 0.0, w, 25.0, Pen { size: 11.5, face: ui.FACE_MEDIUM, color: s.back, mid: true }) }
+    put(mut v, "tip", 0, mid - w * 0.5, y, w, TIP_H, s.afloat(.Tip)) { mut v => say(mut v, name, 0.0, 0.0, w, TIP_H, Pen { size: 11.5, face: ui.FACE_MEDIUM, color: s.back, mid: true }) }
 }
 
 // ---- pictures ----
