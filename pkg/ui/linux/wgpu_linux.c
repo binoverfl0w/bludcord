@@ -741,6 +741,11 @@ static WGPUInstance acquire_instance(void) {
     pthread_mutex_lock(&g_instance_mu);
     if (!g_instance) {
         WGPUInstanceDescriptor idesc = WGPU_INSTANCE_DESCRIPTOR_INIT;
+        // Only Vulkan is asked for below, so the start of OpenGL, which loads much, is left out.
+        WGPUInstanceExtras only = { 0 };
+        only.chain.sType = (WGPUSType)WGPUSType_InstanceExtras;
+        only.backends = WGPUInstanceBackend_Vulkan;
+        idesc.nextInChain = &only.chain;
         g_instance = wgpuCreateInstance(&idesc);
     }
     WGPUInstance instance = g_instance;
