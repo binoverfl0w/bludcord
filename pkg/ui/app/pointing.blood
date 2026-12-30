@@ -1,0 +1,20 @@
+/// What `ui/pointing.blood` tells of a scene, asked of a window.
+namespace ui.app
+
+/// `Scene.pointer_shape` of the window `id`.
+@budget(max_heap_allocs: 0)
+pub fn Runner.pointer_shape<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: WinId) -> ui.PointerCursor {
+    match find_live(r, id) { .Some(ix) => r.live[ix].session.scene.pointer_shape(), .None => .Default }
+}
+
+/// `Scene.pointer_at` of the window `id`.
+@budget(max_heap_allocs: 0)
+pub fn Runner.pointer_at<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: WinId) -> (f32, f32) {
+    match find_live(r, id) { .Some(ix) => r.live[ix].session.scene.pointer_at(), .None => (-1.0, -1.0) }
+}
+
+/// `Scene.hovers_within` of the window `id`.
+@budget(max_heap_allocs: 0)
+pub fn Runner.hovers_within<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: WinId, node: ui.Id) -> bool {
+    match find_live(r, id) { .Some(ix) => r.live[ix].session.scene.hovers_within(node), .None => false }
+}

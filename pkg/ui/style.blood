@@ -333,6 +333,9 @@ pub struct Style {
     fade_exit: bool = false
     /// Place direct children at their new positions on the same frame and skip child exit ghosts.
     snap_children: bool = false
+    /// The pointer's shape over this node while it is what the pointer is on; without one,
+    /// buttons get the hand and fields the text cursor (`Scene.pointer_shape`).
+    cursor: Option<ui.PointerCursor> = Option.None
     /// Draw keyboard focus around this shape instead of the larger action box.
     focus_for: ui.Id = ui.NO_KEY
     enter_dy: f32 = 0.0
