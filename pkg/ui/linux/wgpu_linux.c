@@ -1259,6 +1259,8 @@ static WGPUTextureView acquire(UiGpu *g, WGPUTexture *frame_tex) {
             g->surface_ok = false;
             if (attempt == 0 && configure_targets(g)) continue;
         }
+        // Nothing in the time wgpu waits (a second): made anew for the next frame.
+        if (st.status == WGPUSurfaceGetCurrentTextureStatus_Timeout) g->surface_ok = false;
         return NULL;
     }
     return NULL;

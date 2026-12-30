@@ -1980,7 +1980,17 @@ static uint64_t present_scene(
     );
     linux_oob_filter_free(&oob_owned);
     // No frame, no commit: the compositor will never answer this request.
-    if (us == 0 && s->kind == UI_SURFACE_WAYLAND) wayland_drop_frame(s);
+    if (us == 0 && s->kind == UI_SURFACE_WAYLAND) {
+        wayland_drop_frame(s);
+        // The host counts it as shown, so the window would keep its old picture, at its old size,
+        // until something else happens. Painted again, but not for ever where nothing can be drawn.
+        if (s->frames_lost < WL_FRAMES_LOST_MAX) {
+            s->frames_lost++;
+            ui_linux_request_repaint(s);
+        }
+    } else {
+        s->frames_lost = 0u;
+    }
     if (us > 0) s->wl_scale_pending = false;
     if (s->kind == UI_SURFACE_WAYLAND && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) {
         shell_die(s);
