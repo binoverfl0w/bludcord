@@ -2,8 +2,15 @@
 
 What people who use bludcord will notice, newest first.
 
-## Not released yet
+## 0.3.2
 
+- A new look, **Glass**: the lists, the head of the page and the box for writing are panes of glass over a picture of mountains,
+  and the messages go by under them. The picture takes on whatever colours you choose, and a bar in the settings fades it into
+  one plain colour. So far it has been tried on Linux only.
+- What floats over the page has the shape of its look everywhere: who reacted, menus, suggestions, notices and calls. Some of
+  it was a sharp box in every look.
+- In Vein the light on a reaction under the mouse has the shape of the reaction, and “Add a reaction” is no longer cut off
+  under the last message.
 - Beside a thread stand those who are in it. The list there said “Fetching people” and never got further. The thread's head
   names its channel, and a click leads there.
 - The list of a channel's threads goes on as you scroll, and a name is looked for in all of them, not only in the first 25.
