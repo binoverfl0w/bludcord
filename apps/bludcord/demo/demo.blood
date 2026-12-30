@@ -283,7 +283,11 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
             for p in u { if p.id == user { return [.Reply(.Profile { user, person: p.clone(), people: [], profile: Profile { bio: "Builds small noisy boxes. Ask me about transformers.", pronouns: "they/them", guilds: [(GARAGE, ""), (TREES, "moss")], friends: [u[2].id, u[3].id] } })] } }
             []
         }
-        .Form { turn } => [.Reply(.Formed { turn, what: Formed { id: id_at(now), code: "m4d3up" } })]
+        .Form { turn } => if j.path.ends_with("/threads") {
+            let doc = std.json.Doc.parse(j.body) catch { _ => return [] }
+            let id = id_at(now)
+            [.Event(.ChannelSet { channel: Channel { id, guild: GARAGE, kind: .Thread, name: jstr(doc.root(), "name"), parent: num_in(j.path.split("/")[2]), owner: me.id, joined: true }, people: [] }), .Reply(.Formed { turn, what: Formed { id } })]
+        } else { [.Reply(.Formed { turn, what: Formed { id: id_at(now), code: "m4d3up" } })] }
         .Stock { turn, what } => {
             let doc = std.json.Doc.parse(demo_stock(what, now)) catch { _ => return [] }
             let people: Vec<User> = []

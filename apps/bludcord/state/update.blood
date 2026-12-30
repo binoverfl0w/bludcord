@@ -1333,7 +1333,7 @@ priv fn App.menu_plus(mut a: App) {
         if !tools.contains(.Voice) { for x in a.voice_items() { all.push(x.clone()) } }
         if !a.store.bot { all.push(Item { label: "Command of a bot", icon: .Slash, deed: .Slash }) }
         let thread = if a.store.channels.get_view(here) is .Some(c) { c.kind is .Thread } else { false }
-        if g != 0 && !thread && a.store.can(here, PUBLIC_THREADS) { all.push(Item { label: "Thread", icon: .Thread, deed: .Fill(.Thread { channel: here, message: 0 }) }) }
+        if g != 0 && !thread && a.store.may_thread(here) { all.push(Item { label: "Thread", icon: .Thread, deed: .Fill(.Thread { channel: here, message: 0 }) }) }
         if g == 0 || a.store.can(here, POLLS) || a.store.bot { all.push(Item { label: "Poll", icon: .Poll, deed: .Fill(.Poll { channel: here }) }) }
     }
     // Nearest to the mouse, as it is wanted most.
@@ -1394,6 +1394,7 @@ priv fn App.menu_for(mut a: App, what: Target, x: f32, y: f32) {
             all.push(Item { label: "Mark as read", icon: .Check, deed: .ReadAll { channel: id } })
             for q in a.quiet_items(c.guild, id) { all.push(q.clone()) }
             if c.kind is .Text | .News | .Forum { all.push(Item { label: "Threads", icon: .Thread, deed: .List(.Threads { channel: id, old: false }) }) }
+            if a.store.may_thread(id) { all.push(Item { label: "New thread", icon: .Plus, deed: .Fill(.Thread { channel: id, message: 0 }) }) }
             for i in if c.kind is .Thread { a.thread_items(id) } else { a.room_items(id) } { all.push(i.clone()) }
             if c.kind is .Group {
                 all.push(Item { label: "Rename", icon: .Edit, deed: .Fill(.Name { channel: id }) })

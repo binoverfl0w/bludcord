@@ -103,6 +103,53 @@ test "a thread out of the list can be opened, and the list goes on and is search
     }
 }
 
+test "a new thread opens with its first message, and a refusal leaves the form as it was" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        a.open_form(.Thread { channel: 201, message: 0 })
+        a.form.entries[0].text = "Spring tanks"
+        for e in mut a.form.entries { if e.key == "first" { e.edit = Edit.of("Which one?") } }
+        a.submit()
+        let turn = a.form.turn
+        assert a.over is .Form && a.form.busy
+        a.hear(.Reply(.Failed { tag: .Form { turn }, status: 403, why: "No" }))
+        assert a.over is .Form && a.form.wrong == "No" && a.form.text("first") == "Which one?"
+        a.submit()
+        a.hear(.Reply(.Formed { turn: a.form.turn, what: Formed { id: 9500 } }))
+        assert a.open == 201
+        a.hear(.Event(ev("THREAD_CREATE", thread_json(9500, ",\"member\":{}"), 1)))
+        // Where the user may not write, the words stay in the box.
+        assert a.open == 9500 && !a.store.can_send(9500) && a.edit.text == "Which one?"
+        let me = a.store.me.id
+        let _ = a.store.guilds.modify(100) { mut g => g.owner = me }
+        a.opening = .Some((9500, "Which one?"))
+        a.expect_room = 9500
+        a.go_expected()
+        assert a.edit.text == ""
+        let sent = ""
+        for w in a.wishes { if w is .Mail(j) { if j.path == "/channels/9500/messages" { sent = j.body.clone() } } }
+        assert sent.contains("Which one?")
+    }
+}
+
+test "what is sent before the page is here leaves it at its end" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        a.w = 900.0
+        a.h = 500.0
+        let _ = a.store.apply(ev("THREAD_CREATE", thread_json(9600, ""), 1), 0)
+        let me = a.store.me.id
+        let _ = a.store.guilds.modify(100) { mut g => g.owner = me }
+        a.enter(9600)
+        a.edit = Edit.of("quick")
+        a.send()
+        a.arrange()
+        a.hear(.Reply(.Page { channel: 9600, page: .Latest, asked: 50, messages: [Message { id: 9601 + i, channel: 9600, guild: 100, author: User { id: 2 + i % 2, name: "u" }, text: "line $i" } for i in 0..40] }))
+        a.arrange()
+        assert a.at_bottom()
+    }
+}
+
 test "a member list that got shorter ends where it ends" {
     let s = ready()
     let _ = s.apply(list_of("100", sync_op(0, 99, [2, 3, 4])), 0)

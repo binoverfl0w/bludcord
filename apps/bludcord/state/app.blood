@@ -614,6 +614,8 @@ pub struct App {
     pub friend_name: str = ""
     pub posts: Vec<Post> = []
     pub posts_of: u64 = 0
+    /// What is written first in a thread that is still being made.
+    pub opening: Option<(u64, str)> = .None
     /// A new post is on its way; what was written stays until Discord has it.
     pub posting: bool = false
     pub profiles: Map<u64, Profile> = Map.new()
@@ -892,9 +894,11 @@ priv fn App.arrange_log(mut a: App) needs { Meter } {
     a.pull = 0.0
     let floor = a.log_h - all
     let stick = false
-    if start <= floor + 0.5 { start = floor; stick = l.tail || a.cold; a.glide = std.num.max(a.glide, 0.0) }
+    // What is written before the page is here stands alone at first, and that is its end too.
+    let ends = l.tail || a.cold || hold.stick && l.newest == 0
+    if start <= floor + 0.5 { start = floor; stick = ends; a.glide = std.num.max(a.glide, 0.0) }
     if all > a.log_h && start > 0.0 { start = 0.0; a.glide = std.num.min(a.glide, 0.0) }
-    if all <= a.log_h { start = floor; stick = l.tail || a.cold; a.glide = 0.0 }
+    if all <= a.log_h { start = floor; stick = ends; a.glide = 0.0 }
     a.slide_most[Pane.Log.ix()] = std.num.max(all - a.log_h, 0.0)
     a.slides[Pane.Log.ix()] = 0.0 - std.num.min(start, 0.0)
     let y = start
