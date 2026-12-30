@@ -218,9 +218,9 @@ pub fn draw_carried(a: App, s: Skin, mut v: ui.View<Msg>) {
     }
     // Beside the mouse, so that it does not lie on the line that says where it goes.
     let y = std.num.max(c.y - 23.0, 0.0)
-    put(mut v, "carried", 0, std.num.max(c.x + 8.0, 0.0), y, 46.0, 46.0, ui.Style { radius: 12.0, bg: .Some(s.card), border_w: 1.0, border: .Some(s.mark()), clip_children: true, overlay: true, blocks_input: false, shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.35 }) { mut v =>
+    put(mut v, "carried", 0, std.num.max(c.x + 8.0, 0.0), y, 46.0, 46.0, ui.Style { radius: if s.vein || s.glass { 23.0 } else { 14.0 }, border: .Some(s.mark()), clip_children: true, overlay: true, blocks_input: false, ..s.afloat(.Tools) }) { mut v =>
         if held is .Folder { .. } { icon(mut v, "i", 0, .Folder, 12.0, 12.0, 22.0, s.text); return }
-        let shown = if art is .Some(p) { picture(mut v, a, "art", 0, p, 0.0, 0.0, 46.0, 46.0, 12.0) } else { false }
+        let shown = if art is .Some(p) { picture(mut v, a, "art", 0, p, 0.0, 0.0, 46.0, 46.0, if s.vein || s.glass { 23.0 } else { 14.0 }) } else { false }
         if !shown { say(mut v, initials(name), 0.0, 0.0, 46.0, 46.0, Pen { size: 20.0, face: FACE_TALL, color: s.text, mid: true }) }
     }
     if a.berth() is .Onto(i) {

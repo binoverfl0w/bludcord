@@ -7,8 +7,8 @@ pub fn draw_panel(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
     if k is .None { return }
     let pw = a.panel_w()
     let top = HEAD
-    put_in(mut v, "panel", 0, w - pw, top, pw, h - top, ui.Style { bg: .Some(s.beside(k is .People)), clip_children: true }, { move ev => wheel(.Side2, move ev) }) { mut v =>
-        if !s.vein || !(k is .People) { plate(mut v, 0.0, 0.0, 1.0, h, 0.0, s.line) }
+    put_in(mut v, "panel", 0, w - pw + if s.glass { 6.0 } else { 0.0 }, if s.glass { top + 4.0 } else { top }, if s.glass { pw - 6.0 } else { pw }, if s.glass { h - top - 12.0 } else { h - top }, ui.Style { bg: .Some(if s.glass { ui.Color.clear() } else { s.beside(k is .People) }), radius: if s.glass { 26.0 } else { 0.0 }, clip_children: true }, { move ev => wheel(.Side2, move ev) }) { mut v =>
+        if !s.glass && (!s.vein || !(k is .People)) { plate(mut v, 0.0, 0.0, 1.0, h, 0.0, s.line) }
         match k {
             .People => { roll(a, mut v, .Side2, pw, h - top) { mut v => draw_people(a, s, mut v, pw, h - top) }; slider(a, s, mut v, .Side2, pw, 4.0, h - top - 8.0) }
             .Chain => draw_chain(a, s, mut v, pw, h - top)
@@ -118,7 +118,7 @@ priv fn draw_hits(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32, finding:
             let tall = a.hit_sheets[i].h
             if y + tall > up && y < up + room {
                 put(mut v, "hit", i, 12.0, y, a.hit_w(), tall + 4.0, ui.Style { radius: 11.0, bg: .Some(s.card), clip_children: true }) { mut v =>
-                    draw_sheet(a, s, mut v, a.hit_sheets[i], a.hits[i].id, false, Corner { x: a.w - w + 12.0, y: 8.0 + HEAD + top + y - up, left: a.w - w, right: a.w })
+                    draw_sheet(a, s, mut v, a.hit_sheets[i], a.hits[i].id, false, Corner { x: a.w - w + 12.0, y: 8.0 + HEAD + top + y - up, left: a.w - w, right: a.w, floor: a.h - 8.0 })
                     face(mut v, a, s, "f", 0, a.hits[i].author, seat(0.0), avatar_top_alone(a.hits[i]), SEAT_W, AVATAR)
                     tap(mut v, "go", 0, a.hit_w() - 62.0, 8.0, 54.0, 22.0, ui.Style { radius: 7.0, bg: .Some(s.raise), hover_bg: .Some(mix(s.raise, s.text, 0.14)) }, .Act { id: a.hits[i].id, act: .Jump { channel: a.hits[i].channel, message: a.hits[i].id } }) { mut v => say(mut v, "Go to", 0.0, 0.0, 54.0, 22.0, Pen { size: 11.5, face: ui.FACE_SEMIBOLD, color: s.text, mid: true }) }
                 }
@@ -134,19 +134,28 @@ priv fn draw_hits(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32, finding:
 
 // ---- friends ----
 
+const TABS: [(Tab, str); 4] = [(.Online, "Online"), (.All, "All"), (.Waiting, "Waiting"), (.Blocked, "Blocked")]
+const TABS_X: f32 = 142.0
+
+/// Where the last of the tabs over the friends ends.
+pub fn tabs_end(mut v: ui.View<Msg>) -> f32 {
+    let x = TABS_X
+    for (_, name) in TABS { x += width_of(mut v, name, 13.5, ui.FACE_SEMIBOLD) + 30.0 }
+    x - 6.0
+}
+
 pub fn draw_friends(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
     if a.store.bot { nothing(a, s, mut v, w, h, "Signed in as a bot", "Pick a server on the left"); return }
     fold_knob(a, s, mut v, .Friends)
     if s.office { say(mut v, "Friends", 50.0, 0.0, 100.0, HEAD, Pen { size: 18.0, face: ui.FACE_BOLD, color: s.text }) } else { say(mut v, s.head("Friends"), 48.0, 0.0, 100.0, HEAD, Pen { size: s.head_size(26.0), face: FACE_TALL, color: s.text }) }
-    if !s.vein { plate(mut v, 0.0, HEAD - 1.0, w, 1.0, 0.0, s.line) }
-    let x: f32 = 142.0
-    let tabs: [(Tab, str); 4] = [(.Online, "Online"), (.All, "All"), (.Waiting, "Waiting"), (.Blocked, "Blocked")]
-    for i in 0..4 {
-        let (t, name) = tabs[i]
+    if !s.vein && !s.glass { plate(mut v, 0.0, HEAD - 1.0, w, 1.0, 0.0, s.line) }
+    let x = TABS_X
+    for i in 0..TABS.len() {
+        let (t, name) = TABS[i]
         let lit = a.tab == t
         let k = width_of(mut v, name, 13.5, ui.FACE_SEMIBOLD) + 24.0
         tap(mut v, "tab", i, x, 11.0, k, 30.0, ui.Style {}, .Tab(t)) { mut v =>
-            if lit { stroke(mut v, 6.0, 28.0, k - 12.0, s.mark(), i) } else if !s.office { plate(mut v, 6.0, 29.0, k - 12.0, 1.0, 0.0, s.line) }
+            if lit { stroke(mut v, 6.0, 28.0, k - 12.0, s.mark(), i) } else if !s.office && !s.glass { plate(mut v, 6.0, 29.0, k - 12.0, 1.0, 0.0, s.line) }
             say(mut v, name, 0.0, 0.0, k, 30.0, Pen { size: 13.5, face: ui.FACE_SEMIBOLD, color: if lit { s.text } else { s.dim }, mid: true })
         }
         x += k + 6.0
@@ -154,17 +163,19 @@ pub fn draw_friends(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
     line_field(mut v, s, "add", .Plus, "Add a friend by their username", a.friend_name, 18.0, HEAD + 16.0, w - 36.0 - 92.0, 42.0, { move t => Msg.FriendName(move t) })
     word_button(mut v, s, "ask", 0, "Ask", w - 102.0, HEAD + 16.0, 84.0, 42.0, if a.friend_name == "" { s.card } else { s.iris }, if a.friend_name == "" { s.faint } else { s.back }, .FriendGo)
     let top = HEAD + 76.0
+    // The pane under them ends before the window does.
+    let room = h - top - if s.glass { RIM + 6.0 } else { 0.0 }
     let who = a.friends()
     if who.len() == 0 { nothing(a, s, mut v, w, h, match a.tab { .Online => "None of your friends are here right now", .All => "No friends added yet", .Waiting => "No requests are waiting", .Blocked => "No one is blocked" }, ""); return }
     let clip = v.style(ui.Style { clip_children: true })
     let hold = v.open_stack_at("friendhold", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top } })
-    v.stack("list", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h - top }, style: clip }) { mut v =>
+    v.stack("list", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: room }, style: clip }) { mut v =>
         let up = a.slides[Pane.Friends.ix()]
-        roll(a, mut v, .Friends, w, h - top) { mut v =>
+        roll(a, mut v, .Friends, w, room) { mut v =>
             let y: f32 = 0.0
             for id in who { if y > up - 60.0 && y < up + h { friend(a, s, mut v, id, y, w) }; y += 60.0 }
         }
-        slider(a, s, mut v, .Friends, w, 4.0, h - top - 8.0)
+        slider(a, s, mut v, .Friends, w - if s.glass { RIM } else { 0.0 }, 4.0, room - 8.0)
     }
     v.on_input({ move ev => wheel(.Friends, move ev) })
     v.end(move hold)
@@ -204,23 +215,31 @@ pub fn draw_forum(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
     if may { draw_compose(a, s, mut v, h) }
     if a.posts.len() == 0 && a.reach.busy { nothing(a, s, mut v, w, h, "Fetching posts…", ""); return }
     if a.posts.len() == 0 { nothing(a, s, mut v, w, h, if a.reach.wrong != "" { a.reach.wrong.clone() } else { "No posts yet" }, if may { "Write the first one" } else { "" }); return }
-    let room = a.forum_h()
-    let hold = v.open_stack_at("forum", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: HEAD } })
+    if !s.glass { draw_posts(a, s, mut v, w) }
+}
+
+/// The posts of the open forum. On glass they go by under what is above and below them, as messages do.
+pub fn draw_posts(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
+    let seen = a.forum_h()
+    let over = a.under_head()
+    let room = if s.glass { a.h } else { seen }
+    let hold = v.open_stack_at("forum", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: if s.glass { 0.0 } else { HEAD } } })
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: room }, style: clip }) { mut v =>
         let up = a.slides[Pane.Forum.ix()]
         roll(a, mut v, .Forum, w, room) { mut v =>
             let (at, older, y) = a.posts_laid()
-            if older is .Some(oy) { say(mut v, s.head("Older posts"), 20.0, oy, w, OLDER_H - 8.0, Pen { size: s.small_head(), face: FACE_TALL, color: s.faint }) }
+            if older is .Some(oy) { say(mut v, s.head("Older posts"), 20.0, over + oy, w, OLDER_H - 8.0, Pen { size: s.small_head(), face: FACE_TALL, color: s.faint }) }
             let (n, k) = a.post_cols()
             for i in 0..a.posts.len() {
-                if at[i].1 + TILE_H < up || at[i].1 > up + room { continue }
+                let (px, py) = (at[i].0, at[i].1 + over)
+                if py + TILE_H < up || py > up + room { continue }
                 let p = a.posts[i].clone()
-                if a.store.channels.get_view(p.channel) is .Some(c) { if n > 1 { post_tile(a, s, mut v, p, c, at[i], k) } else { post(a, s, mut v, p, c, at[i].1, k) } }
+                if a.store.channels.get_view(p.channel) is .Some(c) { if n > 1 { post_tile(a, s, mut v, p, c, (px, py), k) } else { post(a, s, mut v, p, c, py, k) } }
             }
-            if a.reach.busy { say(mut v, "Fetching more…", 0.0, y, w, 24.0, Pen { size: 12.5, color: s.faint, mid: true }) }
+            if a.reach.busy { say(mut v, "Fetching more…", 0.0, over + y, w, 24.0, Pen { size: 12.5, color: s.faint, mid: true }) }
         }
-        slider(a, s, mut v, .Forum, w, 4.0, room - 8.0)
+        slider(a, s, mut v, .Forum, w, over + 4.0, seen - 8.0)
     }
     v.on_input({ move ev => wheel(.Forum, move ev) })
     v.end(move hold)

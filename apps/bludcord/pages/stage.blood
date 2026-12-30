@@ -17,8 +17,10 @@ const MOST_TILES: u64 = 25
 
 /// Where the messages begin.
 pub fn App.log_top(a: App) -> f32 { HEAD + a.stage_h }
+/// How much of the window's lower edge the user's own place takes, with the gap over it.
+priv fn App.me_h(a: App) -> f32 { if a.office() { 0.0 } else if a.glassy() { 74.0 } else { 68.0 } }
 /// How much room the list of channels has.
-pub fn App.side_h(a: App) -> f32 { a.h - HEAD - (if a.office() { 0.0 } else { 68.0 }) - if a.call.state is .Off { 0.0 } else { CARD + 6.0 } }
+pub fn App.side_h(a: App) -> f32 { a.h - HEAD - a.me_h() - if a.call.state is .Off { 0.0 } else { CARD + 6.0 } }
 
 /// How `n` pictures of 16 to 9 fill a room best: how many beside each other, and how large.
 pub fn best_grid(n: u64, w: f32, h: f32) -> (u64, f32, f32) {
@@ -131,7 +133,7 @@ pub fn moving_picture(mut v: ui.View<Msg>, a: App, key: str, x: f32, y: f32, w: 
 pub fn draw_stage(a: App, s: Skin, mut v: ui.View<Msg>) {
     if a.stage_h <= 0.0 { return }
     let here = a.in_call(a.open)
-    put(mut v, "stage", 0, 0.0, HEAD, a.log_w, a.stage_h, ui.Style { bg: .Some(mix(s.ground, s.back, 0.55)), clip_children: true }) { mut v =>
+    put(mut v, "stage", 0, 0.0, HEAD, a.log_w, a.stage_h, ui.Style { bg: .Some(if s.glass { ui.Color.clear() } else { mix(s.ground, s.back, 0.55) }), clip_children: true }) { mut v =>
         for i in 0..a.tiles.len() { draw_person(a, s, mut v, i, here) }
         let y = a.stage_h - STRIP + 4.0
         if here { draw_buttons(a, s, mut v, y) } else {
@@ -143,7 +145,7 @@ pub fn draw_stage(a: App, s: Skin, mut v: ui.View<Msg>) {
             say(mut v, line, 20.0, y, a.log_w - w - 50.0, 40.0, Pen { size: 13.5, face: ui.FACE_MEDIUM, color: s.dim })
             if can { word_button(mut v, s, "join", 0, if dm { "Take the call" } else { "Join" }, a.log_w - w - 16.0, y, w, 40.0, s.foam, s.back, .InCall(.Join(a.open))) }
         }
-        plate(mut v, 0.0, a.stage_h - 1.0, a.log_w, 1.0, 0.0, s.line)
+        if !s.glass { plate(mut v, 0.0, a.stage_h - 1.0, a.log_w, 1.0, 0.0, s.line) }
     }
 }
 
@@ -152,7 +154,7 @@ priv fn draw_person(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, here: bool) {
     let me = t.user == a.store.me.id
     let u = a.store.user(t.user)
     let talks = here && a.call.talking.contains(t.user) && !(t.what is .Screen)
-    let tint = mix(s.raise, s.person(t.user), 0.16)
+    let tint = if s.glass { fade(mix(s.card, s.person(t.user), 0.5), 0.2) } else { mix(s.raise, s.person(t.user), 0.16) }
     tap_in(mut v, "tile", i, t.x, t.y, t.w, t.h, ui.Style { radius: 12.0, bg: .Some(tint), border_w: 2.0, border: .Some(if talks { s.foam } else { ui.Color.clear() }), clip_children: true }, if here && a.has_picture(t.user, t.what) { .Wide(.Open { user: t.user, what: t.what }) } else { .Card { user: t.user, x: a.main_x() + t.x + 12.0, y: HEAD + t.y + 20.0 } }, { move ev => menu_reply(a, .Log, .User(t.user), move ev) }) { mut v =>
         let name = shown_name(a, t.user, t.what)
         let shown = match t.what {
@@ -182,7 +184,7 @@ priv fn draw_person(a: App, s: Skin, mut v: ui.View<Msg>, i: u64, here: bool) {
         let quiet = if me && here { a.prefs.ears.muted } else { k.muted }
         let deaf = if me && here { a.prefs.ears.deaf } else { k.deaf }
         if !(t.what is .Screen) && (quiet || deaf || k.barred) { signs = 18.0 }
-        put(mut v, "name", 0, 7.0, t.h - 29.0, tw + 16.0 + signs, 22.0, ui.Style { radius: 7.0, bg: .Some(fade(hue(0x08070d), if shown { 0.6 } else { 0.45 })) }) { mut v =>
+        put(mut v, "name", 0, 7.0, t.h - 29.0, tw + 16.0 + signs, 22.0, ui.Style { radius: 7.0, bg: .Some(fade(hue(0x08070d), if shown || s.glass { 0.6 } else { 0.45 })) }) { mut v =>
             if signs > 0.0 { icon(mut v, "m", 0, if deaf { .DeafOff } else if k.barred { .Ear } else { .MicOff }, 6.0, 3.5, 15.0, if k.hushed { s.love } else { hue(0xf2f0fa) }) }
             tell_line(mut v, a, text, 8.0 + signs, 0.0, tw + 4.0, 22.0, Pen { size: 12.0, face: ui.FACE_SEMIBOLD, color: hue(0xf2f0fa) })
         }
@@ -236,10 +238,10 @@ priv fn gear_reply(a: App, i: u64, move ev: ui.InputEvent) -> ui.Reply<Msg> {
 
 pub fn draw_call_card(a: App, s: Skin, mut v: ui.View<Msg>) {
     if a.call.state is .Off { return }
-    let w = a.side_w() - 12.0
+    let w = a.side_w() - if s.glass { 16.0 } else { 12.0 }
     let e = a.prefs.ears
-    let top = a.h - (if s.office { 0.0 } else { 62.0 }) - 6.0 - CARD
-    put(mut v, "callcard", 0, RAIL + 4.0, top, w, CARD, ui.Style { radius: 14.0, bg: .Some(s.ground) }) { mut v =>
+    let top = a.h - std.num.max(a.me_h(), 6.0) - CARD
+    put(mut v, "callcard", 0, RAIL + if s.glass { 8.0 } else { 4.0 }, top, w, CARD, ui.Style { radius: if s.glass { 22.0 } else { 14.0 }, bg: .Some(if s.glass { s.card } else { s.ground }) }) { mut v =>
         let (line, color) = match a.call.state { .Up => ("In the call", s.foam), .Again => ("Trying again…", s.gold), _ => ("Joining…", s.gold) }
         tap(mut v, "to", 0, 5.0, 5.0, w - 54.0, 40.0, soft(s, 10.0), .InCall(.Goto)) { mut v =>
             icon(mut v, "i", 0, .Live, 8.0, 10.0, 20.0, color)
@@ -277,7 +279,7 @@ pub fn draw_ringing(a: App, s: Skin, mut v: ui.View<Msg>) {
     for i in 0..a.ringing.len() {
         let id = a.ringing[i].0
         let name = a.store.title(id)
-        put(mut v, "ring", id, (a.w - w) * 0.5, 66.0 + i.to_f32() * 82.0, w, 74.0, ui.Style { bg: .Some(s.raise), radius: 18.0, overlay: true, fade_enter: true, shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: 0.45, border_w: 1.0, border: .Some(s.fade(s.foam, 0.5)) }) { mut v =>
+        put(mut v, "ring", id, (a.w - w) * 0.5, 66.0 + i.to_f32() * 82.0, w, 74.0, ui.Style { border: .Some(s.fade(s.foam, 0.5)), ..s.afloat(.Note) }) { mut v =>
             let who = if a.store.channels.get_view(id) is .Some(c) { if c.people.len() > 0 { a.store.user(c.people[0]) } else { User { id } } } else { User { id } }
             face(mut v, a, s, "f", 0, who, 14.0, 15.0, 44.0, AVATAR)
             let shown = cut(mut v, name, 15.0, ui.FACE_BOLD, w - 200.0)

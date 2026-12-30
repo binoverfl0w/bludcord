@@ -7,7 +7,7 @@ window, one 16 MB program without a browser in it. Calls, films and voice messag
 `bludcord-av`, which runs only while it is needed (on Linux; see [Systems](#systems)), and vector stickers are drawn by an even smaller one, `bludcord-sticker`.
 
 ![A channel, in the look called Vein](site/img/messages.webp)
-![One window in its four looks: Vein, Clear, Blood and Teams](site/img/looks.webp)
+![One window in its five looks: Vein, Glass, Clear, Blood and Teams](site/img/looks.webp)
 
 The pictures show `bludcord --demo`, a made-up account that works without a network; `tools/pictures.py` takes them.
 bludcord is not affiliated with Discord.
@@ -105,10 +105,10 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
 - who wrote to you in private, or in a group, stands with their face above the servers until you have read it
 - spoilers, opened with a click; the preview of a hidden link is hidden with it
 - notifications
-- four looks: Vein, where everyone hangs as a drop on one line through the talk; Clear, plain and made for reading; Blood,
-  after [blood-lang.org](https://blood-lang.org); and one after Microsoft Teams. Nine sets of colours, dark and light, go with
-  any of them, and so do up to six of your own, which can be sent to a friend as a line of text. The letters are its own or
-  any font on your computer, as large as you like to read them
+- five looks: Vein, where everyone hangs as a drop on one line through the talk; Glass, panes over a picture of mountains, so
+  far tried on Linux only; Clear, plain and made for reading; Blood, after [blood-lang.org](https://blood-lang.org); and one
+  after Microsoft Teams. Nine sets of colours, dark and light, go with any of them, and so do up to six of your own, which can
+  be sent to a friend as a line of text. The letters are its own or any font on your computer, as large as you like to read them
 - it starts with the page you left, before Discord has answered
 
 What it does not do: Nitro, the shop, quests and boosts, activities (games inside calls), webhooks and AutoMod,
@@ -212,6 +212,8 @@ gone again gives way to the system's.
 
 `assets/fonts/vein/` is for the look called Vein: weights cut from Atkinson Hyperlegible Next, which the Braille Institute had
 made to keep letters apart that are easily mixed up (SIL Open Font License, `OFL.txt` there).
+
+`assets/fonts/glass/` is for the look called Glass: Inter by Rasmus Andersson (SIL Open Font License, `OFL.txt` there).
 
 `assets/fonts/clear/` is for the look called Clear: IBM Plex Sans as IBM made it (SIL Open Font License, `OFL.txt` there).
 

@@ -207,7 +207,7 @@ pub fn draw_room_carried(a: App, s: Skin, mut v: ui.View<Msg>, c: Carry, id: u64
     let group = if a.store.channels.get_view(id) is .Some(k) { k.kind is .Category } else { return }
     let name = cut(mut v, a.store.title(id), 14.0, ui.FACE_SEMIBOLD, 220.0)
     let w = width_of(mut v, name, 14.0, ui.FACE_SEMIBOLD) + 48.0
-    put(mut v, "carried", 1, std.num.max(c.x + 10.0, 0.0), std.num.max(c.y - 16.0, 0.0), w, 32.0, ui.Style { radius: 8.0, bg: .Some(s.card), border_w: 1.0, border: .Some(s.mark()), overlay: true, blocks_input: false, shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.35 }) { mut v =>
+    put(mut v, "carried", 1, std.num.max(c.x + 10.0, 0.0), std.num.max(c.y - 16.0, 0.0), w, 32.0, ui.Style { border: .Some(s.mark()), overlay: true, blocks_input: false, ..s.afloat(.Tools) }) { mut v =>
         icon(mut v, "i", 0, if group { .Down } else { channel_icon(a, id) }, 10.0, 7.5, 17.0, s.dim)
         tell_line(mut v, a, name, 34.0, 0.0, w - 36.0, 32.0, Pen { size: 14.0, face: ui.FACE_SEMIBOLD, color: s.text })
     }

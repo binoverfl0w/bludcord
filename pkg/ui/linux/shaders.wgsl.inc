@@ -839,3 +839,135 @@ fn tri_fs(in: TriVOut) -> @location(0) vec4f {
     }
     return in.color * clip_cov;
 }
+
+// ---- glass over what was drawn before it ----
+
+// The frame so far, and the same blurred (`take_backdrop` in wgpu_linux.c).
+@group(1) @binding(0) var back_sharp: texture_2d<f32>;
+@group(1) @binding(1) var back_samp: sampler;
+@group(1) @binding(2) var back_soft: texture_2d<f32>;
+
+struct BlitVOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn blit_vs(@builtin(vertex_index) v: u32) -> BlitVOut {
+    let c = vec2<f32>(f32((v << 1u) & 2u), f32(v & 2u));
+    return BlitVOut(vec4<f32>(c.x * 2.0 - 1.0, 1.0 - c.y * 2.0, 0.0, 1.0), c);
+}
+
+@fragment
+fn blit_fs(in: BlitVOut) -> @location(0) vec4<f32> {
+    return textureLoad(image_tex, vec2<i32>(in.pos.xy), 0);
+}
+
+// Dual Kawase: each step down halves the picture and spreads it, each step up spreads it again.
+@fragment
+fn soft_down_fs(in: BlitVOut) -> @location(0) vec4<f32> {
+    let h = 0.5 / vec2<f32>(textureDimensions(image_tex)) * 1.6;
+    var c = textureSampleLevel(image_tex, image_samp, in.uv, 0.0) * 4.0;
+    c += textureSampleLevel(image_tex, image_samp, in.uv - h, 0.0);
+    c += textureSampleLevel(image_tex, image_samp, in.uv + h, 0.0);
+    c += textureSampleLevel(image_tex, image_samp, in.uv + vec2<f32>(h.x, -h.y), 0.0);
+    c += textureSampleLevel(image_tex, image_samp, in.uv - vec2<f32>(h.x, -h.y), 0.0);
+    return c / 8.0;
+}
+
+@fragment
+fn soft_up_fs(in: BlitVOut) -> @location(0) vec4<f32> {
+    let h = 0.5 / vec2<f32>(textureDimensions(image_tex)) * 1.3;
+    var c = textureSampleLevel(image_tex, image_samp, in.uv + vec2<f32>(-h.x * 2.0, 0.0), 0.0);
+    c += textureSampleLevel(image_tex, image_samp, in.uv + vec2<f32>(h.x * 2.0, 0.0), 0.0);
+    c += textureSampleLevel(image_tex, image_samp, in.uv + vec2<f32>(0.0, h.y * 2.0), 0.0);
+    c += textureSampleLevel(image_tex, image_samp, in.uv + vec2<f32>(0.0, -h.y * 2.0), 0.0);
+    c += textureSampleLevel(image_tex, image_samp, in.uv + vec2<f32>(-h.x, h.y), 0.0) * 2.0;
+    c += textureSampleLevel(image_tex, image_samp, in.uv + vec2<f32>(h.x, h.y), 0.0) * 2.0;
+    c += textureSampleLevel(image_tex, image_samp, in.uv + vec2<f32>(h.x, -h.y), 0.0) * 2.0;
+    c += textureSampleLevel(image_tex, image_samp, in.uv + vec2<f32>(-h.x, -h.y), 0.0) * 2.0;
+    return c / 12.0;
+}
+
+fn behind(at: vec2<f32>, clear: f32) -> vec3<f32> {
+    let uv = at / max(u.viewport_pt, vec2<f32>(1.0));
+    let soft = textureSampleLevel(back_soft, back_samp, uv, 0.0).rgb;
+    if (clear <= 0.001) { return soft; }
+    return mix(soft, textureSampleLevel(back_sharp, back_samp, uv, 0.0).rgb, clear);
+}
+
+fn livelier(c: vec3<f32>, k: f32) -> vec3<f32> {
+    return max(mix(vec3<f32>(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722))), c, k), vec3<f32>(0.0));
+}
+
+// A quad flagged QUAD_FROST. A gradient lays the blur as strongly as it is itself opaque, so that it
+// can fade out; anything else is a pane that is thick in the middle and round at its edge, where it
+// bends what lies behind it. border: rim width, glow spread, glow, opacity of the pane; shadow: rim
+// sheen, corner catch-light, wash.
+@fragment
+fn frost_fs(in: QuadVOut) -> @location(0) vec4<f32> {
+    let q = quads[in.iid];
+    let aa = 0.5 / max(u.scale, 1.0);
+    let pt = frag_pt(in.pos.xy);
+    var clip_cov = 1.0;
+    if ((q.flags & 32u) != 0u) {
+        let cslot = q.flags >> 16u;
+        if (cslot >= arrayLength(&clips)) { discard; }
+        clip_cov = clip_coverage(clips[cslot], pt, aa);
+        if (clip_cov <= 0.0005) { discard; }
+    } else if (clipped(q.clip, pt)) {
+        discard;
+    }
+    let half_sz = q.rect.zw * 0.5;
+    let p = pt - (q.rect.xy + half_sz);
+    let r4 = f16x4(q.radii);
+    let max_rad = max(max(r4.x, r4.y), max(r4.z, r4.w));
+    let sq = (q.flags & 1u) != 0u;
+    let d = sdf_rrect(p, half_sz, quad_corner_radius(p, r4), sq);
+    var cov = clamp(0.5 - d / (2.0 * aa), 0.0, 1.0);
+    if (max_rad <= 0.01) { cov = sharp_fill_cov(q.rect, pt); }
+    cov *= clip_cov;
+    if (cov <= 0.0005) { discard; }
+    let fill = f16x4(q.fill);
+    let edge = f16x4(q.border);
+    let lit = f16x4(q.shadow);
+    let ink = f16x4(q.second_ink);
+    if (q.kind == 5u) {
+        let along = clamp((pt - q.rect.xy) / max(q.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
+        var t = select(along.x, along.y, lit.x > 0.5);
+        t = t * t * (3.0 - 2.0 * t);
+        let c = mix(fill, ink, t);
+        let most = max(max(fill.a, ink.a), 1e-4);
+        let m = c.a / most * edge.w;
+        let out_col = vec4<f32>(c.rgb * edge.w + behind(pt, 0.0) * (1.0 - most) * m, m) * cov;
+        return vec4<f32>(ign_dither_srgb(in.pos.xy, out_col), out_col.a);
+    }
+    let e = 0.75;
+    let grad = vec2<f32>(
+        sdf_rrect(p + vec2<f32>(e, 0.0), half_sz, quad_corner_radius(p, r4), sq) - sdf_rrect(p - vec2<f32>(e, 0.0), half_sz, quad_corner_radius(p, r4), sq),
+        sdf_rrect(p + vec2<f32>(0.0, e), half_sz, quad_corner_radius(p, r4), sq) - sdf_rrect(p - vec2<f32>(0.0, e), half_sz, quad_corner_radius(p, r4), sq));
+    let n = grad / max(length(grad), 1e-4);
+    let deep = max(-d, 0.0);
+    let bezel = clamp(min(max_rad, min(half_sz.x, half_sz.y)) * 0.85, 5.0, 24.0);
+    let t = clamp(1.0 - deep / bezel, 0.0, 1.0);
+    let bend = (1.0 - sqrt(max(1.0 - t * t, 0.0))) * bezel * 1.7;
+    // The rim lets through more of what is there than the pane does, and splits its colours.
+    let clear = clamp(t * t * 0.45, 0.0, 1.0);
+    let split = 0.09 * t;
+    let back = vec3<f32>(
+        behind(pt - n * bend * (1.0 - split), clear).r,
+        behind(pt - n * bend, clear).g,
+        behind(pt - n * bend * (1.0 + split), clear).b);
+    var col = livelier(back, 1.35);
+    col = fill.rgb + col * (1.0 - fill.a);
+    // Light from above on the left, and what of it comes out on the other side.
+    let sun = dot(n, vec2<f32>(-0.50, -0.866));
+    let catch_ = pow(abs(sun), 3.0) * select(0.62, 1.0, sun > 0.0);
+    col += vec3<f32>(lit.z) * exp(-max(pt.y - q.rect.y, 0.0) / 14.0);
+    col += vec3<f32>(edge.z) * exp(-deep / max(edge.y, 0.5)) * (0.25 + catch_);
+    let ring = clamp(clamp(0.5 - d / (2.0 * aa), 0.0, 1.0) - clamp(0.5 - (d + max(edge.x, 0.5)) / (2.0 * aa), 0.0, 1.0), 0.0, 1.0);
+    let glint = ring * clamp(0.13 + lit.x * catch_, 0.0, 1.0);
+    col = ink.rgb * glint + col * (1.0 - ink.a * glint);
+    let out_col = vec4<f32>(col, 1.0) * (cov * edge.w);
+    return vec4<f32>(ign_dither_srgb(in.pos.xy, out_col), out_col.a);
+}

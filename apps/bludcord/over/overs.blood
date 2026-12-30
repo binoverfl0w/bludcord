@@ -9,7 +9,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
     let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .Wide | .View { .. } | .Settings | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
     // Colours and letters are seen where they will be.
     if a.over is .Form && a.form.duty is .Colours { .. } | .Letters { heavy = false }
-    let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else { 0.55 }
+    let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else if s.glass { if a.fading { 0.0 } else { 0.3 } } else { 0.55 }
     let veil = v.style(ui.Style { overlay: true, bg: .Some(if heavy { if s.office && deep < 0.8 { fade(hue(0x000000), if a.over is .Quick { 0.0 } else { 0.4 }) } else { s.fade(hue(0x08070d), deep) } } else { ui.Color.clear() }), fade_enter: heavy })
     v.stack("over", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h }, style: veil }) { mut v =>
         tap(mut v, "beside", 0, 0.0, 0.0, a.w, a.h, ui.Style { cursor: .Some(.Default) }, .Close) { mut _ => }
@@ -39,20 +39,13 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
     v.on_input({ move ev => match ev.kind { .Down { button, .. } => if button is .Right { ui.Reply<Msg>.Send(if view { .ViewMenu { x: ev.rect.x + ev.x, y: ev.rect.y + ev.y - a.barred } } else { .Close }) } else { .Pass }, .Wheel { .. } => .Take, _ => .Pass } })
 }
 
-/// The look of everything that floats.
-pub fn sheet_style(s: Skin, radius: f32) -> ui.Style {
-    if s.office { return ui.Style { bg: .Some(s.card), radius: std.num.min(radius, 8.0), border_w: 1.0, border: .Some(s.tone(0xe0e0e0, s.text, 0.16)), shadow_blur: 28.0, shadow_dy: 14.0, shadow_alpha: 0.24, fade_enter: true, clip_children: true, cursor: .Some(.Default) } }
-    if s.clear { return ui.Style { bg: .Some(s.card), radius: if s.vein { 18.0 } else if radius > 0.0 { std.num.min(radius, 12.0) } else { 12.0 }, border_w: 1.0, border: .Some(s.raise), shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: if s.dark { 0.45 } else { 0.2 }, fade_enter: true, clip_children: true, cursor: .Some(.Default) } }
-    ui.Style { bg: .Some(s.card), border_w: 1.0, border: .Some(s.faint), fade_enter: true, clip_children: true, cursor: .Some(.Default) }
-}
-
 priv fn still(move ev: ui.InputEvent) -> ui.Reply<Msg> { let _ = ev; .Pass }
 
 /// Room that swallows clicks, so they do not reach what closes it.
 @inline
-pub fn floating(mut v: ui.View<Msg>, s: Skin, key: str, x: f32, y: f32, w: f32, h: f32, radius: f32, hear: |move ui.InputEvent| -> ui.Reply<Msg>, body: |mut ui.View<Msg>| -> ()) {
+pub fn floating(mut v: ui.View<Msg>, s: Skin, key: str, x: f32, y: f32, w: f32, h: f32, what: Float, hear: |move ui.InputEvent| -> ui.Reply<Msg>, body: |mut ui.View<Msg>| -> ()) {
     let hold = v.open_stack_at(key, 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
-    let st = v.style(cornered(v.look, sheet_style(s, radius), w, h))
+    let st = v.style(cornered(v.look, ui.Style { fade_enter: true, clip_children: true, cursor: .Some(.Default), ..s.afloat(what) }, w, h))
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st })
     v.on_click(.Frame)
     body(mut v)
@@ -65,7 +58,7 @@ priv fn draw_quick(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = std.num.min(if s.office { 480.0 } else { 560.0 }, a.w - 40.0)
     let rows = std.num.min(a.leads.len().to_f32() * 44.0, 396.0)
     let h = 68.0 + std.num.max(rows, 44.0) + 8.0
-    floating(mut v, s, "quick", (a.w - w) * 0.5, if s.office { 2.0 } else { a.h * 0.16 }, w, h, 16.0, { move ev => wheel(.Quick, move ev) }) { mut v =>
+    floating(mut v, s, "quick", (a.w - w) * 0.5, if s.office { 2.0 } else { a.h * 0.16 }, w, h, .Sheet, { move ev => wheel(.Quick, move ev) }) { mut v =>
         line_field(mut v, s, "query", .Search, "Where to?", a.query, 12.0, 12.0, w - 24.0, 44.0, { move t => Msg.Quick(move t) })
         if a.leads.len() == 0 { say(mut v, "Nothing by that name", 0.0, 64.0, w, 44.0, Pen { size: 13.5, color: s.faint, mid: true }) }
         let hold = v.open_stack_at("leads", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: 64.0 } })
@@ -75,7 +68,7 @@ priv fn draw_quick(a: App, s: Skin, mut v: ui.View<Msg>) {
                 let y = i.to_f32() * 44.0
                 if y < a.slides[Pane.Quick.ix()] - 44.0 || y > a.slides[Pane.Quick.ix()] + 396.0 { continue }
                 let k = a.leads[i].clone()
-                tap(mut v, "lead", i, 8.0, y, w - 16.0, 42.0, ui.Style { radius: if s.office { 4.0 } else { 10.0 }, bg: .Some(if i == a.lead_at { if s.office { s.tone(0xf0f0f0, s.text, 0.1) } else { s.fade(s.iris, 0.22) } } else { ui.Color.clear() }), hover_bg: .Some(s.fade(s.iris, 0.14)) }, .QuickTake { n: i }) { mut v =>
+                tap(mut v, "lead", i, 8.0, y, w - 16.0, 42.0, ui.Style { radius: 10.0, bg: .Some(if i == a.lead_at { if s.office { s.tone(0xf0f0f0, s.text, 0.1) } else { s.fade(s.iris, 0.22) } } else { ui.Color.clear() }), hover_bg: .Some(s.fade(s.iris, 0.14)) }, .QuickTake { n: i }) { mut v =>
                     match k.what {
                         .Channel(id) => {
                             let dm = if a.store.channels.get_view(id) is .Some(c) { if c.kind is .Dm && c.people.len() > 0 { c.people[0] } else { 0 } } else { 0 }
@@ -108,7 +101,7 @@ pub fn named_emoji_of(e: Emoji) -> str {
 }
 
 priv fn draw_menu(a: App, s: Skin, mut v: ui.View<Msg>, x: f32, y: f32, items: Vec<Item>) {
-    floating(mut v, s, "menu", x, y, 240.0, items.len().to_f32() * 34.0 + 12.0, 13.0, { move ev => still(move ev) }) { mut v =>
+    floating(mut v, s, "menu", x, y, 240.0, items.len().to_f32() * 34.0 + 12.0, .List, { move ev => still(move ev) }) { mut v =>
         for i in 0..items.len() {
             let k = items[i].clone()
             let c = if k.hot { s.love } else { s.text }
@@ -142,7 +135,7 @@ priv fn draw_card(a: App, s: Skin, mut v: ui.View<Msg>, user: u64, x: f32, y: f3
     // Over the channels it leaves the user's own line at the bottom free.
     let low = if x < a.main_x() && !s.office { 70.0 } else { 8.0 }
     let y = std.num.max(std.num.min(y, a.h - h - low), 6.0)
-    floating(mut v, s, "card", x, y, CARD_W, h, 17.0, { move ev => still(move ev) }) { mut v =>
+    floating(mut v, s, "card", x, y, CARD_W, h, .List, { move ev => still(move ev) }) { mut v =>
         plate(mut v, 0.0, 0.0, 306.0, 66.0, 0.0, mix(s.card, tint, 0.55))
         if s.vein { drop_rim(mut v, 18.0, 30.0, 72.0, 4.0, s.card) } else { plate(mut v, 14.0, 26.0, 80.0, 80.0, 40.0, s.card) }
         face(mut v, a, s, "f", 0, u, 18.0, 30.0, 72.0, 72.0)
@@ -265,7 +258,7 @@ pub fn round_knob(mut v: ui.View<Msg>, s: Skin, key: str, i: Icon, x: f32, y: f3
 
 /// The looks, each as a small picture of itself in the colours there are now, and beside them the colours for any of them.
 priv fn draw_looks(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
-    let k: f32 = 70.0
+    let k: f32 = 58.0
     for i in 0..LOOK_ROW.len() {
         let n = LOOK_ROW[i]
         let t = a.prefs.skin_in(n, a.prefs.colours)
@@ -273,7 +266,7 @@ priv fn draw_looks(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
         tap(mut v, "look", i, 24.0 + i.to_f32() * (k + 8.0), 62.0, k, 92.0, ui.Style { radius: 8.0, bg: .Some(t.ground), border_w: if lit { 2.0 } else { 1.0 }, border: .Some(if lit { s.iris } else { s.raise }), clip_children: true }, .Look(n)) { mut v =>
             // Drawn as things are there.
             let was = v.look
-            v.look = n
+            v.look = as_drawn(n)
             draw_sample(t, mut v, k)
             say(mut v, t.head(LOOKS[n]), 9.0, 66.0, k - 12.0, 22.0, Pen { size: if n == BLOODY { 15.0 } else { 12.5 }, face: if n == BLOODY { FACE_TALL } else { ui.FACE_BOLD }, color: t.text })
             v.look = was
@@ -350,11 +343,14 @@ priv fn draw_sample(t: Skin, mut v: ui.View<Msg>, w: f32) {
 
 priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = std.num.min(640.0, a.w - 40.0)
-    let h = std.num.min(470.0, a.h - if s.office { 2.0 } else { 40.0 })
-    floating(mut v, s, "settings", (a.w - w) * 0.5, (a.h - h) * 0.5, w, h, 0.0, { move ev => still(move ev) }) { mut v =>
+    // Glass has a bar of its own under the looks.
+    let more: f32 = if s.glass { 44.0 } else { 0.0 }
+    let h = std.num.min(470.0 + more, a.h - if s.office { 2.0 } else { 40.0 })
+    floating(mut v, s, "settings", (a.w - w) * 0.5, (a.h - h) * 0.5, w, h, .Sheet, { move ev => still(move ev) }) { mut v =>
         say(mut v, s.head("Settings"), 24.0, 14.0, 200.0, 36.0, Pen { size: s.head_size(28.0), face: FACE_TALL, color: s.text })
         knob(mut v, s, "shut", .Cross, w - 50.0, 13.0, 36.0, false, "", .Close)
         draw_looks(a, s, mut v, w - 48.0)
+        if s.glass { draw_wall_bar(a, s, mut v, 24.0, 162.0, w - 48.0) }
         let rows: [(Icon, str, str, bool, u8); 6] = [
             (.Bell, "Notifications", "For messages meant for you", a.prefs.notify, 0)
             (.People, "List of people", "Beside a server's messages", a.prefs.people, 1)
@@ -365,11 +361,11 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
         ]
         let half = (w - 48.0 - 10.0) * 0.5
         // Closer together where the window leaves no room.
-        let step = if h < 456.0 { 49.0 } else { 56.0 }
+        let step = if h - more < 456.0 { 49.0 } else { 56.0 }
         for i in 0..6 {
             let (ic, label, note, lit, n) = rows[i]
             let t = ui.clamp01(v.spring("flag$i", if lit { 1.0 } else { 0.0 }, motion.SETTLE))
-            tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), 168.0 - (56.0 - step) + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), if n == 3 { .Do(.Fill(.Letters)) } else { .Flag { n } }) { mut v =>
+            tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), 168.0 + more - (56.0 - step) + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), if n == 3 { .Do(.Fill(.Letters)) } else { .Flag { n } }) { mut v =>
                 let note = if n == 3 { a.letters_said() } else { note }
                 plate(mut v, 0.0, step - 5.0, half, 1.0, 0.0, s.line)
                 icon(mut v, "i", 0, ic, 6.0, 16.0, 19.0, mix(s.faint, s.iris, t))
@@ -398,7 +394,7 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
 priv fn draw_ask(a: App, s: Skin, mut v: ui.View<Msg>, title: str, text: str, yes: str, then: Vec<Deed>) {
     let lines = wrap_plain(mut v, text, 13.5, 352.0, 5)
     let h = 122.0 + lines.len().to_f32() * 21.0
-    floating(mut v, s, "ask", (a.w - 400.0) * 0.5, (a.h - h) * 0.5 - 30.0, 400.0, h, 18.0, { move ev => still(move ev) }) { mut v =>
+    floating(mut v, s, "ask", (a.w - 400.0) * 0.5, (a.h - h) * 0.5 - 30.0, 400.0, h, .Sheet, { move ev => still(move ev) }) { mut v =>
         let head = cut(mut v, s.head(title), s.head_size(25.0), FACE_TALL, 352.0)
         tell_line(mut v, a, head, 24.0, 18.0, 352.0, 28.0, Pen { size: s.head_size(25.0), face: FACE_TALL, color: s.text })
         for i in 0..lines.len() { tell_line(mut v, a, lines[i], 24.0, 52.0 + i.to_f32() * 21.0, 356.0, 21.0, Pen { size: 13.5, color: s.dim }) }
@@ -430,7 +426,7 @@ pub fn draw_door(a: App, s: Skin, mut v: ui.View<Msg>) {
                 let lines = if why != "" { wrap_plain(mut v, why, 13.0, w - 56.0, 2) } else { [] }
                 for i in 0..lines.len() { say(mut v, lines[i], 24.0, 168.0 + i.to_f32() * 19.0, w - 48.0, 19.0, Pen { size: 13.0, face: ui.FACE_MEDIUM, color: s.love, mid: true }) }
                 let ly = 218.0
-                put(mut v, "care", 0, 24.0, ly, w - 48.0, 92.0, ui.Style { bg: .Some(s.fade(s.gold, 0.1)) }) { mut v =>
+                put(mut v, "care", 0, 24.0, ly, w - 48.0, 92.0, ui.Style { radius: 12.0, bg: .Some(s.fade(s.gold, 0.1)) }) { mut v =>
                     icon(mut v, "i", 0, .Warn, 16.0, 16.0, 22.0, s.gold)
                     let warned = wrap_plain(mut v, "Discord does not allow other programs to use a person's account, and may close it for that.", 12.5, w - 112.0, 3)
                     let told = wrap_plain(mut v, "Bot accounts are allowed: put “Bot ” before the token.", 12.5, w - 112.0, 2)

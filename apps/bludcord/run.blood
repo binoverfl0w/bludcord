@@ -35,7 +35,8 @@ priv fn Lines.enter(k: Lines, home: Home, token: str, status: str) needs { std.s
     let _ = k.orders.try_send(.Start { token: token.clone(), status: status.clone(), face: face.clone() })
 }
 
-pub fn log_id() -> ui.Id { ui.key("all").child("main").index(0).child("in").child("loghold").index(0) }
+/// The messages' place in the window. On glass they lie under everything else and not in the page.
+pub fn log_id(glass: bool) -> ui.Id { if glass { return ui.key("all").child("under").index(0).child("loghold").index(0) }; ui.key("all").child("main").index(0).child("in").child("loghold").index(0) }
 
 pub fn box_id() -> ui.Id {
     ui.key("all").child("main").index(0).child("in").child("compose").index(0).child("in").child("boxhold").index(0).child("box")
@@ -183,6 +184,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
     a.own_letters = true
     for (face, file) in CLEAR_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
     for (face, file) in VEIN_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
+    for (face, file) in GLASS_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
     for (face, file) in OWN_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
     let lettered = a.letters_now()
     let own = a.own_letters && lettered.words != SYSTEM
@@ -262,7 +264,7 @@ priv fn show(site: Site, home: Home, demo: bool, script: str, k: Lines) -> u8 ne
         // What lies on the messages takes the mouse without a word to them.
         let full = known != 0 && ui.WindowHost.is_fullscreen(known) != 0
         if full != a.full { a.full = full; fresh = true }
-        if r.hovers_within(FAR, log_id()) {
+        if r.hovers_within(FAR, log_id(a.glassy())) {
             let (px, py) = { let at = r.pointer_at(FAR); (at.0, at.1 - a.barred) }
             if a.log_over(px - a.main_x(), py - 8.0 - a.log_top()) { fresh = true }
         } else if a.log_left() { fresh = true }

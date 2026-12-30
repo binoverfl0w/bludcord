@@ -12,15 +12,15 @@ from concurrent.futures import ThreadPoolExecutor
 START = "sharp\nsize 1240 800\nwait 1800\n"
 DONE = "\nmove 640 20\nwait 500\nshot "
 # Where the settings have the looks, from left to right.
-LOOKS = ["vein", "clear", "blood", "teams"]
-# And where the colours are that each was made with: Dusk, Ink, Blood, Teams.
-COLOURS = ["667 248", "722 248", "889 248", "833 297"]
+LOOKS = ["vein", "glass", "clear", "blood", "teams"]
+# And where the colours are that each was made with: Dusk, Dusk, Ink, Blood, Teams.
+COLOURS = ["667 248", "667 248", "722 248", "889 248", "833 297"]
 SCENES = {
     "messages": "",
     "chain": "click 36 317\nwait 1200\nclick 180 270\nwait 1200\nmore That was it\nwait 500\npick Open chain\nwait 1200",
     "call": "click 180 498\nwait 1000\nclick 925 204\nwait 2500",
     "quick": "key ctrl+k\nwait 500\ntype s\nwait 500",
-    **{f"look-{l}": f"click 285 765\nwait 500\nclick {COLOURS[i]}\nwait 300\nclick {359 + 78 * i} 273\nwait 500\nclick 1100 740\nwait 500" for i, l in enumerate(LOOKS)},
+    **{f"look-{l}": f"click 285 765\nwait 500\nclick {COLOURS[i]}\nwait 300\nclick {353 + 66 * i} 273\nwait 500\nclick 1100 740\nwait 500" for i, l in enumerate(LOOKS)},
 }
 
 
@@ -36,9 +36,9 @@ def take(program, folder, name):
 
 
 def in_strips(folder):
-    """One window in all four looks, cut on the slant."""
+    """One window in all five looks, cut on the slant."""
     w, h, lean = 2480, 1600, 150
-    edges = [610, 1290, 1960]
+    edges = [560, 1060, 1540, 2010]
     out = ["-size", f"{w}x{h}", f"{folder}/look-{LOOKS[0]}.png"]
     for i, x in enumerate(edges):
         cut = f"polygon {x + lean},0 {w},0 {w},{h} {x - lean},{h}"

@@ -87,6 +87,10 @@ static void on_device_lost(WGPUDevice const *d, WGPUDeviceLostReason reason, WGP
     if (dl) atomic_store_explicit(&dl->lost, true, memory_order_release);
 }
 
+#define UI_QUAD_FROST 16u
+#define UI_SOFT_LEVELS 4u
+typedef struct { WGPUTexture tex; WGPUTextureView view; WGPUBindGroup group; } GlassLayer;
+
 struct UiGpu {
     UiLinuxPostPass     post_next;
     void               *post_ctx;
@@ -105,6 +109,18 @@ struct UiGpu {
     WGPURenderPipeline  glyph_pso;
     WGPURenderPipeline  stroke_pso;
     WGPURenderPipeline  image_pso;
+    // Glass: the frame it is laid over, that as it is by then, and the same smaller and smaller.
+    WGPUBindGroupLayout glass_bgl;
+    WGPUPipelineLayout  glass_pl;
+    WGPURenderPipeline  frost_pso, soft_down_pso, soft_up_pso, blit_pso;
+    GlassLayer          scene, sharp, soft[UI_SOFT_LEVELS];
+    WGPUBindGroup       glass_group;
+    uint32_t            soft_n, glass_w, glass_h;
+    bool                glass_ok;
+    // While a frame is drawn.
+    WGPUCommandEncoder  enc;
+    WGPURenderPassEncoder rp;
+    WGPUTextureView     pass_view;
     WGPUBuffer          uni_buf;
     WGPUBuffer          quad_buf;
     WGPUBuffer          glyph_buf;
@@ -530,6 +546,14 @@ static bool make_pipelines(UiGpu *g) {
     pld.bindGroupLayoutCount = 2;
     g->image_pl = wgpuDeviceCreatePipelineLayout(g->device, &pld);
     if (!g->frame_pl || !g->image_pl) return false;
+    WGPUBindGroupLayoutEntry ge[3] = { ie[0], ie[1], ie[0] };
+    ge[2].binding = 2;
+    id.entryCount = 3; id.entries = ge;
+    g->glass_bgl = wgpuDeviceCreateBindGroupLayout(g->device, &id);
+    if (!g->glass_bgl) return false;
+    both[1] = g->glass_bgl;
+    g->glass_pl = wgpuDeviceCreatePipelineLayout(g->device, &pld);
+    if (!g->glass_pl) return false;
 
     WGPUBlendState vib_blend = {
         .color = { .operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_Zero, .dstFactor = WGPUBlendFactor_OneMinusSrcAlpha },
@@ -541,7 +565,11 @@ static bool make_pipelines(UiGpu *g) {
     g->tri_pso = make_pso(g, g->frame_pl, "tri_vs", "tri_fs");
     g->stroke_pso = make_pso(g, g->frame_pl, "stroke_vs", "stroke_fs");
     g->image_pso = make_pso(g, g->image_pl, "image_vs", "image_fs");
-    return g->tri_pso && g->quad_pso && g->vibrancy_pso && g->glyph_pso && g->stroke_pso && g->image_pso;
+    g->frost_pso = make_pso(g, g->glass_pl, "quad_vs", "frost_fs");
+    g->soft_down_pso = make_pso(g, g->image_pl, "blit_vs", "soft_down_fs");
+    g->soft_up_pso = make_pso(g, g->image_pl, "blit_vs", "soft_up_fs");
+    g->blit_pso = make_pso(g, g->image_pl, "blit_vs", "blit_fs");
+    return g->frost_pso && g->soft_down_pso && g->soft_up_pso && g->blit_pso && g->tri_pso && g->quad_pso && g->vibrancy_pso && g->glyph_pso && g->stroke_pso && g->image_pso;
 }
 
 static WGPUBindGroup make_frame_group(UiGpu *g) {
@@ -1076,10 +1104,10 @@ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
 
 // Draws 'count' image instances from 'first', one draw per run of instances naming the same image;
 // an instance whose image is not uploaded draws nothing.
-static void draw_images(UiGpu *g, WGPURenderPassEncoder rp, uint32_t first, uint32_t count) {
+static void draw_images(UiGpu *g, uint32_t first, uint32_t count) {
     if (count == 0) return;
-    wgpuRenderPassEncoderSetPipeline(rp, g->image_pso);
-    wgpuRenderPassEncoderSetBindGroup(rp, 0, g->frame_bg, 0, NULL);
+    wgpuRenderPassEncoderSetPipeline(g->rp, g->image_pso);
+    wgpuRenderPassEncoderSetBindGroup(g->rp, 0, g->frame_bg, 0, NULL);
     uint32_t i = first, end = first + count;
     while (i < end) {
         uint32_t img = g->imgs[i].image;
@@ -1087,30 +1115,149 @@ static void draw_images(UiGpu *g, WGPURenderPassEncoder rp, uint32_t first, uint
         while (j < end && g->imgs[j].image == img) j++;
         uint32_t slot = image_index(img);
         if (slot != UINT32_MAX && g->images[slot].group) {
-            wgpuRenderPassEncoderSetBindGroup(rp, 1, g->images[slot].group, 0, NULL);
-            wgpuRenderPassEncoderDraw(rp, 6, j - i, 0, i);
+            wgpuRenderPassEncoderSetBindGroup(g->rp, 1, g->images[slot].group, 0, NULL);
+            wgpuRenderPassEncoderDraw(g->rp, 6, j - i, 0, i);
         }
         i = j;
     }
 }
 
-static void draw(WGPURenderPassEncoder rp, WGPURenderPipeline pso, uint32_t first, uint32_t count) {
+static void draw(UiGpu *g, WGPURenderPipeline pso, uint32_t first, uint32_t count) {
     if (count == 0) return;
-    wgpuRenderPassEncoderSetPipeline(rp, pso);
-    wgpuRenderPassEncoderDraw(rp, 6, count, 0, first);
+    wgpuRenderPassEncoderSetPipeline(g->rp, pso);
+    wgpuRenderPassEncoderDraw(g->rp, 6, count, 0, first);
+}
+
+// How a quad is drawn: 0 by itself, 1 as a hole, 2 as glass over what is there already.
+static uint32_t quad_way(const QuadInst *q) {
+    return q->kind == 1u ? 1u : (q->flags & UI_QUAD_FROST) != 0u ? 2u : 0u;
+}
+
+static void begin_pass(UiGpu *g, WGPUTextureView to, WGPULoadOp load, WGPUColor clear) {
+    WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    ca.view = to;
+    ca.loadOp = load;
+    ca.storeOp = WGPUStoreOp_Store;
+    ca.clearValue = clear;
+    WGPURenderPassDescriptor rpd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+    rpd.colorAttachmentCount = 1;
+    rpd.colorAttachments = &ca;
+    g->rp = wgpuCommandEncoderBeginRenderPass(g->enc, &rpd);
+    if (g->rp) wgpuRenderPassEncoderSetBindGroup(g->rp, 0, g->frame_bg, 0, NULL);
+}
+
+static void end_pass(UiGpu *g) {
+    if (!g->rp) return;
+    wgpuRenderPassEncoderEnd(g->rp);
+    wgpuRenderPassEncoderRelease(g->rp);
+    g->rp = NULL;
+}
+
+// One texture drawn over a whole other one.
+static void blit(UiGpu *g, WGPURenderPipeline pso, WGPUBindGroup from, WGPUTextureView to) {
+    begin_pass(g, to, WGPULoadOp_Clear, (WGPUColor){0});
+    if (!g->rp) return;
+    wgpuRenderPassEncoderSetPipeline(g->rp, pso);
+    wgpuRenderPassEncoderSetBindGroup(g->rp, 1, from, 0, NULL);
+    wgpuRenderPassEncoderDraw(g->rp, 3, 1, 0, 0);
+    end_pass(g);
+}
+
+// Keeps the frame as it is by now, and blurred, for the glass that is drawn next.
+static bool take_backdrop(UiGpu *g) {
+    if (!g->glass_ok) return false;
+    end_pass(g);
+    WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT, dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture = g->headless ? g->target_tex : g->scene.tex;
+    dst.texture = g->sharp.tex;
+    WGPUExtent3D ext = { g->px_w, g->px_h, 1 };
+    wgpuCommandEncoderCopyTextureToTexture(g->enc, &src, &dst, &ext);
+    WGPUBindGroup from = g->sharp.group;
+    for (uint32_t i = 0; i < g->soft_n; i++) { blit(g, g->soft_down_pso, from, g->soft[i].view); from = g->soft[i].group; }
+    for (uint32_t i = g->soft_n - 1; i > 0; i--) blit(g, g->soft_up_pso, g->soft[i].group, g->soft[i - 1].view);
+    begin_pass(g, g->pass_view, WGPULoadOp_Load, (WGPUColor){0});
+    if (!g->rp) return false;
+    wgpuRenderPassEncoderSetBindGroup(g->rp, 1, g->glass_group, 0, NULL);
+    return true;
+}
+
+static void drop_layer(GlassLayer *l) {
+    if (l->group) wgpuBindGroupRelease(l->group);
+    if (l->view) wgpuTextureViewRelease(l->view);
+    if (l->tex) wgpuTextureRelease(l->tex);
+    *l = (GlassLayer){0};
+}
+
+static bool make_layer(UiGpu *g, GlassLayer *l, uint32_t w, uint32_t h) {
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst;
+    td.size = (WGPUExtent3D){ w, h, 1 };
+    td.format = g->view_fmt;
+    l->tex = wgpuDeviceCreateTexture(g->device, &td);
+    l->view = l->tex ? wgpuTextureCreateView(l->tex, NULL) : NULL;
+    if (!l->view) return false;
+    WGPUBindGroupEntry be[2];
+    memset(be, 0, sizeof(be));
+    be[0].binding = 0; be[0].textureView = l->view;
+    be[1].binding = 1; be[1].sampler = g->linear;
+    WGPUBindGroupDescriptor bgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bgd.layout = g->image_bgl; bgd.entryCount = 2; bgd.entries = be;
+    l->group = wgpuDeviceCreateBindGroup(g->device, &bgd);
+    return l->group != NULL;
+}
+
+static void drop_glass(UiGpu *g) {
+    if (g->glass_group) wgpuBindGroupRelease(g->glass_group);
+    g->glass_group = NULL;
+    drop_layer(&g->scene);
+    drop_layer(&g->sharp);
+    for (uint32_t i = 0; i < UI_SOFT_LEVELS; i++) drop_layer(&g->soft[i]);
+    g->glass_ok = false;
+    g->glass_w = g->glass_h = 0;
+}
+
+// Textures for glass, only while there is some in the window.
+static bool fit_glass(UiGpu *g) {
+    if (g->glass_ok && g->glass_w == g->px_w && g->glass_h == g->px_h) return true;
+    drop_glass(g);
+    g->soft_n = g->scale > 1.4f ? 4u : 3u;
+    bool failed = false;
+    push_scopes(g);
+    bool ok = make_layer(g, &g->sharp, g->px_w, g->px_h) && (g->headless || make_layer(g, &g->scene, g->px_w, g->px_h));
+    for (uint32_t i = 0; ok && i < g->soft_n; i++) {
+        uint32_t w = g->px_w >> (i + 1u), h = g->px_h >> (i + 1u);
+        ok = make_layer(g, &g->soft[i], w ? w : 1u, h ? h : 1u);
+    }
+    if (ok) {
+        WGPUBindGroupEntry be[3];
+        memset(be, 0, sizeof(be));
+        be[0].binding = 0; be[0].textureView = g->sharp.view;
+        be[1].binding = 1; be[1].sampler = g->linear;
+        be[2].binding = 2; be[2].textureView = g->soft[0].view;
+        WGPUBindGroupDescriptor bgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+        bgd.layout = g->glass_bgl; bgd.entryCount = 3; bgd.entries = be;
+        g->glass_group = wgpuDeviceCreateBindGroup(g->device, &bgd);
+        ok = g->glass_group != NULL;
+    }
+    pop_scopes(g, &failed);
+    if (!ok || failed) { drop_glass(g); return false; }
+    g->glass_w = g->px_w; g->glass_h = g->px_h;
+    g->glass_ok = true;
+    return true;
 }
 
 // Coalesces contiguous runs of regular quads vs QUAD_VIBRANCY (kind == 1) hole punches while
 // preserving exact painter's order.
-static void draw_quads(UiGpu *g, WGPURenderPassEncoder rp, uint32_t first, uint32_t count) {
+static void draw_quads(UiGpu *g, uint32_t first, uint32_t count) {
     if (count == 0) return;
     uint32_t i = first, end = first + count;
     while (i < end) {
-        bool is_vib = g->quads[i].kind == 1u;
+        uint32_t way = quad_way(&g->quads[i]);
         uint32_t j = i + 1;
-        while (j < end && (g->quads[j].kind == 1u) == is_vib) j++;
-        wgpuRenderPassEncoderSetPipeline(rp, is_vib ? g->vibrancy_pso : g->quad_pso);
-        wgpuRenderPassEncoderDraw(rp, 6, j - i, 0, i);
+        while (j < end && quad_way(&g->quads[j]) == way) j++;
+        if (way == 2u && !take_backdrop(g)) { i = j; continue; }
+        wgpuRenderPassEncoderSetPipeline(g->rp, way == 1u ? g->vibrancy_pso : way == 2u ? g->frost_pso : g->quad_pso);
+        wgpuRenderPassEncoderDraw(g->rp, 6, j - i, 0, i);
         i = j;
     }
 }
@@ -1186,7 +1333,7 @@ static uint32_t shape_layer_glyphs(
 }
 
 static void draw_layer(
-    UiGpu *g, WGPURenderPassEncoder rp,
+    UiGpu *g,
     uint32_t q_start, uint32_t q_count,
     uint32_t t_start, uint32_t t_count,
     uint32_t i_start, uint32_t i_count,
@@ -1200,15 +1347,15 @@ static void draw_layer(
     const uint32_t *g_first, const uint32_t *g_count_by_band
 ) {
     if (max_band == 0u) {
-        draw_quads(g, rp, q_start, q_count);
+        draw_quads(g, q_start, q_count);
         if (t_count) {
-            wgpuRenderPassEncoderSetPipeline(rp, g->tri_pso);
-            wgpuRenderPassEncoderDraw(rp, 3, t_count, 0, t_start);
+            wgpuRenderPassEncoderSetPipeline(g->rp, g->tri_pso);
+            wgpuRenderPassEncoderDraw(g->rp, 3, t_count, 0, t_start);
         }
-        draw_images(g, rp, i_start, i_count);
-        draw(rp, g->stroke_pso, s_start, s_count);
-        draw(rp, g->glyph_pso, ig_start, ig_count);
-        draw(rp, g->glyph_pso, g_start, g_count);
+        draw_images(g, i_start, i_count);
+        draw(g, g->stroke_pso, s_start, s_count);
+        draw(g, g->glyph_pso, ig_start, ig_count);
+        draw(g, g->glyph_pso, g_start, g_count);
         return;
     }
     uint32_t qi = q_start, qe = q_start + q_count;
@@ -1218,32 +1365,32 @@ static void draw_layer(
     for (uint32_t b = ui_band_mask_next(mask, 0u); b <= UI_MAX_DRAW_BAND; b = ui_band_mask_next(mask, b + 1u)) {
         if (qi < qe) {
             uint32_t q_end = ui_quad_band_end(g->quads, qi, qe, b);
-            draw_quads(g, rp, qi, q_end - qi);
+            draw_quads(g, qi, q_end - qi);
             qi = q_end;
         }
         if (ti < te) {
             uint32_t t_end = ui_tri_band_end(g->tris, ti, te, b);
             if (t_end > ti) {
-                wgpuRenderPassEncoderSetPipeline(rp, g->tri_pso);
-                wgpuRenderPassEncoderDraw(rp, 3, t_end - ti, 0, ti);
+                wgpuRenderPassEncoderSetPipeline(g->rp, g->tri_pso);
+                wgpuRenderPassEncoderDraw(g->rp, 3, t_end - ti, 0, ti);
             }
             ti = t_end;
         }
         if (ii < ie) {
             uint32_t i_end = ui_image_band_end(g->imgs, ii, ie, b);
-            draw_images(g, rp, ii, i_end - ii);
+            draw_images(g, ii, i_end - ii);
             ii = i_end;
         }
         if (si < se) {
             uint32_t s_end = ui_stroke_band_end(s_src, si, se, b);
-            draw(rp, g->stroke_pso, si, s_end - si);
+            draw(g, g->stroke_pso, si, s_end - si);
             si = s_end;
         }
         if (ig_first && ui_band_mask_has(ig_mask, b)) {
-            draw(rp, g->glyph_pso, ig_first[b], ig_count_by_band[b]);
+            draw(g, g->glyph_pso, ig_first[b], ig_count_by_band[b]);
         }
         if (ui_band_mask_has(g_mask, b)) {
-            draw(rp, g->glyph_pso, g_first[b], g_count_by_band[b]);
+            draw(g, g->glyph_pso, g_first[b], g_count_by_band[b]);
         }
     }
 }
@@ -1555,39 +1702,36 @@ uint64_t ui_gpu_render_scene(
 
     bool transparent = g->alpha_mode == WGPUCompositeAlphaMode_Premultiplied ||
                        g->alpha_mode == WGPUCompositeAlphaMode_Inherit;
-    WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-    ca.view = view;
-    ca.loadOp = WGPULoadOp_Clear;
-    ca.storeOp = WGPUStoreOp_Store;
-    ca.clearValue = (transparent || g->post_next) ? (WGPUColor){0}
+    bool glass = false;
+    for (uint32_t i = 0; i < qn && !glass; i++) glass = quad_way(&g->quads[i]) == 2u;
+    if (glass) glass = fit_glass(g); else if (g->glass_w) drop_glass(g);
+    WGPUColor ground = (transparent || g->post_next) ? (WGPUColor){0}
         : g->theme_light
             ? (WGPUColor){ srgb_to_lin(236), srgb_to_lin(236), srgb_to_lin(236), 1.0 }
             : (WGPUColor){ srgb_to_lin(22), srgb_to_lin(22), srgb_to_lin(24), 1.0 };
-    WGPURenderPassDescriptor rpd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-    rpd.colorAttachmentCount = 1;
-    rpd.colorAttachments = &ca;
-    WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rpd);
-    if (!rp) {
+    g->enc = enc;
+    g->pass_view = glass && !g->headless ? g->scene.view : view;
+    begin_pass(g, g->pass_view, WGPULoadOp_Clear, ground);
+    if (!g->rp) {
         wgpuCommandEncoderRelease(enc);
         pop_scopes(g, &failed);
         release_unpresented_frame(g, view, frame_tex);
         return 0;
     }
-    wgpuRenderPassEncoderSetBindGroup(rp, 0, g->frame_bg, 0, NULL);
-    draw_layer(g, rp, 0u, base_q, 0u, base_t, 0u, base_i, s_src, 0u, base_s,
+    draw_layer(g, 0u, base_q, 0u, base_t, 0u, base_i, s_src, 0u, base_s,
         base_g + ov_g, base_ig, 0u, base_g,
         base_max_band, base_mask, base_ig_mask,
         (ic_prefix && base_max_band) ? base_ig_first : NULL, (ic_prefix && base_max_band) ? base_ig_count : NULL,
         base_g_mask,
         base_max_band ? base_g_first : NULL, base_max_band ? base_g_count : NULL);
-    draw_layer(g, rp, base_q, ov_q, base_t, ov_t, base_i, ov_i, s_src, base_s, ov_s,
+    draw_layer(g, base_q, ov_q, base_t, ov_t, base_i, ov_i, s_src, base_s, ov_s,
         base_g + ov_g + base_ig, ov_ig, base_g, ov_g,
         ov_max_band, ov_mask, ov_ig_mask,
         (ic_prefix && ov_max_band) ? ov_ig_first : NULL, (ic_prefix && ov_max_band) ? ov_ig_count : NULL,
         ov_g_mask,
         ov_max_band ? ov_g_first : NULL, ov_max_band ? ov_g_count : NULL);
-    wgpuRenderPassEncoderEnd(rp);
-    wgpuRenderPassEncoderRelease(rp);
+    end_pass(g);
+    if (glass && !g->headless) blit(g, g->blit_pso, g->scene.group, view);
     if (g->post_next && !is_device_lost(g)) {
         UiLinuxPostPass fn = g->post_next;
         void *ctx = g->post_ctx;
@@ -2043,6 +2187,11 @@ void ui_gpu_destroy(UiGpu *g) {
     if (g->tri_buf) wgpuBufferRelease(g->tri_buf);
     if (g->target_px_buf) wgpuBufferRelease(g->target_px_buf);
     if (g->tri_pso) wgpuRenderPipelineRelease(g->tri_pso);
+    drop_glass(g);
+    WGPURenderPipeline glass_psos[4] = { g->frost_pso, g->soft_down_pso, g->soft_up_pso, g->blit_pso };
+    for (int i = 0; i < 4; i++) if (glass_psos[i]) wgpuRenderPipelineRelease(glass_psos[i]);
+    if (g->glass_pl) wgpuPipelineLayoutRelease(g->glass_pl);
+    if (g->glass_bgl) wgpuBindGroupLayoutRelease(g->glass_bgl);
     free(g->quads); free(g->glyphs); free(g->clips); free(g->strokes); free(g->imgs);
     if (g->readback_buf) wgpuBufferRelease(g->readback_buf);
     if (g->target_view) wgpuTextureViewRelease(g->target_view);

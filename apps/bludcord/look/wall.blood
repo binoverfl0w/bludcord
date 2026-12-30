@@ -1,0 +1,129 @@
+/// The picture behind the glass, drawn once for the colours there are.
+namespace bludcord
+
+pub const WALL_W: u32 = 1600
+pub const WALL_H: u32 = 1032
+
+pub fn wall_pic(s: Skin) -> Pic { .Wall { ground: ink_of(s.back), inks: [ink_of(s.iris), ink_of(s.love), ink_of(s.link), ink_of(s.rose), ink_of(s.gold)], dark: s.dark } }
+
+/// The picture over the whole window, whatever its shape: what does not fit is cut off on both sides. The less of it
+/// is wanted, the more it goes over into the colour of the ground.
+pub fn draw_wall(a: App, s: Skin, mut v: ui.View<Msg>) {
+    if a.prefs.wall == 0 { return }
+    let k = std.num.max(a.w / WALL_W.to_f32(), a.h / WALL_H.to_f32())
+    let w = WALL_W.to_f32() * k
+    let h = WALL_H.to_f32() * k
+    let _ = picture(mut v, a, "wall", 0, wall_pic(s), (a.w - w) * 0.5, (a.h - h) * 0.5, w, h, 0.0)
+    if a.prefs.wall < 100 { plate(mut v, 0.0, 0.0, a.w, a.h, 0.0, s.fade(s.back, 1.0 - a.prefs.wall.to_f32() / 100.0)) }
+}
+
+/// As light, in which colours can be mixed.
+priv fn lit_part(c: u32, k: u32) -> f32 { let f = ((c >> k) & 255).to_f32() / 255.0; if f <= 0.04045 { f / 12.92 } else { std.f32.pow((f + 0.055) / 1.055, 2.4) } }
+priv fn lit_of(c: u32) -> [f32; 3] { [lit_part(c, 16), lit_part(c, 8), lit_part(c, 0)] }
+priv fn shown_of(f: f32) -> f32 { let f = ui.clamp01(f); if f <= 0.0031308 { f * 12.92 } else { 1.055 * std.f32.pow(f, 1.0 / 2.4) - 0.055 } }
+@inline
+priv fn stirred(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] { [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t] }
+@inline
+priv fn dimmer(a: [f32; 3], k: f32) -> [f32; 3] { [a[0] * k, a[1] * k, a[2] * k] }
+@inline
+priv fn lit_by(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] { [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k] }
+@inline
+priv fn ease(from: f32, to: f32, x: f32) -> f32 { let t = ui.clamp01((x - from) / (to - from)); t * t * (3.0 - 2.0 * t) }
+
+/// A number from 0 to 1 that belongs to a place, always the same one.
+priv fn chance(x: i64, y: i64) -> f32 {
+    let all: i64 = 4_294_967_296
+    let h = (((x * 374_761_393 + y * 668_265_263) % all + all) % all).to_u64()
+    h = (h ^ (h >> 13)) * 1_274_126_177 & 0xffffffff
+    h = h ^ (h >> 16)
+    (h & 0xffffff).to_f32() / 16_777_216.0
+}
+
+priv fn bumps(x: f32, y: f32) -> f32 {
+    let ix = std.f32.floor(x)
+    let iy = std.f32.floor(y)
+    let u = x - ix
+    let w = y - iy
+    u = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+    w = w * w * w * (w * (w * 6.0 - 15.0) + 10.0)
+    let i = ix.to_i64()
+    let j = iy.to_i64()
+    std.f32.lerp(std.f32.lerp(chance(i, j), chance(i + 1, j), u), std.f32.lerp(chance(i, j + 1), chance(i + 1, j + 1), u), w)
+}
+
+/// How high the ridge `i` is at `x`, from -0.5 to 0.5: large bumps with ever smaller ones on them.
+priv fn ridge(x: f32, i: u64) -> f32 {
+    let k = i.to_f32()
+    let x = x * (1.15 + k * 0.5) + k * 17.3 + 2.0
+    let y = k * 5.1
+    let sum: f32 = -0.5
+    let part: f32 = 0.5
+    for _ in 0..6 {
+        sum += part * bumps(x, y)
+        let t = x * 1.6 - y * 1.2 + 3.1
+        y = x * 1.2 + y * 1.6 + 7.7
+        x = t
+        part *= 0.5
+    }
+    sum
+}
+
+const RIDGES: u64 = 6
+
+/// Mountains one behind the other in the haze, and what hangs over them, all in the colours there are.
+pub fn wall(ground: u32, inks: [u32; 5], dark: bool) -> Film {
+    let out: Vec<u8> = Vec.filled(WALL_W.to_u64() * WALL_H.to_u64() * 4, 255)
+    let white: [f32; 3] = [1.0, 1.0, 1.0]
+    let back = lit_of(ground)
+    let iris = lit_of(inks[0])
+    let love = lit_of(inks[1])
+    let link = lit_of(inks[2])
+    let rose = lit_of(inks[3])
+    let gold = lit_of(inks[4])
+    let top = if dark { dimmer(back, 0.42) } else { stirred(stirred(link, white, 0.55), back, 0.2) }
+    let low = if dark { lit_by(dimmer(back, 0.7), stirred(love, iris, 0.3), 0.20) } else { stirred(stirred(love, white, 0.76), gold, 0.04) }
+    let near = if dark { dimmer(back, 0.30) } else { stirred(stirred(link, love, 0.40), white, 0.22) }
+    let shine = stirred(iris, white, 0.25)
+    let mist = if dark { stirred(low, stirred(iris, white, 0.2), 0.04) } else { low }
+    // Words stand on it as well.
+    let disc = if dark { dimmer(stirred(rose, white, 0.3), 0.30) } else { white }
+    let w = WALL_W.to_u64()
+    let h = WALL_H.to_u64()
+    let one = 1.0 / h.to_f32()
+    // How much nearer each ridge is, by its colour.
+    let body: [[f32; 3]; 6] = [low, low, low, low, low, low]
+    for i in 0..RIDGES { body[i] = stirred(low, near, std.f32.pow((i.to_f32() + 0.6) / 6.0, 0.8)) }
+    for x in 0..w {
+        let u = (x.to_f32() + 0.5) * one
+        let crest: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for i in 0..RIDGES { crest[i] = 0.45 + i.to_f32() * 0.098 + ridge(u, i) * (0.34 + i.to_f32() * 0.03) }
+        for y in 0..h {
+            let t = (y.to_f32() + 0.5) * one
+            // The front one that is there hides all behind it.
+            let from: u64 = 0
+            for i in 0..RIDGES { if t - crest[i] > one { from = i + 1 } }
+            let c = low
+            if from == 0 {
+                let far = std.f32.sqrt((u - 1.16) * (u - 1.16) + (t - 0.235) * (t - 0.235))
+                c = lit_by(stirred(top, low, ease(0.0, 0.60, t)), shine, (if dark { 0.11 } else { 0.25 }) * std.f32.exp(-far * far * 8.0))
+                c = stirred(c, stirred(disc, low, ease(0.135, 0.355, t) * 0.5), ui.clamp01((0.0897 - far) * h.to_f32() + 0.5) * 0.92)
+                if dark {
+                    let star = chance((x / 2).to_i64(), (y / 2).to_i64())
+                    if star > 0.9990 { c = lit_by(c, white, (star - 0.9990) * 330.0 * ease(0.42, 0.05, t) * ease(0.09, 0.16, far)) }
+                }
+            }
+            for i in (if from == 0 { 0 } else { from - 1 })..RIDGES {
+                let deep = t - crest[i]
+                let cover = ui.clamp01(deep * h.to_f32() * 0.5 + 0.5)
+                if cover <= 0.0 { continue }
+                let haze = ease(0.0, 0.24, deep) * 0.62 * (1.0 - (i.to_f32() + 0.6) / 8.0)
+                c = stirred(c, stirred(body[i], mist, haze), cover)
+            }
+            let at = (y * w + x) * 4
+            // A little noise, or the slopes would be seen as steps.
+            let n = (chance(x.to_i64() + 7, y.to_i64()) + chance(x.to_i64(), y.to_i64() + 99) - 1.0) * 1.6 / 255.0
+            for j in 0..3 { out[at + j] = (ui.clamp01(shown_of(c[j]) + n) * 255.0 + 0.5).to_u8() }
+        }
+    }
+    Film { frames: [Pixels { w: WALL_W, h: WALL_H, rgba: out }], waits: [0] }
+}

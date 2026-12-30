@@ -228,7 +228,7 @@ priv fn sheet(mut v: ui.View<Msg>, s: Skin, a: App, key: str, hear: |move ui.Inp
     let (x, y, h) = a.tray_at()
     let hold = v.open_stack_at(key, 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
     // Without fading in, so that going from one tab to another does not flicker.
-    let st = v.style(ui.Style { fade_enter: false, ..sheet_style(s, 16.0) })
+    let st = v.style(cornered(v.look, ui.Style { fade_enter: false, clip_children: true, cursor: .Some(.Default), ..s.afloat(.Sheet) }, SHELF_W, h))
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: SHELF_W }, h: .Fixed { pt: h }, style: st })
     v.on_click(.Frame)
     body(mut v)
@@ -244,7 +244,7 @@ priv fn draw_tabs(a: App, s: Skin, mut v: ui.View<Msg>, now: Tray) {
         let (t, name) = all[i].clone()
         let lit = t == now
         // The open one only takes the click, so that it does not close by mistake.
-        tap(mut v, "tab", i, 12.0 + i.to_f32() * step, 9.0, step - 4.0, 34.0, ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if lit { ui.Color.clear() } else { s.fade(s.text, 0.07) }) }, if lit { .Frame } else { .Tray(t) }) { mut v =>
+        tap(mut v, "tab", i, 12.0 + i.to_f32() * step, 9.0, step - 4.0, 34.0, if lit { ui.Style {} } else { soft(s, 10.0) }, if lit { .Frame } else { .Tray(t) }) { mut v =>
             say(mut v, name, 0.0, 0.0, step - 4.0, 34.0, Pen { size: 13.5, face: ui.FACE_SEMIBOLD, color: if lit { s.text } else { s.dim }, mid: true })
             if lit { stroke(mut v, 14.0, 29.0, step - 32.0, s.mark(), i + 3) }
         }
