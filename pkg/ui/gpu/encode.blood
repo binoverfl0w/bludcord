@@ -969,7 +969,7 @@ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_
     if !touches_clip(at, clip, quad_reach(shown.style[i], focus)) { return false }
     let clear = ui.Color.clear()
     let overlay = shown.style[i].overlay
-    let frost: f32 = if overlay { shown.style[i].frost * alpha } else { 0.0 }
+    let frost: f32 = shown.style[i].frost * alpha
     let is_glass = is_glass_style(shown.style[i])
     let vibrancy = shown.style[i].vibrancy
     let border_w = ui.nonneg_f32(shown.style[i].border_w)
@@ -1057,6 +1057,12 @@ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_
             ui.engine.glass_quad(at, clip, kind, flags, eff_radius, fill, rim_ink, rim, alpha)
         }
         let q2 = if asym { q.with_radii(eff_radii[0u64], eff_radii[1u64], eff_radii[2u64], eff_radii[3u64]) } else { q }
+        if is_glass && shadow_alpha > 0.0 && alpha > 0.0 {
+            // Glass has its light where a plain box has its shadow, so that is a box of its own.
+            let sq = ui.engine.quad(at, clip, ui.engine.QUAD_RECT, flags, eff_radius, 0.0, clear, clear, shown.style[i].shadow_blur, shown.style[i].shadow_dy, shadow_alpha, alpha)
+            let sq2 = if asym { sq.with_radii(eff_radii[0], eff_radii[1], eff_radii[2], eff_radii[3]) } else { sq }
+            fb.quads.push(apply_quad_clip(sq2, clip, clip_r, mut fb))
+        }
         if frost > 0.0 {
             fb.quads.push(apply_quad_clip(ui.engine.frosted(q2, frost), clip, clip_r, mut fb))
         } else {
