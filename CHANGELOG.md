@@ -2,7 +2,7 @@
 
 What people who use bludcord will notice, newest first.
 
-## Not released yet
+## 0.3.3
 
 - `bludcord --preview reply.json --shot reply.png` draws what a bot sends, without Discord or an account, for people and agents
   who write bots. It reads messages, answers to interactions, forms, and lists of the requests a bot made. The picture is as
