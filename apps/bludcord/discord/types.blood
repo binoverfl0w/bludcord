@@ -87,6 +87,8 @@ pub struct Channel {
     pub owner: u64 = 0
     pub archived: bool = false
     pub locked: bool = false
+    /// A post that is kept at the top of its forum.
+    pub pinned: bool = false
     pub count: u64 = 0
     /// What a forum's posts can be marked with, and what this post is marked with.
     pub tags: Vec<Label> = []

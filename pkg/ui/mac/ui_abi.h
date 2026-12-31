@@ -7,8 +7,9 @@
 extern "C" {
 #endif
 
-// Capability mask returned by macOS blood_ui_capabilities() (all 15 UI_CAP_* bits).
-#define UI_CAP_MAC_ALL           0x7FFFuLL
+// Capability mask returned by macOS blood_ui_capabilities() (all 16 active UI_CAP_* bits:
+// 0..=14 and 18; bits 15..=17 remain reserved in pkg/ui/window/caps.blood).
+#define UI_CAP_MAC_ALL           0x47FFFuLL
 
 // blood_mac_set_external_texture's flags: the texels are premultiplied already; an IOSurface or
 // CVPixelBuffer holds linear values rather than sRGB-encoded ones.
@@ -23,7 +24,7 @@ extern "C" {
 #define UI_RUN_ON_DARK       0x20u
 #endif
 
-// macOS-only unsafe native-pointer binding (extern service MacUnsafeHost in pkg/ui/host_abi.blood):
+// macOS-only unsafe native-pointer binding (extern service MacUnsafeHost in pkg/ui/host/abi.blood):
 // binds id<MTLTexture>, CVPixelBufferRef, or IOSurfaceRef (retained until replaced or cleared) to
 // external slot 1..UI_MAX_EXTERNAL with UI_EXT_* flags. Returns 1 when bound.
 uint64_t blood_mac_set_external_texture(uint64_t host, uint64_t slot, uint64_t kind, uint64_t object, uint64_t flags);
@@ -124,6 +125,14 @@ bool     ui_metal_reload_shaders_async(UiMetal *m, const uint8_t *msl_src, uint6
 uint64_t ui_metal_shader_reload_status(UiMetal *m, uint8_t *msg_out, uint64_t msg_cap);
 uint64_t ui_metal_dropped_frames(UiMetal *m);
 uint64_t ui_metal_dropped_quads(UiMetal *m);
+// Monotonic cumulative glyph-cache counters (NULL-safe, returning 0).
+// ui_metal_atlas_overflows counts committed frames that hit a glyph-atlas, hash-table, or
+// stale/spilled dedicated-pool overflow, including offscreen frames recovered by the one-shot
+// reset-and-retry.
+// ui_metal_dropped_glyphs counts fallback missing-glyph boxes emitted in committed frames (0 when
+// the one-shot offscreen retry recovers the frame).
+uint64_t ui_metal_atlas_overflows(UiMetal *m);
+uint64_t ui_metal_dropped_glyphs(UiMetal *m);
 bool     ui_metal_trace_enabled(const UiMetal *m);
 void     ui_metal_trace_sync_tx(UiMetal *m, uint32_t reason_mask, bool flushed, uint64_t flush_ns);
 bool     ui_metal_save_png(UiMetal *m, const char *path);

@@ -22,19 +22,31 @@ pub fn prefs_json(p: Prefs) -> str {
     let shut = std.text.join(["\"$x\"" for x in p.shut], ",")
     let handy = std.text.join(["{\"id\":\"${e.id}\",\"name\":${quoted(e.name)},\"animated\":${e.animated}}" for e in p.handy], ",")
     let stickers = std.text.join(["{\"id\":\"${k.id}\",\"name\":${quoted(k.name)},\"format_type\":${k.format}}" for k in p.handy_stickers], ",")
-    "{\"look\":${p.skin},\"letters\":${p.letters},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"ears\":${ears_json(p.ears)}}\n"
+    let own = std.text.join(["{\"id\":${o.id},\"name\":${quoted(o.name)},\"inks\":\"${std.text.join([hex_of(c) for c in o.inks], " ")}\"}" for o in p.own], ",")
+    "{\"look\":${p.look},\"colours\":${p.colours},\"own\":[$own],\"font\":{\"words\":${quoted(p.letters.words)},\"heads\":${quoted(p.letters.heads)},\"code\":${quoted(p.letters.code)},\"size\":${p.letters.size}},\"wall\":${p.wall},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"ears\":${ears_json(p.ears)}}\n"
 }
 
 priv fn ears_json(e: Ears) -> str {
     let loud = ""
     e.loud.for_each { k, x => loud.push("${if loud == "" { "" } else { "," }}\"$k\":$x") }
-    "{\"input\":${quoted(e.input)},\"output\":${quoted(e.output)},\"camera\":${quoted(e.camera)},\"in_gain\":${e.in_gain},\"out_gain\":${e.out_gain},\"gate\":${e.gate},\"clean\":${e.clean},\"echo\":${e.echo},\"muted\":${e.muted},\"deaf\":${e.deaf},\"loud\":{$loud}}"
+    "{\"input\":${quoted(e.input)},\"output\":${quoted(e.output)},\"camera\":${quoted(e.camera)},\"in_gain\":${e.in_gain},\"out_gain\":${e.out_gain},\"gate\":${e.gate},\"treated\":\"${e.treated.word()}\",\"noise\":\"${e.noise}\",\"echo\":${e.echo},\"muted\":${e.muted},\"deaf\":${e.deaf},\"loud\":{$loud}}"
 }
 
 priv fn gain_of(n: std.json.DocNode, key: str) -> u64 { if jget(n, key) is .Some(_) { std.num.min(jnum(n, key), 100) } else { 100 } }
 
+priv fn noise_of(n: std.json.DocNode) -> str {
+    match jstr(n, "noise") {
+        "strong" => "strong"
+        "gentle" => "gentle"
+        "off" => "off"
+        _ => if jget(n, "clean") is .Some(_) && !jbool(n, "clean") { "off" } else { "strong" }
+    }
+}
+
 priv fn ears_of(n: std.json.DocNode) -> Ears {
-    let e = Ears { input: jstr(n, "input"), output: jstr(n, "output"), camera: jstr(n, "camera"), in_gain: gain_of(n, "in_gain"), out_gain: gain_of(n, "out_gain"), gate: std.num.min(jnum(n, "gate"), 100), clean: jbool(n, "clean"), echo: jbool(n, "echo"), muted: jbool(n, "muted"), deaf: jbool(n, "deaf") }
+    let e = Ears { input: jstr(n, "input"), output: jstr(n, "output"), camera: jstr(n, "camera"), in_gain: gain_of(n, "in_gain"), out_gain: gain_of(n, "out_gain"), gate: std.num.min(jnum(n, "gate"), 100), noise: noise_of(n), echo: if jget(n, "echo") is .Some(_) { jbool(n, "echo") } else { true }, muted: jbool(n, "muted"), deaf: jbool(n, "deaf") }
+    // Before 0.2.3 there was a switch for the noise and no name for the whole.
+    e.treated = if jget(n, "treated") is .Some(_) { Treated.of(jstr(n, "treated")) } else if e.noise == "strong" && e.echo && e.gate == 0 { .Alone } else { .Own }
     if jget(n, "loud") is .Some(m) {
         let it = m.fields()
         while it.next(m) is .Some(f) { e.loud.insert(std.num.parse_u64(f.key_str()) ?? 0, std.num.min((f.value.as_i64() ?? 100).to_u64(), 200)) }
@@ -46,16 +58,33 @@ pub fn prefs_of(text: str) -> Prefs {
     let p = Prefs {}
     let doc = std.json.Doc.parse(text) catch { _ => return p }
     let n = doc.root()
-    p.skin = std.num.min(jnum(n, "look"), (SKINS.len() - 1)).to_u8()
+    if jget(n, "colours") is .Some(_) {
+        p.look = if jnum(n, "look") < LOOKS.len() { jnum(n, "look").to_u8() } else { VEIN }
+        jeach(n, "own") { o =>
+            let id = std.num.min(std.num.max(jnum(o, "id"), OWN_COLOURS.to_u64()), 255).to_u8()
+            if p.own.len() < OWN_MOST && p.own_palette(id) is .None { if palette_in(jstr(o, "inks")) is .Some(x) { p.own.push(Palette { id, name: jstr(o, "name"), ..x }) } }
+        }
+        let c = std.num.min(jnum(n, "colours"), 255).to_u8()
+        p.colours = if c.to_u64() < COLOURS.len() || p.own_palette(c) is .Some(_) { c } else { colours_of_look(p.look) }
+    } else if jget(n, "look") is .Some(_) {
+        // Until 0.2.4 a look was its colours too; all but Teams' were drawn like Blood.
+        p.colours = std.num.min(jnum(n, "look"), 4).to_u8()
+        p.look = if p.colours == OFFICE { OFFICE } else { BLOODY }
+    }
+    if jget(n, "wall") is .Some(_) { p.wall = std.num.min(jnum(n, "wall"), 100) }
     if jget(n, "people") is .Some(_) { p.people = jbool(n, "people") }
     if jget(n, "notify") is .Some(_) { p.notify = jbool(n, "notify") }
     p.calm = jbool(n, "calm")
-    if jget(n, "letters") is .Some(_) { p.letters = jbool(n, "letters") }
+    if jget(n, "font") is .Some(f) { let size = jnum(f, "size"); p.letters = Letters { words: jstr(f, "words"), heads: jstr(f, "heads"), code: jstr(f, "code"), size: if size == 0 { 0 } else { std.num.min(std.num.max(size, SMALLEST), LARGEST) } } }
+    // Until 0.2.4 there was a switch for the system's letters, which Teams' look did not heed.
+    else if jget(n, "letters") is .Some(_) && !jbool(n, "letters") && p.look != OFFICE { p.letters = Letters { words: SYSTEM, code: SYSTEM } }
     if jget(n, "past") is .Some(_) { p.past = jbool(n, "past") }
+    if jget(n, "faces") is .Some(_) { p.faces = jbool(n, "faces") }
     if jget(n, "fresh") is .Some(_) { p.fresh = jbool(n, "fresh") }
     p.asked = jnum(n, "asked").to_i64()
     p.newest = jstr(n, "newest")
     p.passed = jstr(n, "passed")
+    p.blood = jstr(n, "blood")
     p.folded = jbool(n, "folded")
     p.place = jid(n, "place")
     p.shut = jids(n, "shut")

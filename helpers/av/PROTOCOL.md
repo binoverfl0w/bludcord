@@ -16,7 +16,7 @@ Snowflakes are strings, both ways. Unknown commands and fields are ignored.
 | `hang` | `id` | Leaves. |
 | `mute` / `deaf` | `on` | The microphone / everything heard. |
 | `volume` | `user`, `to` | 0 to 200 percent, for one person. |
-| `input` | `device`, `gain`, `gate`, `clean`, `echo`, `hold` | `device` is "" for the system's own; `gain` and `gate` 0–100 (`gate` 0: automatic); `clean` and `echo` switch noise and echo removal; `hold` true: only while `talk` is on. |
+| `input` | `device`, `gain`, `gate`, `noise`, `echo`, `open`, `hold` | `device` is "" for the system's own; `gain` and `gate` 0–100 (`gate` 0: automatic); `noise` is how it is taken out, `strong`, `gentle` or `off`; `echo` switches echo removal; `open` true: all is sent, and `gate` does not count; `hold` true: only while `talk` is on. |
 | `output` | `device`, `gain` | |
 | `talk` | `on` | For `hold`. |
 | `devices` | | Answered by `devices`. |
@@ -28,6 +28,7 @@ Snowflakes are strings, both ways. Unknown commands and fields are ignored.
 | `seek` | `id`, `to` | Seconds. |
 | `loud` | `id`, `to` | 0–100. |
 | `stop` | `id` | |
+| `try` | `what` (`hear`, `play`, `stop`) | The user hears themselves as others would. `hear` takes in what is said, muted or not, and no call gets it meanwhile; `play` plays it back, which happens by itself after 10 seconds; `stop` ends it. |
 | `record` | `path` | Records the microphone into an Ogg Opus file. `path` must be under `$XDG_RUNTIME_DIR`, `/tmp` or `~/.cache/bludcord`: the helper can write nowhere else. |
 | `recorded` | `keep` | Ends that. |
 | `sound` | `url`, `gain` | Plays a short sound once (soundboard). |
@@ -49,7 +50,8 @@ Snowflakes are strings, both ways. Unknown commands and fields are ignored.
 | `dark` | `key` | No more pictures. |
 | `time` | `id`, `at`, `of`, `held` | A player's place, four times a second and at each change. |
 | `end` | `id`, `why` | A player is done; `why` is empty unless it failed. |
-| `level` | `to` | The microphone's loudness 0–100, ten times a second, while recording or in a call. |
+| `level` | `to` | The microphone's loudness 0–100, ten times a second, while recording, trying the microphone or in a call. |
+| `try` | `what` (`plays`, `over`), `secs`, `heard` | `plays`: what was said is played back, so long. `over`: the microphone is the calls' again; `heard` false if nothing of it would have been sent. |
 | `recorded` | `path`, `secs`, `wave` | `wave`: base64 of up to 256 bytes of loudness, as Discord wants it. |
 | `devices` | `inputs`, `outputs`, `cameras` | Each a list of `{id, name}`. |
 | `trouble` | `text` | Something to tell the user. |

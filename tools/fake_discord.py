@@ -99,7 +99,8 @@ def film(name):
     made = os.path.join(tempfile.gettempdir(), f"bludcord-fake-{os.getpid()}-{name}")
     with lock:
         if not os.path.exists(made):
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x200:rate=20:duration=8"] + (["-pix_fmt", "yuv420p"] if name.endswith(".mp4") else []) + [made], check=True)
+            more = {".mp4": ["-pix_fmt", "yuv420p"], "webp": ["-t", "4", "-c:v", "libwebp_anim", "-loop", "0"]}.get(name[-4:], [])
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x200:rate=20:duration=8"] + more + [made], check=True)
         data = open(made, "rb").read()
         os.unlink(made)
     return data
@@ -107,6 +108,12 @@ def film(name):
 
 def crowd():
     """With FAKE_BIG set, the many servers of a busy account."""
+    if "newer" in sys.argv:
+        # The server of the Blood language, which bludcord knows by its number.
+        g = "1585068616708128942"
+        return [{"id": g, "name": "Blood", "icon": None, "owner_id": ANA["id"], "member_count": 2, "roles": [{"id": g, "name": "@everyone", "permissions": str(1 << 10), "position": 0, "color": 0, "hoist": False, "mentionable": False}],
+                 "channels": [{"id": "2901", "type": 0, "name": "compiler", "position": 0, "permission_overwrites": [], "last_message_id": None}],
+                 "members": [{"user": ME, "roles": []}], "emojis": [], "presences": [], "voice_states": [], "threads": []}]
     if not os.environ.get("FAKE_BIG"):
         return []
     return [{"id": str(g), "name": f"Server {g}", "icon": None, "owner_id": ANA["id"], "member_count": 5000,
@@ -388,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
                     sockets.append(s)
             elif m["op"] == 8 and "user_ids" in m["d"]:
                 s.event("GUILD_MEMBERS_CHUNK", {"guild_id": m["d"]["guild_id"], "chunk_index": 0, "chunk_count": 1, "not_found": [],
-                                                "members": [{"user": u, "roles": ["2100"] if u is ANA else []} for u in (ME, ANA, BEN) if u["id"] in m["d"]["user_ids"]]})
+                                                "members": [{"user": u, "nick": "Benny" if u is BEN else None, "roles": ["2100"] if u is ANA else []} for u in (ME, ANA, BEN) if u["id"] in m["d"]["user_ids"]]})
             elif m["op"] == 14:
                 g = m["d"]["guild_id"]
                 s.event("GUILD_MEMBER_LIST_UPDATE", {"guild_id": g, "id": "everyone", "member_count": 3, "online_count": 2,
@@ -543,12 +550,16 @@ class Handler(BaseHTTPRequestHandler):
             # GitHub, where bludcord looks for a newer one of itself.
             log(release=dict(self.headers.items()))
             return self.answer(200, {"tag_name": "v99.0.0"}) if "newer" in sys.argv else self.answer(404, {"message": "Not Found"})
+        if path == "/blood/releases":
+            # GitHub again, for the releases of Blood.
+            log(versions=dict(self.headers.items()))
+            return self.answer(200, [{"tag_name": f"v0.0.{n}", "published_at": f"2026-12-{n:02}T08:00:00Z"} for n in (24, 23, 22)])
         if path.startswith("/cdn/"):
             log(cdn=path, query=query, auth=self.headers.get("Authorization"))
             if path.endswith(".txt"):
                 return self.answer(200, b"on paper " * 300_000, "text/plain")
-            if path.endswith((".mp4", ".gif")):
-                return self.answer(200, film(path.rsplit("/", 1)[1]), "video/mp4" if path.endswith(".mp4") else "image/gif")
+            if path.endswith((".mp4", ".gif", ".webp")):
+                return self.answer(200, film(path.rsplit("/", 1)[1]), {".mp4": "video/mp4", ".gif": "image/gif"}.get(path[-4:], "image/webp"))
             if path.startswith("/cdn/banners/") and os.environ.get("FAKE_BANNER"):
                 return self.answer(200, open(os.environ["FAKE_BANNER"], "rb").read(), "image/png")
             if path.startswith("/cdn/stickers/"):
@@ -653,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(204)
             return self.interaction(o)
         if p[0] == "gifs":
-            return self.answer(200, ([{"id": "1", "title": "a cat", "url": "https://tenor.com/view/a-cat-1", "gif_src": f"{BASE}/cdn/cat.png", "width": 200, "height": 150}] if "q" in q
+            return self.answer(200, ([{"id": "1", "title": "a cat", "url": "https://tenor.com/view/a-cat-1", "gif_src": f"{BASE}/cdn/cat.webp", "width": 200, "height": 150}] if "q" in q
                                      else {"categories": [{"name": "cats", "src": f"{BASE}/cdn/cats.png"}], "gifs": []}))
         if p == ["sticker-packs"]:
             return self.answer(200, {"sticker_packs": [{"id": "1", "name": "Wumpus", "stickers": [{"id": "801", "name": "Wave", "format_type": 1}]}]})
@@ -670,7 +681,8 @@ class Handler(BaseHTTPRequestHandler):
                 if "around" in q:
                     i = next((i for i, m in enumerate(all_) if m["id"] == q["around"]), 0)
                     got = all_[max(i - 25, 0):i + 25]
-                return self.answer(200, got[-int(q.get("limit", 50)):][::-1])
+                # Only the gateway says which server a message is in.
+                return self.answer(200, [{k: v for k, v in m.items() if k != "guild_id"} for m in got[-int(q.get("limit", 50)):][::-1]])
             if len(p) == 3 and verb == "POST":
                 if o is None:
                     o = json.loads(raw.split(b'name="payload_json"')[1].split(b"\r\n\r\n", 1)[1].split(b"\r\n--")[0])
@@ -684,6 +696,9 @@ class Handler(BaseHTTPRequestHandler):
                 m = message(p[1], ME, o["content"], nonce=o.get("nonce"), attachments=[
                     {"id": new_id(), "filename": n, "size": 70, "url": f"{BASE}/cdn/attachments/{p[1]}/9/{i}.png", "proxy_url": f"{BASE}/cdn/attachments/{p[1]}/9/{i}.png",
                      "width": 320, "height": 200, "content_type": "image/png"} for i, n in enumerate(names)])
+                if o["content"].endswith("https://tenor.com/view/a-cat-1"):
+                    m["embeds"] = [{"type": "gifv", "url": "https://tenor.com/view/a-cat-1", "provider": {"name": "Tenor"},
+                                    "thumbnail": {"url": f"{BASE}/cdn/attachments/cat.png", "proxy_url": f"{BASE}/cdn/attachments/cat.png", "width": 320, "height": 200}}]
                 if o.get("sticker_ids"):
                     m["sticker_items"] = [{"id": i, "name": "Wave", "format_type": 1} for i in o["sticker_ids"]]
                 if o.get("poll"):

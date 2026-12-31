@@ -62,7 +62,8 @@
     messages: "bludcord showing a channel: servers on the left, messages in the middle, people on the right",
     chain: "A busy channel, and beside it only the messages of one conversation",
     call: "A voice call with four tiles over the messages of its channel",
-    quick: "A search box over the channel, listing servers, channels and people" };
+    quick: "A search box over the channel, listing servers, channels and people",
+    looks: "One window cut into five strips, each in another look: Vein, Glass, Clear, Blood and Teams" };
   function show(tab) {
     if (tab.getAttribute("aria-selected") === "true") return;
     for (const t of tabs) { const on = t === tab; t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1; }

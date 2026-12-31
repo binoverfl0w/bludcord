@@ -1,0 +1,76 @@
+/// Moving WebP pictures, which the GIF search sends. The image library only knows still ones, so each
+/// frame is handed to it as a picture by itself and laid over those before.
+namespace bludcord
+
+/// The most points decoded for one of them: about six seconds of a large one.
+const WEBP_WORK: u64 = 150_000_000
+
+pub fn is_webp(d: [u8]) -> bool { d.len() > 30 && d[0] == 'R' && d[1] == 'I' && d[2] == 'F' && d[3] == 'F' && d[8] == 'W' && d[9] == 'E' && d[10] == 'B' && d[11] == 'P' }
+
+/// The frames of one, each made ready to show, at most `count` and at least `least` ms apart; none when it does not
+/// move or is not whole.
+pub fn webp_film(d: [u8], w: u32, h: u32, cover: bool, most: u64, count: u64, least: u32) -> Option<Film> {
+    if !is_webp(d) || d[12] != 'V' || d[13] != 'P' || d[14] != '8' || d[15] != 'X' || (d[20] & 2) == 0 { return .None }
+    let cw = little_three(d, 24) + 1
+    let ch = little_three(d, 27) + 1
+    let room = cw.to_u64() * ch.to_u64()
+    if cw > 4096 || ch > 4096 || room > most { return .None }
+    // Where each frame is, and how long all of them take.
+    let at: Vec<(u64, u64)> = []
+    let span: u64 = 0
+    let i: u64 = 12
+    while i + 8 <= d.len() {
+        let n = little(d, i + 4).to_u64()
+        if n > d.len() - i - 8 { break }
+        if d[i] == 'A' && d[i + 1] == 'N' && d[i + 2] == 'M' && d[i + 3] == 'F' && n > 24 {
+            if at.len() * room > WEBP_WORK { break }
+            at.push((i + 8, n))
+            span += frame_time(d, i + 8).to_u64()
+        }
+        i += 8 + n + (n & 1)
+    }
+    if at.len() < 2 { return .None }
+    let gap = std.num.max((span / std.num.max(count, 1) + 1).to_u32(), least)
+    let board: Vec<u8> = Vec.filled(room * 4, 0)
+    let film = Film {}
+    for (from, n) in at {
+        let c = Cel { x: little_three(d, from) * 2, y: little_three(d, from + 3) * 2, w: little_three(d, from + 6) + 1, h: little_three(d, from + 9) + 1, wait: frame_time(d, from), after: d[from + 15] & 1, over: (d[from + 15] & 2) == 0 }
+        if c.w > cw || c.h > ch || c.x > cw - c.w || c.y > ch - c.h { return .None }
+        let img = image.decode(lone_webp(d[(from + 16)..(from + n)], c.w, c.h), image.Caps { max_pixels: most }) catch { _ => return .None }
+        if img.w != c.w || img.h != c.h { return .None }
+        lay_over(mut board, cw, img.pixels, c)
+        let k = film.frames.len()
+        // Frames closer together than there is room for are joined into the one before.
+        if k > 0 && film.waits[k - 1] < gap { film.waits[k - 1] += c.wait } else {
+            match sized(image.Image { w: cw, h: ch, pixels: board.clone() }, w, h, cover) { .Some(p) => film.frames.push(p.clone()), .None => return .None }
+            film.waits.push(c.wait)
+        }
+        if c.after == 1 { wipe(mut board, cw, c) }
+    }
+    .Some(film)
+}
+
+/// How long a frame stays. As browsers do with those that say nothing sensible.
+priv fn frame_time(d: [u8], at: u64) -> u32 { let t = little_three(d, at + 12); if t <= 10 { 100 } else { std.num.min(t, 60_000) } }
+
+priv fn little_three(b: [u8], i: u64) -> u32 { b[i].to_u32() | (b[i + 1].to_u32() << 8) | (b[i + 2].to_u32() << 16) }
+
+priv fn put_little(mut out: Vec<u8>, n: u32, bytes: u32) { for k in 0..bytes { out.push(((n >> (k * 8)) & 255).to_u8()) } }
+
+/// What a frame holds, as a picture by itself.
+priv fn lone_webp(body: [u8], w: u32, h: u32) -> Vec<u8> {
+    let glass = body[0] == 'A'
+    let out: Vec<u8> = Vec.with_capacity(body.len() + 40)
+    for b in std.bytes.of_str("RIFF") { out.push(b) }
+    put_little(mut out, body.len().to_u32() + if glass { 22 } else { 4 }, 4)
+    for b in std.bytes.of_str("WEBP") { out.push(b) }
+    if glass {
+        for b in std.bytes.of_str("VP8X") { out.push(b) }
+        put_little(mut out, 10, 4)
+        put_little(mut out, 16, 4)
+        put_little(mut out, w - 1, 3)
+        put_little(mut out, h - 1, 3)
+    }
+    for b in body { out.push(b) }
+    out
+}

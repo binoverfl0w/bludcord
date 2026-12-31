@@ -34,10 +34,14 @@ pub enum Duty {
     Sticker { guild: u64 }
     /// Which microphone, speakers and camera calls use.
     Sound
+    /// Colours of one's own; 0 for new ones.
+    Colours { id: u8 }
+    /// Which fonts, and how large.
+    Letters
 }
 
 @derive(Copy, Eq, Show)
-pub enum Field { Line, Tall, Pick, Flag, Tri, File, Swatch, Note, Head }
+pub enum Field { Line, Tall, Pick, Flag, Tri, File, Swatch, Note, Head, Try }
 
 /// Where the choices of an entry come from.
 @derive(Copy, Eq, Show)
@@ -69,7 +73,7 @@ pub struct Entry {
     pub high: Option<f64> = .None
     /// Which files a bot takes: `image`, `video`, `audio` or an ending such as `.pdf`; empty for all.
     pub types: Vec<str> = []
-    /// Shown only once the entry of this name holds something.
+    /// Shown only once the entry of this name holds something, or with `name=value` once it holds that.
     pub after: str = ""
     pub tag: u64 = 0
     /// How it stood in a bot's form: with a label around it, or in a row.
@@ -105,8 +109,6 @@ pub struct Form {
     pub top: Sheet = Sheet {}
     pub sheet: Sheet = Sheet {}
     pub options: Vec<Open> = []
-    /// The first open choice in sight.
-    pub from: u64 = 0
     /// The open choice the keyboard is at.
     pub at: u64 = 0
     /// The field of several lines the keyboard is in, and whether the mouse marks in it.
@@ -136,6 +138,8 @@ pub fn Form.first_field(f: Form) -> Option<u64> {
 pub fn Form.shows(f: Form, i: u64) -> bool {
     let e = f.entries[i]
     if e.after == "" { return true }
+    let on = e.after.split("=")
+    if on.len() == 2 { return f.pick(on[0]) == on[1] }
     for x in f.entries { if x.key == e.after { return std.text.trim(x.text) != "" || x.chosen.len() > 0 || x.on } }
     true
 }
@@ -218,6 +222,8 @@ priv fn line(key: str, label: str, text: str, hint: str, needed: bool, long: u64
 priv fn tall(key: str, label: str, text: str, long: u64) -> Entry { Entry { key: key.clone(), label: label.clone(), kind: .Tall, edit: Edit.of(text), long } }
 priv fn flag(key: str, label: str, hint: str, on: bool) -> Entry { Entry { key: key.clone(), label: label.clone(), kind: .Flag, hint: hint.clone(), on } }
 priv fn pick(key: str, label: str, picks: Vec<(str, str)>, now: str) -> Entry { Entry { key: key.clone(), label: label.clone(), kind: .Pick, picks: [Choice { label: p.0.clone(), value: p.1.clone() } for p in picks], chosen: [now.clone()] } }
+/// The choices of an entry with a few words beside each.
+priv fn noted(move e: Entry, notes: [str]) -> Entry { for i in 0..std.num.min(notes.len(), e.picks.len()) { e.picks[i].note = notes[i].clone() }; e }
 priv fn art(key: str, label: str, hint: str, needed: bool) -> Entry { Entry { key: key.clone(), label: label.clone(), kind: .File, hint: hint.clone(), needed } }
 priv fn heading(label: str) -> Entry { Entry { label: label.clone(), kind: .Head } }
 
@@ -226,13 +232,20 @@ const SLOW: [(str, str); 13] = [("Off", "0"), ("5 seconds", "5"), ("10 seconds",
 priv fn listed(all: [(str, str)]) -> Vec<(str, str)> { [(p.0.clone(), p.1.clone()) for p in all] }
 
 /// The devices there are, after the one the system uses by itself.
-priv fn device_picks(all: Vec<Choice>, now: str) -> Vec<(str, str)> {
+pub fn device_picks(all: Vec<Choice>, now: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = [("As the system has it", "")]
     for c in all { if c.value != "" { out.push((c.label.clone(), c.value.clone())) } }
     let known = now == ""
     for c in all { if c.value == now { known = true } }
     if !known { out.push(("$now (not there now)", now.clone())) }
     out
+}
+
+/// How the open form says the user wants to hear and be heard.
+pub fn App.ears_asked(a: App) -> Ears {
+    let f = a.form
+    let e = a.prefs.ears
+    Ears { input: f.pick("input"), output: f.pick("output"), camera: f.pick("camera"), in_gain: std.num.parse_u64(f.pick("in_gain")) ?? 100, out_gain: std.num.parse_u64(f.pick("out_gain")) ?? 100, gate: std.num.parse_u64(f.pick("gate")) ?? 0, treated: Treated.of(f.pick("treated")), noise: f.pick("noise"), echo: f.on("echo"), muted: e.muted, deaf: e.deaf, loud: e.loud.clone() }
 }
 
 /// The helper has named the devices: an open form offers them.
@@ -264,6 +277,7 @@ priv fn App.event_named(a: App, id: u64) -> Plan {
 pub fn App.open_form(mut a: App, duty: Duty) {
     let f = a.form_for(duty)
     if duty is .Sound { a.av("devices", "") }
+    if duty is .Letters && a.fonts.len() == 0 { a.wish(.SeekFonts) }
     a.form_turn += 1
     f.turn = a.form_turn
     f.duty = duty.clone()
@@ -271,7 +285,9 @@ pub fn App.open_form(mut a: App, duty: Duty) {
     a.form = move f
     a.over = .Form
     a.slides[Pane.Form.ix()] = 0.0
-    a.wish(.FocusField)
+    a.mind_board()
+    // There the mouse has more to do than the keyboard.
+    if !(duty is .Colours { .. } | .Letters) { a.wish(.FocusField) }
 }
 
 priv fn App.form_for(a: App, duty: Duty) -> Form {
@@ -304,18 +320,22 @@ priv fn App.form_for(a: App, duty: Duty) -> Form {
             line("nick", "Nickname", if a.store.member(guild, user) is .Some(m) { m.nick.clone() } else { "" }, a.store.user(user).shown(), false, 32)
         ] }
         .Note { user } => Form { title: "Note about ${a.store.name_in(a.guild(), user)}", note: "Only you can see this.", said: "Noted", entries: [tall("note", "Note", a.notes.get_cloned(user) ?? "", 256)] }
+        .Colours { id } => a.palette_form(id)
+        .Letters => a.letters_form()
         .Sound => {
             let e = a.prefs.ears
-            let steps: Vec<(str, str)> = [("$x %", "$x") for x in [10u64, 25, 40, 50, 60, 75, 90, 100]]
+            let steps: Vec<(str, str)> = [("$x %", "$x") for x in GAINS]
             let f = Form { title: "Sound and camera", note: "For calls and voice messages", yes: "Save", entries: [
                 pick("input", "Microphone", device_picks(a.devices.inputs, e.input), e.input)
                 pick("in_gain", "How loud others hear you", steps, "${e.in_gain}")
-                pick("gate", "Heard from", [("By itself", "0"), ("A whisper on", "15"), ("Quiet speech on", "35"), ("Normal speech on", "55"), ("Loud speech on", "75")], "${e.gate}")
+                noted(pick("treated", "Your voice", [("Voice isolation", "alone"), ("Studio", "bare"), ("Custom", "own")], e.treated.word()), ["only your voice", "all, untouched", "your own mix"])
+                Entry { after: "treated=own", ..noted(pick("noise", "Take the noise out", [("Strongly", "strong"), ("Gently", "gentle"), ("Not at all", "off")], e.noise), ["silent pauses", "some hiss stays", ""]) }
+                Entry { after: "treated=own", ..pick("gate", "Heard from", [("By itself", "0"), ("A whisper on", "15"), ("Quiet speech on", "35"), ("Normal speech on", "55"), ("Loud speech on", "75")], "${e.gate}") }
+                Entry { after: "treated=own", ..flag("echo", "Take the echo out", "What your speakers play is kept from going back", e.echo) }
+                Entry { key: "try", label: if a.call.state is .Off { "Try your microphone" } else { "Try your microphone  ·  the call does not hear it" }, kind: .Try }
                 pick("output", "Speakers", device_picks(a.devices.outputs, e.output), e.output)
                 pick("out_gain", "How loud you hear others", steps, "${e.out_gain}")
                 pick("camera", "Camera", device_picks(a.devices.cameras, e.camera), e.camera)
-                flag("clean", "Take the noise out", "Fans, keys and the street", e.clean)
-                flag("echo", "Take the echo out", "What your speakers play is kept from going back", e.echo)
             ] }
             f
         }
@@ -349,9 +369,11 @@ priv fn App.form_for(a: App, duty: Duty) -> Form {
         .Thread { channel, message } => {
             let name = if message == 0 { "" } else { flat_text(a.store, a.zone, a.guild(), a.find_message(message).text) }
             let short = if char_count(name) > 40 { "${part(name, 0, back(std.bytes.of_str(name), 40))}…" } else { name }
-            let f = Form { title: "Start a thread", yes: "Start", said: "The thread is there", entries: [line("name", "Name", short, "What is it about?", true, 100)] }
-            let _ = channel
-            if message == 0 { f.entries.push(flag("private", "Private", "Only for people you bring in", false)) }
+            let f = Form { title: "Start a thread", yes: "Start", entries: [line("name", "Name", short, "What is it about?", true, 100)] }
+            f.entries.push(tall("first", if message == 0 { "First message" } else { "Your answer" }, "", 2000))
+            // Where it is announced a thread is for everyone.
+            let quiet = if a.store.channels.get_view(channel) is .Some(c) { c.kind is .Text && a.store.can(channel, PRIVATE_THREADS) } else { false }
+            if message == 0 && quiet { f.entries.push(flag("private", "Private", "Only for people you bring in", !a.store.can(channel, PUBLIC_THREADS))) }
             f.entries.push(pick("quiet", "Put away after", [("An hour of silence", "60"), ("A day", "1440"), ("3 days", "4320"), ("A week", "10080")], "4320"))
             f
         }
@@ -631,9 +653,20 @@ priv fn App.carry_out(mut a: App) -> str {
         }
         .Nick { guild, user } => { b.str("nick", f.text("nick")); a.form_job(.Patch, "/guilds/$guild/members/${if user == a.store.me.id { "@me" } else { "$user" }}", b.done()) }
         .Note { user } => { a.notes.insert(user, f.text("note")); b.str("note", f.text("note")); a.form_job(.Put, "/users/@me/notes/$user", b.done()) }
+        .Colours { .. } => {
+            let p = a.palette_asked()
+            if p.clearest() < LEAST_WORDS { return "The words can hardly be read on that" }
+            a.prefs.keep_palette(move p)
+            a.over = .None
+            a.wish(.Save)
+        }
+        .Letters => {
+            a.prefs.letters = a.letters_asked()
+            a.over = .None
+            a.wish(.Save)
+        }
         .Sound => {
-            let e = a.prefs.ears
-            a.prefs.ears = Ears { input: f.pick("input"), output: f.pick("output"), camera: f.pick("camera"), in_gain: std.num.parse_u64(f.pick("in_gain")) ?? 100, out_gain: std.num.parse_u64(f.pick("out_gain")) ?? 100, gate: std.num.parse_u64(f.pick("gate")) ?? 0, clean: f.on("clean"), echo: f.on("echo"), muted: e.muted, deaf: e.deaf, loud: e.loud.clone() }
+            a.prefs.ears = a.ears_asked()
             a.over = .None
             a.wish(.Save)
             a.gear_changed()
@@ -678,9 +711,9 @@ priv fn App.carry_out(mut a: App) -> str {
         .Thread { channel, message } => {
             b.str("name", f.text("name"))
             b.raw("auto_archive_duration", f.pick("quiet"))
-            if message == 0 { b.num("type", if f.on("private") { 12 } else { 11 }) }
-            a.wish(.Mail(Job { tag: .Talk, verb: .Post, path: if message == 0 { "/channels/$channel/threads" } else { "/channels/$channel/messages/$message/threads" }, body: b.done() }))
-            a.over = .None
+            let news = if a.store.channels.get_view(channel) is .Some(c) { c.kind is .News } else { false }
+            if message == 0 { b.num("type", if news { 10 } else if f.on("private") { 12 } else { 11 }) }
+            a.form_job(.Post, if message == 0 { "/channels/$channel/threads" } else { "/channels/$channel/messages/$message/threads" }, b.done())
         }
         .Name { channel } => { b.word("name", f.text("name")); a.form_job(.Patch, "/channels/$channel", b.done()) }
         .Role { guild, id } => {
@@ -778,6 +811,14 @@ pub fn App.formed(mut a: App, turn: u64, r: Formed) {
             a.open_shelf(.SendInvite { code: r.code.clone() })
         }
         .NewServer | .Join => { a.expect = if r.guild != 0 { r.guild } else { r.id }; a.expect_room = r.channel; a.go_expected() }
+        .Thread { .. } => if r.id != 0 {
+            let first = a.form.text("first")
+            a.opening = if first == "" { .None } else { .Some((r.id, first)) }
+            a.expect_room = r.id
+            a.expect = 0
+            a.go_expected()
+            return
+        }
         .NewRoom { group, .. } => if !group && r.id != 0 { a.expect_room = r.id; a.expect = 0; a.go_expected() }
         .Event { guild, .. } => a.open_shelf(.Events { guild })
         .Role { guild, .. } => a.open_shelf(.Roles { guild })
@@ -798,6 +839,8 @@ pub fn App.go_expected(mut a: App) {
         a.expect_room = 0
         if a.store.channels.get_view(id) is .Some(c) { if c.kind is .Voice | .Stage | .Category { return } }
         a.enter(id)
+        // As if it had been written there, so that it can be sent again if that fails.
+        if std.mem.replace(mut a.opening, .None) is .Some(o) { if o.0 == id { a.leave_side(); a.edit = Edit.of(o.1); a.send() } }
         return
     }
     if a.expect != 0 && a.store.guilds.contains(a.expect) { let g = a.expect; a.expect = 0; a.expect_room = 0; a.go(g) }

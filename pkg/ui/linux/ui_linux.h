@@ -27,24 +27,35 @@ typedef uint16_t blood_f16x2 __attribute__((vector_size(4)));
 // Optional desktop headers: headless Linux hosts without -dev packages compile fail-closed stubs
 // (NULL / 0 / false with errno = ENOSYS) instead of failing the whole batch at C compile time.
 #if defined(__has_include)
-#  if __has_include(<wayland-client.h>) && __has_include(<xcb/xcb.h>) && \
-      __has_include(<xkbcommon/xkbcommon.h>) && __has_include(<xkbcommon/xkbcommon-keysyms.h>)
+#  if !defined(UI_LINUX_HAS_SHELL) && \
+      (!defined(UI_LINUX_HAS_WAYLAND_PROTO) || UI_LINUX_HAS_WAYLAND_PROTO) && \
+      __has_include(<wayland-client.h>) && __has_include(<wayland-util.h>) && \
+      __has_include(<xcb/xcb.h>) && __has_include(<xkbcommon/xkbcommon.h>) && \
+      __has_include(<xkbcommon/xkbcommon-keysyms.h>)
 #    define UI_LINUX_HAS_SHELL 1
 #  endif
-#  if defined(UI_LINUX_HAS_SHELL) && __has_include(<wayland-util.h>)
+#  if !defined(UI_LINUX_HAS_WAYLAND_PROTO) && defined(UI_LINUX_HAS_SHELL) && UI_LINUX_HAS_SHELL && \
+      __has_include(<wayland-util.h>)
 #    define UI_LINUX_HAS_WAYLAND_PROTO 1
 #  endif
-#  if defined(UI_LINUX_HAS_SHELL) && __has_include(<dbus/dbus.h>)
+#  if !defined(UI_LINUX_HAS_ATSPI) && defined(UI_LINUX_HAS_SHELL) && UI_LINUX_HAS_SHELL && \
+      __has_include(<dbus/dbus.h>)
 #    define UI_LINUX_HAS_ATSPI 1
 #  endif
-#  if defined(UI_LINUX_HAS_WAYLAND_PROTO) && __has_include("third_party/text-input-unstable-v3-client-protocol.h")
+#  if !defined(UI_LINUX_HAS_XRANDR) && defined(UI_LINUX_HAS_SHELL) && UI_LINUX_HAS_SHELL && \
+      __has_include(<xcb/randr.h>)
+#    define UI_LINUX_HAS_XRANDR 1
+#  endif
+#  if !defined(UI_LINUX_HAS_TEXT_INPUT) && defined(UI_LINUX_HAS_WAYLAND_PROTO) && \
+      UI_LINUX_HAS_WAYLAND_PROTO && \
+      __has_include("third_party/text-input-unstable-v3-client-protocol.h")
 #    define UI_LINUX_HAS_TEXT_INPUT 1
 #  endif
 #  if !defined(UI_LINUX_HAS_WGPU) && __has_include(<webgpu/webgpu.h>) && __has_include(<webgpu/wgpu.h>)
 #    define UI_LINUX_HAS_WGPU 1
 #  endif
-#  if __has_include(<fontconfig/fontconfig.h>) && __has_include(<ft2build.h>) && \
-      __has_include(<hb.h>) && __has_include(<hb-ft.h>)
+#  if !defined(UI_LINUX_HAS_TEXT) && __has_include(<fontconfig/fontconfig.h>) && \
+      __has_include(<ft2build.h>) && __has_include(<hb.h>) && __has_include(<hb-ft.h>)
 #    define UI_LINUX_HAS_TEXT 1
 #  endif
 #endif
@@ -57,6 +68,9 @@ typedef uint16_t blood_f16x2 __attribute__((vector_size(4)));
 #ifndef UI_LINUX_HAS_ATSPI
 #  define UI_LINUX_HAS_ATSPI 0
 #endif
+#ifndef UI_LINUX_HAS_XRANDR
+#  define UI_LINUX_HAS_XRANDR 0
+#endif
 #ifndef UI_LINUX_HAS_TEXT_INPUT
 #  define UI_LINUX_HAS_TEXT_INPUT 0
 #endif
@@ -66,13 +80,19 @@ typedef uint16_t blood_f16x2 __attribute__((vector_size(4)));
 #ifndef UI_LINUX_HAS_TEXT
 #  define UI_LINUX_HAS_TEXT 0
 #endif
+#if UI_LINUX_HAS_SHELL && !UI_LINUX_HAS_WAYLAND_PROTO
+#  error "UI_LINUX_HAS_SHELL=1 requires UI_LINUX_HAS_WAYLAND_PROTO=1"
+#endif
 
-// On ELF (Clang or GCC), emit SHT_LLVM_DEPENDENT_LIBRARIES (0x6fff4c04) records only when the
-// matching system headers were present above, so headless links never require desktop -dev libs.
-// Numeric `%0x6fff4c04` is portable across x86_64, aarch64, and 32-bit ARM gas.
+// On ELF (Clang or GCC), emit NUL-terminated `.blood.deplibs` records only when the matching
+// system headers were present above, so headless links never require desktop -dev libs. Using a
+// data section avoids inline asm, keeping external `-fno-gnu-inline-asm` builds working.
 #if defined(__ELF__) && (defined(__clang__) || defined(__GNUC__))
+#  define UI_LINUX_DEP_CAT_(a, b) a##b
+#  define UI_LINUX_DEP_CAT(a, b) UI_LINUX_DEP_CAT_(a, b)
 #  define UI_LINUX_DEP_LIB(lib) \
-     __asm__(".section .deplibs,\"MS\",%0x6fff4c04,1\n.asciz \"" lib "\"\n.previous")
+     static const char UI_LINUX_DEP_CAT(ui_linux_deplib_, __LINE__)[] \
+       __attribute__((used, section(".blood.deplibs"), aligned(1))) = lib
 #else
 #  define UI_LINUX_DEP_LIB(lib) extern int ui_linux_deplib_unused(void)
 #endif
@@ -100,6 +120,9 @@ uint64_t blood_linux_present(
     uint64_t sidebar_w_milli
 );
 uint64_t blood_linux_close(uint64_t host);
+// Wakes a UI thread blocked in blood_ui_poll, blood_ui_poll_live, or blood_ui_wait
+// (windowed or headless) without a host handle. Race-free and safe from any thread.
+void     blood_linux_wake_ui(void);
 uint64_t blood_linux_toggle_fullscreen(uint64_t host);
 uint64_t blood_linux_font(uint64_t host, uint64_t face, const uint8_t *spec, uint64_t spec_len, uint64_t weight);
 uint64_t blood_linux_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h);
@@ -130,6 +153,8 @@ uint64_t blood_linux_window_display(uint64_t host, UiDisplayMetrics *out, uint64
 // The atlas starts at the first side and doubles up to the second when a frame does not fit.
 #define UI_ATLAS_START  512u
 #define UI_ATLAS_DIM    2048u
+// The most pixels a side the Linux host asks a GPU for, in an image or a window.
+#define UI_MAX_IMAGE_DIM 16384u
 #define UI_NO_CLIP      0xFFFFFFFFu
 
 // Optional AT-SPI D-Bus accessibility bridge (a11y_linux.c -> shell_linux.c).
@@ -145,18 +170,19 @@ bool         ui_linux_a11y_update(
 bool         ui_linux_a11y_announce(UiLinuxA11y *a, const uint8_t *text, uint64_t text_len, bool polite);
 void         ui_linux_a11y_destroy(UiLinuxA11y *a);
 
-// Text (text_linux.c, for wgpu_linux.c): a square R8 glyph atlas in 4 subpixel bins, rasterized
+// Text (text_linux.c, for wgpu_linux.c): an R8 2048x2048 glyph atlas in 4 subpixel bins, rasterized
 // by FreeType from the faces Fontconfig finds, shaped by HarfBuzz.
 typedef struct UiText UiText;
 UiText        *ui_text_create(float scale);
 void           ui_text_destroy(UiText *t);
 // A changed backing scale starts the atlas and every sized face over.
 void           ui_text_set_scale(UiText *t, float scale);
-// Starts the atlas over when the last frame filled it; call before a frame's first shape.
-void           ui_text_begin_frame(UiText *t);
-// After a frame's last shape: true when some of its glyphs found no room. The atlas is then larger,
-// or empty again, and the frame must be shaped anew.
-bool           ui_text_make_room(UiText *t);
+// Starts the atlas over, and answers true, when a glyph has not fit or the scale or a face has changed
+// since the last call; every glyph shaped before it must be shaped again.
+bool           ui_text_begin_frame(UiText *t);
+// When glyphs found no room and the atlas can grow: makes it twice the side, empty, and answers true.
+// The frame must then be shaped anew.
+bool           ui_text_grow(UiText *t);
 uint32_t       ui_text_atlas_dim(const UiText *t);
 bool           ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
 // Shapes the runs of one layer into glyphs from out[start], each glyph clipped by a rect this
@@ -207,7 +233,15 @@ bool ui_gpu_post_next(UiGpu *g, UiLinuxPostPass fn, void *ctx);
 uint64_t blood_linux_post_next(uint64_t host, UiLinuxPostPass fn, void *ctx);
 
 UiGpu   *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale);
+// The most pixels a side this GPU makes an image or a window; UI_MAX_IMAGE_DIM before there is one.
+uint32_t ui_gpu_max_dim(const UiGpu *g);
+// Called once after the native backend chooses an alpha-capable window, before first present.
+void     ui_gpu_enable_transparency(UiGpu *g);
+// Sets the opaque background clear theme (false = dark, true = light), matching macOS content_bg.
+void     ui_gpu_set_theme(UiGpu *g, bool light);
 void     ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale);
+// The next frame builds a new swapchain, even at the same size.
+void     ui_gpu_retire_swapchain(UiGpu *g);
 // Every slice is copied inside the call; answers the encode and submit time in microseconds.
 uint64_t ui_gpu_render(
     UiGpu *g,
@@ -230,6 +264,10 @@ uint64_t ui_gpu_render_scene(
     const ClipRect *clips, uint32_t clip_count,
     float sidebar_w_pt
 );
+// Marks the first 'count' TextRuns passed to the next ui_gpu_render_scene call as lowered
+// IconRuns: caller runs still shape first for MAX_GLYPHS priority, while the icon glyphs draw
+// before caller glyphs within each layer and draw band. Consumed even on early return.
+void     ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count);
 bool     ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
 uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h);
 void     ui_gpu_release_image(UiGpu *g, uint32_t image);

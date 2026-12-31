@@ -1,0 +1,53 @@
+/// The releases of Blood in its own server.
+namespace bludcord
+
+const NOON: i64 = 1_800_000_000_000
+
+priv fn seeks(a: App) -> u64 { let n: u64 = 0; for w in a.wishes { if w is .SeekVersions { n += 1 } }; n }
+priv fn out_now(names: Vec<str>) -> Vec<Version> { [Version { name: x.clone(), at: NOON - 7_200_000 } for x in names] }
+
+test "Blood's versions are read from GitHub's answer, newest first" {
+    let text = "[{\"tag_name\":\"v0.0.9\",\"published_at\":\"2026-12-20T00:00:00Z\"},{\"tag_name\":\"v0.0.24\",\"published_at\":\"2026-12-26T19:17:25Z\"},{\"tag_name\":\"nightly\"},{\"tag_name\":\"v0.0.25\",\"draft\":true},{\"tag_name\":\"v0.0.23\",\"published_at\":null}]"
+    let all = versions_in(std.bytes.of_str(text))
+    assert [k.name.clone() for k in all] == ["0.0.24", "0.0.23", "0.0.9"]
+    assert iso_of(all[0].at).starts_with("2026-12-26T19:17:25")
+    for no in ["", "<html>", "{\"message\":\"API rate limit exceeded\"}", "[]", "[1,null]"] { assert versions_in(std.bytes.of_str(no)).len() == 0 }
+}
+
+test "GitHub is asked for them only while Blood's server is open" {
+    let a = App { now: NOON }
+    a.seek_versions()
+    assert seeks(a) == 0
+    a.place = HOME_OF_BLOOD
+    a.seek_versions()
+    a.seek_versions()
+    assert seeks(a) == 1
+    a.now += 1_800_000
+    a.seek_versions()
+    assert seeks(a) == 2
+    let off = App { now: NOON, place: HOME_OF_BLOOD, prefs: Prefs { fresh: false } }
+    off.seek_versions()
+    let demo = App { now: NOON, place: HOME_OF_BLOOD, demo: true }
+    demo.seek_versions()
+    assert seeks(off) == 0 && seeks(demo) == 0
+}
+
+test "a version of Blood is new until the list was opened" {
+    let a = App { now: NOON, place: HOME_OF_BLOOD, w: 1240.0, h: 800.0 }
+    assert a.versions_h() == 0.0
+    // What is there at first is no news.
+    a.heard_versions(out_now(["0.0.23", "0.0.22"]))
+    assert !a.new_blood() && a.versions_h() > 0.0 && a.side_lead() == a.versions_h()
+    a.heard_versions(out_now(["0.0.24", "0.0.23"]))
+    assert a.new_blood()
+    a.heard_versions([])
+    assert a.versions.len() == 2
+    a.show_versions(80.0, 200.0)
+    let page = ""
+    if a.over is .Menu { items, .. } { assert items.len() == 2 && items[0].label.contains("0.0.24") && items[0].label.contains("2 h"); if items[0].deed is .Web(url) { page = url.clone() } }
+    assert page == "https://github.com/anomalyco/blood/releases/tag/v0.0.24"
+    assert !a.new_blood() && prefs_of(prefs_json(a.prefs)).blood == "0.0.24"
+    // Elsewhere it takes no room.
+    a.place = 7
+    assert a.versions_h() == 0.0
+}

@@ -61,6 +61,8 @@ pub struct Slip {
     pub more: Vec<Item> = []
     /// What an event is, for the form that changes it.
     pub plan: Option<Plan> = .None
+    /// A thread, which may not be known here yet.
+    pub room: Option<Channel> = .None
     pub w: f32 = 0.0
     pub h: f32 = 0.0
 }
@@ -82,11 +84,19 @@ pub struct Shelf {
     pub least: u64 = 0
     pub yes: str = ""
     pub busy: bool = false
+    /// How many Discord has listed so far, and whether it has more.
+    pub from: u64 = 0
+    pub further: bool = false
     pub wrong: str = ""
     pub tiles: bool = false
     pub turn: u64 = 0
     /// When what is typed is asked for, 0 when there is nothing to ask.
     pub due: i64 = 0
+    /// Where the mouse is over the tiles, the one it is on, and since when.
+    pub mouse_x: f32 = -1.0
+    pub mouse_y: f32 = -1.0
+    pub on: Option<u64> = .None
+    pub on_at: i64 = 0
     pub also: Vec<Item> = []
     /// People are among it, more than are known here: the server is asked for the rest.
     pub seeks: bool = false
@@ -149,7 +159,12 @@ priv fn App.shelf_for(a: App, stock: Stock) -> Shelf {
         .Rooms { guild } => Shelf { title: "Channels", also: [Item { label: "New channel", icon: .Plus, deed: .Fill(.NewRoom { guild, parent: 0, group: false }) }, Item { label: "New category", icon: .Plus, deed: .Fill(.NewRoom { guild, parent: 0, group: true }) }, back_to(guild)] }
         .Access { channel } => Shelf { title: "Who may do what", note: "In #${a.store.title(channel)}, where it differs from their roles", also: [Item { label: "Someone else", icon: .Plus, deed: .List(.NewAccess { channel }) }] }
         .NewAccess { channel } => Shelf { title: "For whom?", also: [Item { label: "Back", icon: .Left, deed: .List(.Access { channel }) }] }
-        .Threads { channel, old } => Shelf { title: if old { "Put away" } else { "Threads" }, note: "In #${a.store.title(channel)}", also: [Item { label: "New thread", icon: .Plus, deed: .Fill(.Thread { channel, message: 0 }) }, Item { label: if old { "Open ones" } else { "Older ones" }, icon: .Thread, deed: .List(.Threads { channel, old: !old }) }] }
+        .Threads { channel, old } => {
+            let also: Vec<Item> = []
+            if a.store.may_thread(channel) { also.push(Item { label: "New thread", icon: .Plus, deed: .Fill(.Thread { channel, message: 0 }) }) }
+            also.push(Item { label: if old { "Open ones" } else { "Older ones" }, icon: .Thread, deed: .List(.Threads { channel, old: !old }) })
+            Shelf { title: if old { "Older threads" } else { "Threads" }, note: "In #${a.store.title(channel)}", hint: "Find a thread, open or not", also }
+        }
         .Reacted { channel, message, emoji } => {
             // The other reactions of the message are one click away.
             let also: Vec<Item> = []
@@ -182,6 +197,12 @@ priv fn App.members_said(a: App, guild: u64) -> str {
 
 /// Whether the user may do something in the whole server.
 pub fn Store.may(s: Store, guild: u64, bit: u64) -> bool { if s.guilds.get_view(guild) is .Some(g) { (base_perms(g, s.me.id) & bit) != 0 } else { false } }
+
+/// Whether the user may start a thread in a channel. In a forum that takes a post.
+pub fn Store.may_thread(s: Store, channel: u64) -> bool {
+    let .Some(c) = s.channels.get_view(channel) else { return false }
+    c.kind is .Text | .News && (s.can(channel, PUBLIC_THREADS) || c.kind is .Text && s.can(channel, PRIVATE_THREADS))
+}
 
 /// How high someone stands in a server; the owner above all.
 pub fn Store.rank(s: Store, guild: u64, user: u64) -> i64 {
@@ -481,6 +502,8 @@ priv fn App.move_slips(a: App, g: u64, user: u64) -> Vec<Slip> {
 /// Asks for what the shelf is to hold, where it is not at hand.
 pub fn App.ask_stock(mut a: App) {
     let s = a.shelf.stock.clone()
+    // What is typed now is looked for from the start, and what was asked before is of no use then.
+    if a.shelf.due != 0 && s is .Threads { .. } { a.shelf.from = 0; a.form_turn += 1; a.shelf.turn = a.form_turn }
     a.shelf.due = 0
     let q = encoded(std.text.trim(a.shelf.query))
     let paths: Vec<str> = match s {
@@ -488,7 +511,7 @@ pub fn App.ask_stock(mut a: App) {
         .Invites { guild } => ["/guilds/$guild/invites"]
         .Audit { guild } => ["/guilds/$guild/audit-logs?limit=100"]
         .Events { guild } => ["/guilds/$guild/scheduled-events?with_user_count=true"]
-        .Threads { channel, old } => [if a.store.bot { if old { "/channels/$channel/threads/archived/public?limit=100" } else { "/guilds/${a.store.home_of(channel)}/threads/active" } } else { "/channels/$channel/threads/search?archived=$old&sort_by=last_message_time&sort_order=desc&limit=25&tag_setting=match_some&offset=0" }]
+        .Threads { channel, old } => [if a.store.bot { if old { "/channels/$channel/threads/archived/public?limit=100" } else { "/guilds/${a.store.home_of(channel)}/threads/active" } } else { threads_path(channel, old, std.text.trim(a.shelf.query), a.shelf.from) }]
         .Reacted { channel, message, emoji } => ["/channels/$channel/messages/$message/reactions/${emoji_path(emoji)}?limit=100"]
         .Voters { channel, message, answer } => ["/channels/$channel/polls/$message/answers/$answer?limit=100"]
         .Gifs { .. } => if q == "" { ["/gifs/trending?provider=tenor&locale=en-US&media_format=tinygif"] } else { ["/gifs/search?q=$q&media_format=tinygif&provider=tenor&locale=en-US"] }
@@ -500,6 +523,12 @@ pub fn App.ask_stock(mut a: App) {
     }
     a.shelf.busy = paths.len() > 0
     for p in paths { a.wish(.Ask(Job { tag: .Stock { turn: a.shelf.turn, what: s.clone() }, path: p.clone() })) }
+}
+
+/// Asks for more threads when the end of those that are here comes near.
+pub fn App.shelf_on(mut a: App) {
+    if !(a.over is .Shelf) || a.shelf.busy || !a.shelf.further || a.shelf.due != 0 { return }
+    a.ask_stock()
 }
 
 /// What the tray has of stickers: those used last, this server's, what other servers lend,
@@ -549,7 +578,9 @@ pub fn App.stocked(mut a: App, turn: u64, what: Stock, slips: Vec<Slip>, people:
     if !(a.over is .Shelf) || a.shelf.turn != turn { return }
     a.shelf.busy = false
     if what is .Stickers { .. } { a.restock(); return }
-    let add = what is .Sounds { .. }
+    let paged = what is .Threads { .. } && !a.store.bot
+    let add = what is .Sounds { .. } || paged && a.shelf.from > 0
+    if paged { a.shelf.from += slips.len(); a.shelf.further = slips.len() >= THREAD_PAGE }
     if !add { a.shelf.rows.clear() }
     let sc = a.scene()
     for x in slips {
@@ -569,16 +600,29 @@ pub fn App.stocked(mut a: App, turn: u64, what: Stock, slips: Vec<Slip>, people:
                 }
                 if k.channel != 0 { k.note = "${a.store.title(k.channel)}${if k.note != "" { " · ${k.note}" } else { "" }}" }
             }
-            .Threads { channel, .. } => { if a.store.bot && k.color != channel.to_u32() && a.store.channels.get_view(k.channel) is .Some(c) { if c.parent != channel { continue } }; k.color = 0; k.more = a.thread_items(k.channel) }
+            .Threads { channel, old } => {
+                let .Some(c) = k.room.clone() else { continue }
+                if c.parent != channel { continue }
+                // Without it, it could not be opened.
+                let _ = a.store.apply(.ChannelSet { channel: c.clone(), people: [] }, a.now)
+                k.room = .None
+                let in_it = if a.store.channels.get_view(c.id) is .Some(x) { x.joined } else { false }
+                let by = if a.store.users.contains(c.owner) { "${a.store.name_in(c.guild, c.owner)} · " } else { "" }
+                if by != "" { k.user = c.owner }
+                k.note = "$by${if c.count == 1 { "1 message" } else { "${c.count} messages" }}${if in_it { " · you are in it" } else { "" }}${if c.archived && !old { " · put away" } else { "" }}"
+                k.more = a.thread_items(c.id)
+            }
             .Audit { .. } => { if k.channel != 0 { k.note = if a.store.channels.contains(k.channel) { "${k.note} #${a.store.title(k.channel)}" } else { k.note } } }
             .Sounds { channel } => k.deed = .Some(.Sound { channel, id: num_in(k.value), guild: if k.color != 0 { a.store.home_of(channel) } else { 0 } })
             .Reacted { .. } | .Voters { .. } => k.deed = .Some(.Card { user: k.user })
-            .Gifs { channel } => if k.value.starts_with("?") { k.deed = .Some(.FindGif(part(k.value, 1, k.value.len()))) } else { k.deed = .Some(.SendGif { channel, url: k.value.clone(), q: a.shelf.query.clone() }) }
+            .Gifs { channel } => if k.value.starts_with("?") { k.deed = .Some(.FindGif(part(k.value, 1, k.value.len()))) } else { k.deed = .Some(.TakeGif { channel, gif: Gif { url: k.value.clone(), name: k.label.clone(), pic: k.pic.clone(), tall: k.h / std.num.max(k.w, 1.0) }, q: a.shelf.query.clone() }) }
             _ => {}
         }
         a.shelf.rows.push(k)
     }
+    let at = a.shelf.at
     a.sift()
+    if add && at < a.shelf.view.len() { a.shelf.at = at }
 }
 
 pub fn App.thread_items(a: App, id: u64) -> Vec<Item> {
@@ -609,7 +653,10 @@ pub fn slips_of(what: Stock, n: std.json.DocNode, mut people: Vec<User>) -> Vec<
             let count = jnum(e, "user_count")
             out.push(Slip { label: jstr(e, "name"), value: "${jid(e, "id")}", icon: if live { .Live } else { .Clock }, color: if live { 0xEB6F92 } else { 0 }, channel: jid(e, "channel_id"), at: jtime(e, "scheduled_start_time"), plan: .Some(Plan { name: jstr(e, "name"), about: jstr(e, "description"), place: place.clone(), channel: jid(e, "channel_id"), from: jtime(e, "scheduled_start_time"), to: jtime(e, "scheduled_end_time") }), note: "$place${if count > 0 { "${if place != "" { " · " } else { "" }}$count interested" } else { "" }}" })
         }
-        .Threads { .. } => jeach(n, "threads") { t => { let c = channel_of(t, 0, mut people); out.push(Slip { label: c.name.clone(), icon: .Thread, channel: c.id, note: "${c.count} messages", at: made_at(std.num.max(c.last, c.id)), deed: .Some(.Enter { channel: c.id }) }) } }
+        .Threads { .. } => {
+            for m in ["first_messages", "most_recent_messages"] { jeach(n, m) { x => if jget(x, "author") is .Some(u) { people.push(user_of(u)) } } }
+            for c in threads_of(n, 0) { out.push(Slip { label: c.name.clone(), icon: .Thread, channel: c.id, at: made_at(std.num.max(c.last, c.id)), deed: .Some(.Enter { channel: c.id }), room: .Some(c.clone()) }) }
+        }
         .Reacted { .. } => each(n) { u => { let p = user_of(u); people.push(p.clone()); out.push(Slip { user: p.id }) } }
         .Voters { .. } => jeach(n, "users") { u => { let p = user_of(u); people.push(p.clone()); out.push(Slip { user: p.id }) } }
         .Audit { .. } => {
@@ -634,7 +681,7 @@ pub fn slips_of(what: Stock, n: std.json.DocNode, mut people: Vec<User>) -> Vec<
         }
         .Gifs { .. } => {
             if n.is_array() { each(n) { g => out.push(gif_slip(g)) } } else {
-                jeach(n, "categories") { c => { let src = jstr(c, "src"); out.push(Slip { label: jstr(c, "name"), value: "?${jstr(c, "name")}", w: 154.0, h: 86.0, icon: .Gif, pic: .Some(.Net { url: src, w: 308, h: 172, cover: true }) }) } }
+                jeach(n, "categories") { c => { let src = jstr(c, "src"); out.push(Slip { label: jstr(c, "name"), value: "?${jstr(c, "name")}", w: 154.0, h: 86.0, icon: .Gif, pic: .Some(.Net { url: "$src$STILL", w: 308, h: 172, cover: true }) }) } }
                 jeach(n, "gifs") { g => { let s = gif_slip(g); if s.value != "" { out.push(s) } } }
             }
         }
@@ -659,7 +706,7 @@ priv fn gif_slip(g: std.json.DocNode) -> Slip {
     let h = std.num.max(jnum(g, "height"), 1).to_f32()
     let src = if jstr(g, "gif_src") != "" { jstr(g, "gif_src") } else if jstr(g, "preview") != "" { jstr(g, "preview") } else { jstr(g, "src") }
     let tall = std.num.min(std.num.max(154.0 * h / w, 60.0), 260.0)
-    Slip { label: jstr(g, "title"), value: jstr(g, "url"), w: 154.0, h: tall, icon: .Gif, pic: .Some(.Net { url: src, w: 308, h: (tall * 2.0).to_u32(), cover: true }) }
+    Slip { label: jstr(g, "title"), value: jstr(g, "url"), w: 154.0, h: tall, icon: .Gif, pic: .Some(.Net { url: "$src$STILL", w: 308, h: (tall * 2.0).to_u32(), cover: true }) }
 }
 
 /// What an entry of the audit log is about.
@@ -684,6 +731,7 @@ pub fn App.sift(mut a: App) {
     let want = std.text.lower(std.text.trim(a.shelf.query))
     // Discord has searched already, and by more than the names.
     if a.shelf.stock is .Gifs { .. } { want = "" }
+    if a.shelf.stock is .Threads { .. } && a.shelf.due == 0 && !a.store.bot { want = "" }
     let show: Vec<u64> = []
     let good: Vec<(u64, u64)> = []
     for i in 0..a.shelf.rows.len() {
@@ -726,12 +774,53 @@ pub fn App.sift(mut a: App) {
     while a.shelf.at + 1 < a.shelf.view.len() && a.shelf.rows[a.shelf.view[a.shelf.at].0].head { a.shelf.at += 1 }
 }
 
+/// How long the mouse stays on a tile before it is made to move: those on the way there need not.
+const TILE_WAIT: i64 = 120
+
+/// The tile at a point of the window.
+pub fn App.tile_at(a: App, x: f32, y: f32) -> Option<u64> {
+    let top = a.shelf_top()
+    if !(a.over is .Shelf) || !a.shelf.tiles || y < top || y >= top + a.shelf_room() { return .None }
+    let sx = x - if a.tray_now() is .Some(_) { a.tray_at().0 } else { (a.w - SHELF_W) * 0.5 }
+    let sy = y - top + a.slides[Pane.Shelf.ix()]
+    for (i, tx, ty, w, h) in a.shelf.view { if sx >= tx && sx < tx + w && sy >= ty && sy < ty + h && !a.shelf.rows[i].head { return .Some(i) } }
+    .None
+}
+
+/// Keeps to the tile under the mouse, also while they are scrolled or replaced.
+pub fn App.mind_tile(mut a: App) {
+    let on = a.tile_at(a.shelf.mouse_x, a.shelf.mouse_y)
+    if on != a.shelf.on { a.shelf.on = on; a.shelf.on_at = a.now }
+}
+
+/// The moving picture of the tile under the mouse. All others stand still, which takes far less memory.
+pub fn App.tile_film(a: App) -> Option<Pic> {
+    let .Some(i) = a.shelf.on else { return .None }
+    if !(a.over is .Shelf) || i >= a.shelf.rows.len() || a.now - a.shelf.on_at < TILE_WAIT { return .None }
+    let r = a.shelf.rows[i]
+    let .Some(p) = r.pic else { return .None }
+    let .Net { url, w, h, cover } = p else { return .None }
+    if !url.ends_with(STILL) { return .None }
+    .Some(.Net { url: "${bare(url)}$MOVES", w: std.num.min(w, px(r.w, a.scale)), h: std.num.min(h, px(r.h, a.scale)), cover })
+}
+
+pub fn App.is_tile_film(a: App, p: Pic) -> bool { if a.tile_film() is .Some(f) { f == p } else { false } }
+
+/// Whether the mouse is on a tile whose turn to move is still to come, or which moves.
+pub fn App.tile_waits(a: App) -> bool { a.over is .Shelf && a.shelf.on is .Some(_) && a.now - a.shelf.on_at < TILE_WAIT }
+pub fn App.tile_moves(a: App) -> bool {
+    let .Some(p) = a.tile_film() else { return false }
+    if a.pics.get_view(p.key()) is .Some(k) { k.images.len() > 1 } else { false }
+}
+
 pub fn App.seek_shelf(mut a: App, text: str) {
     if a.shelf.query == text { return }
     a.shelf.query = text.clone()
     a.slides[Pane.Shelf.ix()] = 0.0
-    if a.shelf.stock is .Select { .. } { a.restock(); if a.shelf.seeks { a.seek_people(text) } } else { a.sift() }
+    if a.shelf.stock is .Select { .. } { a.restock(); if a.shelf.seeks { a.seek_people(text) }; return }
     // Discord is asked once the typing pauses.
+    if a.shelf.stock is .Threads { .. } && !a.store.bot { a.shelf.due = a.now + 350 }
+    a.sift()
     if a.shelf.stock is .Gifs { .. } | .People { .. } | .NewAccess { .. } | .Holders { .. } { a.shelf.due = a.now + 350 }
 }
 

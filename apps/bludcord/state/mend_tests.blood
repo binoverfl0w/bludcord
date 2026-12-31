@@ -34,6 +34,167 @@ test "the list of another server leaves the open one alone" {
     assert s.roll.seats == [.One { user: 2 }]
 }
 
+test "a thread is asked for its own people, and shows them and no others" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        let _ = a.store.apply(ev("THREAD_CREATE", "{\"id\":\"900\",\"guild_id\":\"100\",\"type\":11,\"name\":\"drift\",\"parent_id\":\"201\"}", 1), 0)
+        a.enter(900)
+        let asked = ""
+        for w in a.wishes { if w is .Say(t) { if t.contains("thread_member_lists") { asked = t.clone() } } }
+        assert asked.contains("\"channels\":{\"201\":") && asked.contains("\"thread_member_lists\":[\"900\"]")
+        // Whoever wrote there is shown until the answer comes, and it need not come.
+        a.store.fill(900, .Latest, [Message { id: 6100, channel: 900, guild: 100, author: User { id: 7, name: "early" }, text: "hello" }], 50)
+        a.arrange()
+        assert a.seated() == [.Head { role: 1, count: 1 }, .One { user: 7 }]
+        let whole = "{\"guild_id\":\"100\",\"thread_id\":\"900\",\"members\":[{\"user_id\":\"3\",\"presence\":{\"status\":\"online\"},\"member\":{\"user\":{\"id\":\"3\",\"username\":\"bo\"},\"roles\":[]}},{\"user\":{\"id\":\"4\",\"username\":\"cy\"},\"roles\":[]}]}"
+        a.hear(.Event(ev("THREAD_MEMBER_LIST_UPDATE", whole, 1)))
+        a.arrange()
+        assert a.seated() == [.Head { role: 0, count: 1 }, .One { user: 3 }, .Head { role: 1, count: 1 }, .One { user: 4 }]
+        a.hear(.Event(ev("THREAD_MEMBERS_UPDATE", "{\"guild_id\":\"100\",\"id\":\"900\",\"added_members\":[{\"user_id\":\"1\",\"member\":{\"user\":{\"id\":\"1\",\"username\":\"me\"},\"roles\":[]}}],\"removed_member_ids\":[\"3\",\"4\"]}", 1)))
+        a.arrange()
+        assert a.seated() == [.Head { role: 0, count: 1 }, .One { user: 1 }]
+        assert (a.store.channels.get_cloned(900) ?? Channel { id: 0 }).joined
+        // Back in the channel the server's list is there again.
+        a.enter(201)
+        assert a.thread() == 0 && a.seated() == a.store.roll.seats
+    }
+}
+
+priv fn thread_json(id: u64, more: str) -> str { "{\"id\":\"$id\",\"guild_id\":\"100\",\"type\":11,\"name\":\"t$id\",\"parent_id\":\"201\",\"last_message_id\":\"$id\"$more}" }
+priv fn listed_there(s: Store, open: u64) -> bool { s.lines(100, [], open).contains(.Item { id: 9100, deep: true }) }
+priv fn put_away(from: u64) -> str { std.text.join([thread_json(from + i, ",\"message_count\":2,\"thread_metadata\":{\"archived\":true}") for i in 0..25], ",") }
+priv fn posts_from(from: u64, n: u64, old: bool) -> Vec<Channel> { [Channel { id: from + i, guild: 100, kind: .Thread, parent: 250, archived: old } for i in 0..n] }
+priv fn asked_last(a: App) -> str { let out = ""; for w in a.wishes { if w is .Ask(j) { out = j.path.clone() } }; out }
+
+test "only threads the user is in stand among the channels and make a server unread" {
+    let s = ready()
+    let _ = s.apply(ev("THREAD_CREATE", thread_json(9100, ""), 1), 0)
+    s.reads.insert(9100, Read { last: 9000 })
+    assert !listed_there(s, 201) && listed_there(s, 9100)
+    assert !s.follows(9100)
+    let _ = s.apply(ev("THREAD_MEMBER_UPDATE", "{\"id\":\"9100\"}", 1), 0)
+    assert listed_there(s, 201) && s.guild_news(100).0
+    // A new name does not take them out of it.
+    let _ = s.apply(ev("THREAD_UPDATE", thread_json(9100, ""), 1), 0)
+    assert s.follows(9100)
+    let _ = s.apply(ev("THREAD_LIST_SYNC", "{\"guild_id\":\"100\",\"threads\":[${thread_json(9200, "")},${thread_json(9300, "")}],\"members\":[{\"id\":\"9300\"}]}", 1), 0)
+    assert !s.follows(9200) && s.follows(9300)
+}
+
+test "a thread out of the list can be opened, and the list goes on and is searched by Discord" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        a.open_shelf(.Threads { channel: 201, old: true })
+        assert asked_last(a).contains("archived=true") && asked_last(a).ends_with("offset=0")
+        for from in [9000u64, 9100] {
+            let doc = std.json.Doc.parse("{\"threads\":[${put_away(from)}]}") catch { _ => return }
+            let people: Vec<User> = []
+            let slips = slips_of(.Threads { channel: 201, old: true }, doc.root(), mut people)
+            let turn = a.shelf.turn
+            a.stocked(turn, .Threads { channel: 201, old: true }, slips, people)
+            a.shelf_on()
+        }
+        assert a.shelf.rows.len() == 50 && asked_last(a).ends_with("offset=50")
+        a.take_slip(30)
+        assert a.thread() == 9105
+        a.open_shelf(.Threads { channel: 201, old: false })
+        a.seek_shelf("tank & plate")
+        a.ask_stock()
+        assert asked_last(a).contains("name=tank%20%26%20plate") && !asked_last(a).contains("archived") && asked_last(a).ends_with("offset=0")
+    }
+}
+
+test "a new thread opens with its first message, and a refusal leaves the form as it was" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        a.open_form(.Thread { channel: 201, message: 0 })
+        a.form.entries[0].text = "Spring tanks"
+        for e in mut a.form.entries { if e.key == "first" { e.edit = Edit.of("Which one?") } }
+        a.submit()
+        let turn = a.form.turn
+        assert a.over is .Form && a.form.busy
+        a.hear(.Reply(.Failed { tag: .Form { turn }, status: 403, why: "No" }))
+        assert a.over is .Form && a.form.wrong == "No" && a.form.text("first") == "Which one?"
+        a.submit()
+        a.hear(.Reply(.Formed { turn: a.form.turn, what: Formed { id: 9500 } }))
+        assert a.open == 201
+        a.hear(.Event(ev("THREAD_CREATE", thread_json(9500, ",\"member\":{}"), 1)))
+        // Where the user may not write, the words stay in the box.
+        assert a.open == 9500 && !a.store.can_send(9500) && a.edit.text == "Which one?"
+        let me = a.store.me.id
+        let _ = a.store.guilds.modify(100) { mut g => g.owner = me }
+        a.opening = .Some((9500, "Which one?"))
+        a.expect_room = 9500
+        a.go_expected()
+        assert a.edit.text == ""
+        let sent = ""
+        for w in a.wishes { if w is .Mail(j) { if j.path == "/channels/9500/messages" { sent = j.body.clone() } } }
+        assert sent.contains("Which one?")
+    }
+}
+
+test "what is sent before the page is here leaves it at its end" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        a.w = 900.0
+        a.h = 500.0
+        let _ = a.store.apply(ev("THREAD_CREATE", thread_json(9600, ""), 1), 0)
+        let me = a.store.me.id
+        let _ = a.store.guilds.modify(100) { mut g => g.owner = me }
+        a.enter(9600)
+        a.edit = Edit.of("quick")
+        a.send()
+        a.arrange()
+        a.hear(.Reply(.Page { channel: 9600, page: .Latest, asked: 50, messages: [Message { id: 9601 + i, channel: 9600, guild: 100, author: User { id: 2 + i % 2, name: "u" }, text: "line $i" } for i in 0..40] }))
+        a.arrange()
+        assert a.at_bottom()
+    }
+}
+
+test "a forum goes on with its older posts" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        let _ = a.store.apply(ev("CHANNEL_CREATE", "{\"id\":\"250\",\"guild_id\":\"100\",\"type\":15,\"name\":\"help\"}", 1), 0)
+        a.enter(250)
+        assert a.reach.busy && asked_last(a).contains("archived=false")
+        a.hear(.Reply(.Threads { channel: 250, from: 0, old: false, threads: posts_from(9000, 25, false), firsts: [] }))
+        a.load_posts()
+        assert asked_last(a).ends_with("offset=25")
+        a.hear(.Reply(.Threads { channel: 250, from: 25, old: false, threads: posts_from(9100, 3, false), firsts: [] }))
+        a.load_posts()
+        assert asked_last(a).contains("archived=true") && a.posts.len() == 28
+        a.hear(.Reply(.Threads { channel: 250, from: 0, old: true, threads: posts_from(9200, 2, true), firsts: [] }))
+        assert a.posts.len() == 30 && a.posts[29].old && a.reach.done
+        // An answer that comes late for a page that is here already changes nothing.
+        a.hear(.Reply(.Threads { channel: 250, from: 0, old: false, threads: posts_from(9400, 5, false), firsts: [] }))
+        assert a.posts.len() == 30
+    }
+}
+
+test "posts stand beside each other in the order they were written in last" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        let _ = a.store.apply(ev("CHANNEL_CREATE", "{\"id\":\"250\",\"guild_id\":\"100\",\"type\":15,\"name\":\"help\"}", 1), 0)
+        a.w = 1920.0
+        a.h = 1400.0
+        a.enter(250)
+        let all = posts_from(9000, 5, false)
+        all[1].last = 9900
+        all[3].pinned = true
+        a.hear(.Reply(.Threads { channel: 250, from: 0, old: false, threads: all, firsts: [Message { id: 9000, channel: 9000, files: [File { name: "SPOILER_a.png", mime: "image/png", url: "https://x/a", w: 9, h: 9 }, File { name: "b.png", mime: "image/png", url: "https://x/b", w: 9, h: 9 }] }] }))
+        assert [p.channel for p in a.posts] == [9003, 9001, 9004, 9002, 9000]
+        assert a.posts[4].still is .Some(p) && p.name == "b.png"
+        a.hear(.Reply(.Threads { channel: 250, from: 0, old: true, threads: posts_from(9200, 2, true), firsts: [] }))
+        let (n, w) = a.post_cols()
+        let (at, older, end) = a.posts_laid()
+        assert n == 3 && at[1].1 == at[0].1 && at[2].0 + w == a.main_w() - 16.0 && at[3] == (16.0, at[0].1 + TILE_H)
+        // The older ones begin on a line of their own.
+        assert older == .Some(at[3].1 + TILE_H) && at[5].0 == 16.0 && at[5].1 > at[4].1 + TILE_H && end == at[6].1 + TILE_H
+        a.w = 1100.0
+        assert a.post_cols().0 == 1 && a.posts_laid().0[1] == (16.0, 16.0 + POST_H)
+    }
+}
+
 test "a member list that got shorter ends where it ends" {
     let s = ready()
     let _ = s.apply(list_of("100", sync_op(0, 99, [2, 3, 4])), 0)

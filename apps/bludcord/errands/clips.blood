@@ -54,7 +54,7 @@ pub fn App.run_clips(mut a: App) {
     let seen = a.looking()
     if a.signed && !(a.helper is .Missing) {
         // Nothing moves behind what is looked at, nor in a window that is not.
-        let held = !a.focused || seen is .Some(_) || a.over is .Film
+        let held = !a.focused || seen is .Some(_) || a.over is .Film | .Wide
         if seen is .Some(look) {
             let k = look.0[look.1].clone()
             let film = a.film_in_view(k)

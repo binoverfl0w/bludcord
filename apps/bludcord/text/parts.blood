@@ -339,7 +339,7 @@ pub fn lay_voice(mut out: Sheet, mut c: Widths, f: File, at: u64, left: f32, rig
     let y = from + 5.0
     out.plates.push(Plate { x: left, y, w, h: 52.0, radius: 26.0, fill: .Card })
     out.plates.push(Plate { x: left + 8.0, y: y + 8.0, w: 36.0, h: 36.0, radius: 18.0, fill: .Tag })
-    out.pics.push(Shown { x: left + 17.0, y: y + 17.0, w: 18.0, h: 18.0, what: .Icon(.Play), ink: .OnFill })
+    out.pics.push(Shown { x: left + 17.0, y: y + 17.0, w: 18.0, h: 18.0, what: .Icon(.Play), ink: .OnTag })
     let time = length_of(f.ms)
     let tw = c.of(time, 12.0, ui.FACE_MEDIUM)
     out.words.push(Word { x: left + w - tw - 18.0, y, w: tw, h: 52.0, text: time, size: 12.0, face: ui.FACE_MEDIUM, ink: .Dim })

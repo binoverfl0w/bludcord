@@ -24,7 +24,7 @@ pub fn App.tools_at(a: App) -> Option<ui.Rect> {
         let y = r.y
         if a.laid.get_view(m.id) is .Some(k) { y += if k.top.day != "" { 36.0 } else if k.top.fresh { 18.0 } else { 0.0 } }
         let w = a.tool_count(m).to_f32() * 32.0 + 6.0
-        if a.office() { if a.laid.get_view(m.id) is .Some(k) { for p in k.sheet.plates { if p.fill is .Said | .Mine { return .Some(ui.Rect.new(std.num.max(std.num.min(std.num.max(p.x + p.w, p.x + w + 60.0), a.log_w - 20.0) - w, 20.0), std.num.max(r.y + p.y - 24.0, 4.0), w, 36.0)) } } } }
+        if a.bubbles() { if a.laid.get_view(m.id) is .Some(k) { for p in k.sheet.plates { if p.fill is .Said | .Mine { return .Some(ui.Rect.new(std.num.max(std.num.min(std.num.max(p.x + p.w, p.x + w + 60.0), a.log_w - 20.0) - w, 20.0), std.num.max(r.y + p.y - 24.0, 4.0), w, 36.0)) } } } }
         return .Some(ui.Rect.new(a.log_w - w - 20.0, std.num.max(y - 15.0, 4.0), w, 36.0))
     }
     .None
@@ -121,6 +121,30 @@ pub fn App.pull_bar(mut a: App, pane: Pane, what: Pull, y: f32, h: f32) {
     }
 }
 
+/// What a notch of the wheel left a list to go, down is positive.
+@derive(Copy, Eq, Show)
+pub struct Coast { pub pane: Pane = .Side, pub left: f32 = 0.0, pub at: f32 = 0.0 }
+
+/// Turns a list with the wheel: a finger moves it at once, a notch lets it glide there.
+pub fn App.turn_by(mut a: App, pane: Pane, by: f32, at_once: bool) {
+    let left = if a.coast.pane == pane { a.coast.left } else { 0.0 }
+    a.coast = Coast {}
+    if at_once || a.prefs.calm || pane is .Log { a.slide_by(pane, by); return }
+    a.coast = Coast { pane, left: if left * by < 0.0 { by } else { left + by }, at: a.slides[pane.ix()] }
+}
+
+/// This frame's part of it. Ends where the list does, and when something else has moved the list meanwhile.
+pub fn App.coast_on(mut a: App) {
+    let c = a.coast
+    if c.left == 0.0 { return }
+    let i = c.pane.ix()
+    if (a.slides[i] - c.at).abs() > 0.5 { a.coast = Coast {}; return }
+    let part = if c.left.abs() < 1.0 { c.left } else { c.left * 0.28 }
+    a.slide_by(c.pane, part)
+    let gone = a.slides[i] - c.at
+    a.coast = if (gone - part).abs() > 0.01 || c.left == part { Coast {} } else { Coast { left: c.left - part, at: a.slides[i], ..c } }
+}
+
 /// Scrolls a list, down is positive.
 pub fn App.slide_by(mut a: App, pane: Pane, by: f32) {
     let i = pane.ix()
@@ -132,6 +156,8 @@ pub fn App.slide_by(mut a: App, pane: Pane, by: f32) {
         return
     }
     a.slides[i] = std.num.min(std.num.max(a.slides[i] + by, 0.0), a.slide_most[i])
+    if pane is .Forum && a.slides[i] + 300.0 > a.slide_most[i] { a.load_posts() }
+    if pane is .Shelf && a.slides[i] + 200.0 > a.slide_most[i] { a.shelf_on() }
     if pane is .Side2 { a.chain.stick = a.slides[i] >= a.slide_most[i] - 2.0 }
     if pane is .Side2 && a.panel_now() is .People { a.reach_people() }
     if pane is .Side2 && a.panel_now() is .Find && a.slides[i] + 200.0 > a.slide_most[i] { a.search_on() }
@@ -258,7 +284,7 @@ pub fn App.find_key(mut a: App, by: i64) {
 pub fn draw_find_hints(a: App, s: Skin, mut v: ui.View<Msg>, y: f32, w: f32) {
     let n = a.find_hints.len()
     if n == 0 { return }
-    put(mut v, "finds", 0, 12.0, y, w, n.to_f32() * 34.0 + 10.0, ui.Style { radius: 12.0, bg: .Some(s.card), border_w: 1.0, border: .Some(s.raise), shadow_blur: 22.0, shadow_dy: 6.0, shadow_alpha: 0.3 }) { mut v =>
+    put(mut v, "finds", 0, 12.0, y, w, n.to_f32() * 34.0 + 10.0, s.afloat(.List)) { mut v =>
         let key = std.text.lower(find_word(a.find))
         for i in 0..n {
             let k = a.find_hints[i].clone()

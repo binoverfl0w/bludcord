@@ -1,0 +1,166 @@
+/// The look bludcord starts in, made to be easy on the eyes: one thin line runs through the talk, every voice hangs on it
+/// as a drop, and what is meant for the user is said in a warmer tone. It takes after Clear where nothing is said here.
+namespace bludcord
+
+/// Its place in `LOOKS`.
+pub const VEIN: u8 = 3
+
+/// The files of its faces, in fonts/vein.
+pub const VEIN_FACES: [(u8, str); 6] = [(37, "vein/regular"), (38, "vein/medium"), (39, "vein/semibold"), (58, "vein/bold"), (59, "vein/italic"), (60, "vein/bolditalic")]
+
+pub const VEIN_BODY: f32 = 15.5
+
+pub fn vein_face(face: u8) -> u8 {
+    match face { 0 | ui.FACE_LIGHT => 37, 1 => 38, 2 => 39, 3 | FACE_TALL => 58, FACE_ITALIC => 59, FACE_BOLD_ITALIC => 60, _ => clear_face(face) }
+}
+
+pub fn is_vein(look: u8) -> bool { look_in(look) == VEIN }
+
+// ---- the shape of a drop ----
+
+/// How round the upper left corner is, where a drop has its tip.
+const TIP: f32 = 4.0
+/// Corners rounder than this belong to something large enough to have one.
+const TIPPED: f32 = 6.0
+
+/// The corners of something `w` by `h` that is round but for its tip.
+pub fn drop_corners(radius: f32, w: f32, h: f32) -> ui.CornerRadii {
+    let r = std.num.min(radius, std.num.min(w, h) * 0.5)
+    ui.CornerRadii.new(std.num.min(TIP, r), r, r, r)
+}
+
+/// A style with a tip, unless it is too small for one or says itself what its corners are.
+pub fn tipped(st: ui.Style, w: f32, h: f32) -> ui.Style {
+    if st.radius < TIPPED || st.radii is .Some(_) || !(st.corners is .Rounded) { return ui.Style { squircle: false, ..st } }
+    ui.Style { squircle: false, radii: .Some(drop_corners(st.radius, w, h)), ..st }
+}
+
+/// Whether a plate is a card with round corners, and not a circle or a bar with round ends.
+pub fn is_card(radius: f32, w: f32, h: f32) -> bool { radius >= TIPPED && radius < std.num.min(w, h) * 0.5 - 0.5 }
+
+/// A plate with a tip.
+pub fn leaf(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: ui.Color) {
+    put(mut v, "leaf", spot_key(x, y), x, y, w, h, ui.Style { radii: .Some(drop_corners(radius, w, h)), bg: .Some(fill), blocks_input: false }) { mut _ => }
+}
+
+/// What stands out by `by` on every side behind a face `size` across, its tip too.
+pub fn drop_rim(mut v: ui.View<Msg>, x: f32, y: f32, size: f32, by: f32, fill: ui.Color) {
+    let r = size * 0.5 + by
+    put(mut v, "rim", 0, x - by, y - by, r * 2.0, r * 2.0, ui.Style { radii: .Some(ui.CornerRadii.new(TIP + by, r, r, r)), bg: .Some(fill), blocks_input: false }) { mut _ => }
+}
+
+/// A small drop, for a channel with something new.
+pub fn bead(mut v: ui.View<Msg>, key: str, x: f32, y: f32, r: f32, ink: ui.Color) {
+    let hold = v.open_stack_at(key, 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x - r, top: y - r * 1.8 } })
+    v.canvas_static("i", ui.Size { w: r * 2.0, h: r * 3.0 }) { mut c =>
+        for i in 0..11 {
+            let f = i.to_f32() / 10.0
+            dot(mut c, r, r * 1.9 - r * 1.7 * f, r * std.num.max(1.0 - f * 0.55 - f * f * 0.41, 0.06), ink)
+        }
+    }
+    v.end(move hold)
+}
+
+// ---- colours ----
+
+/// The line itself, which has little of the blood in it.
+pub fn Skin.vessel(s: Skin) -> ui.Color { mix(s.ground, s.love, 0.3) }
+
+pub fn vein_fill(s: Skin, f: Fill) -> ui.Color {
+    // Where the sides are as dark as the page, what lies deeper could not be seen.
+    match f { .Code | .Card => if contrast(s.back, s.ground) < 1.02 { s.card } else { s.back }, .Chip => s.raise, .Said => s.fade(s.love, 0.135), .Mention => ui.Color.clear(), _ => clear_fill(s, f) }
+}
+
+/// What a tint leaves of the ground it is laid on.
+pub fn laid_on(under: ui.Color, tint: ui.Color) -> ui.Color {
+    ui.Color { r: std.f32.lerp(under.r, tint.r, tint.a), g: std.f32.lerp(under.g, tint.g, tint.a), b: std.f32.lerp(under.b, tint.b, tint.a), a: 1.0 }
+}
+
+/// What the list beside the messages stands on: the people outside of the page, all else on it.
+pub fn Skin.beside(s: Skin, people: bool) -> ui.Color { if !s.vein { mix(s.ground, s.back, 0.45) } else if people { s.back } else { s.ground } }
+
+// ---- parts of the page ----
+
+/// Behind the chosen one of a list.
+pub fn chosen_one(mut v: ui.View<Msg>, s: Skin, x: f32, y: f32, w: f32, h: f32, seed: u64) {
+    if !s.vein { stamped(mut v, x, y, w, h, s.here(), seed); return }
+    let from = s.fade(s.love, 0.25)
+    put(mut v, "here", 0, x, y, w, h, ui.Style { radii: .Some(drop_corners(h * 0.5, w, h)), gradient: .Some(ui.Gradient { from, to: fade(from, 0.0) }), blocks_input: false }) { mut _ => }
+}
+
+/// Which message of a log is the last to have a face or a sign of its own, counted from 1; 0 for none.
+priv fn last_hung(a: App, l: Log) -> u64 {
+    let i = l.msgs.len()
+    while i > 0 {
+        if !l.msgs[i - 1].is_talk() { return i }
+        if a.laid.get_view(l.msgs[i - 1].id) is .Some(k) { if k.top.first { return i } }
+        i -= 1
+    }
+    0
+}
+
+/// How far down the line through the talk goes: to the last one who hangs on it. Further it would seem to lead to more.
+pub fn App.vein_end(a: App, l: Log) -> f32 {
+    if a.rows.len() == 0 { return 0.0 }
+    // What is newer is still to be fetched.
+    if !(l.tail || a.cold) { return a.log_h }
+    let last = last_hung(a, l)
+    if last < a.rows[0].ix { return 0.0 }
+    for r in a.rows { if r.ix == last && last > 0 {
+        let m = l.msgs[last - 1].clone()
+        let top = if a.laid.get_view(m.id) is .Some(k) { k.top.clone() } else { Top {} }
+        return std.num.min(r.y + a.sizes().avatar_top(m, top), a.log_h)
+    } }
+    a.log_h
+}
+
+/// The line through the talk, from the first message to the last. It reddens towards the newest.
+pub fn draw_vein(a: App, s: Skin, mut v: ui.View<Msg>, l: Log) {
+    if a.rows.len() == 0 { return }
+    let top = if a.rows[0].ix > 0 { 0.0 } else { std.num.max(a.rows[0].y + if l.top { a.rows[0].h } else { 0.0 }, 0.0) }
+    let end = a.vein_end(l)
+    let long = end - top
+    if long <= 0.0 { return }
+    let x = a.sizes().spine(a.cast) - 1.0
+    let turn = std.num.min(long, 200.0)
+    plate(mut v, x, top, 2.0, long - turn, 0.0, s.vessel())
+    put(mut v, "vein", 0, x, end - turn, 2.0, turn, ui.Style { gradient: .Some(ui.Gradient { from: s.vessel(), to: if a.at_bottom() { s.love } else { s.vessel() }, vertical: true }), blocks_input: false }) { mut _ => }
+}
+
+/// How far the page's upper corners are round.
+const PAGE_R: f32 = 28.0
+
+/// The page, which ends where the list of people begins.
+pub fn draw_page(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let wide = w - a.people_w()
+    put(mut v, "page", 0, 0.0, 0.0, wide, h, ui.Style { radii: .Some(ui.CornerRadii.new(PAGE_R, PAGE_R, 0.0, 0.0)), bg: .Some(s.ground), blocks_input: false }) { mut _ => }
+}
+
+/// How much of the window the list of people takes from the page.
+pub fn App.people_w(a: App) -> f32 { if a.prefs.look == VEIN && a.open != 0 && a.store.ready && a.panel_now() is .People { a.panel_w() } else { 0.0 } }
+
+test "a drop has its tip up on the left, and what is small has none" {
+    let c = drop_corners(20.0, 60.0, 30.0)
+    assert c.tl == TIP && c.tr == 15.0 && c.br == 15.0 && c.bl == 15.0
+    assert tipped(ui.Style { radius: 12.0 }, 50.0, 50.0).radii is .Some(_)
+    assert tipped(ui.Style { radius: 3.0 }, 50.0, 50.0).radii is .None && tipped(ui.Style { radius: 12.0, corners: .Capsule }, 50.0, 50.0).radii is .None
+    assert is_card(10.0, 100.0, 40.0) && !is_card(10.0, 20.0, 20.0) && !is_card(4.0, 100.0, 40.0)
+}
+
+test "the line ends at the last one who hangs on it" {
+    let who = User { id: 7, name: "someone" }
+    let l = Log { tail: true, msgs: [Message { id: 1, author: who.clone() }, Message { id: 2, author: who.clone() }, Message { id: 3, author: who.clone() }] }
+    let a = App { log_h: 600.0, rows: [Seen { ix: 1, y: 100.0, h: 60.0 }, Seen { ix: 2, y: 160.0, h: 60.0 }, Seen { ix: 3, y: 220.0, h: 30.0 }] }
+    for (id, first) in [(1u64, true), (2, true), (3, false)] { a.laid.insert(id, Laid { sheet: Sheet {}, rev: 0, epoch: 0, width: 0.0, top: Top { first } }) }
+    // The third goes on from the second.
+    assert a.vein_end(l) == 160.0 + a.sizes().avatar_top(l.msgs[1], Top {})
+    // Only what goes on is in sight: nothing hangs below.
+    a.rows = [Seen { ix: 3, y: 0.0, h: 30.0 }]
+    assert a.vein_end(l) == 0.0
+    // Scrolled up, or with newer ones still to come, it leads on.
+    a.rows = [Seen { ix: 1, y: 500.0, h: 100.0 }]
+    assert a.vein_end(l) == 600.0
+    a.rows = [Seen { ix: 3, y: 0.0, h: 30.0 }]
+    l.tail = false
+    assert a.vein_end(l) == 600.0
+}

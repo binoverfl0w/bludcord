@@ -89,7 +89,7 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
     let out = Sheet {}
     let y: f32 = 0.0
     if top.day != "" || top.fresh {
-        divider(mut out, mut c, g.z, width, g.z.gutter(g.cast), top)
+        divider(mut out, mut c, g, width, g.z.gutter(g.cast), top)
         y = if top.day != "" { 36.0 } else { 18.0 }
     }
     let z = g.z
@@ -115,12 +115,22 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
         right = std.num.min(right, left + (right - left) * 0.86) - BUBBLE_X
         if m.reply is .Some(q) { y = said_to(s, g, mut c, m, q, mut out, y, left, right) }
     } else if top.first && g.cast > 0.0 { deep = cast(s, g, mut c, m, mut out, y) } else if top.first { header(s, g, mut c, m, mut out, y, right); y += z.name.line }
+    // What is meant for the user is said in a bubble there.
+    let hug = g.vein && !said && s.to_me(m)
+    if hug {
+        b = Bubble { y: y + 3.0, x: left - 2.0, words: out.words.len(), pics: out.pics.len(), plates: out.plates.len(), spots: out.spots.len() }
+        y = b.y + BUBBLE_Y
+        left += BUBBLE_X - 2.0
+        right -= BUBBLE_X
+    }
     let body = m.text.clone()
     // Built of parts, which say it all.
     let built = (m.flags & FLAG_PARTS) != 0 && m.parts.len() > 0
     if built { body = "" }
     // A link that is nothing but its picture is shown as the picture.
     if m.embeds.len() == 1 && (m.embeds[0].kind == "image" || m.embeds[0].kind == "gifv") && std.text.trim(m.text) == m.embeds[0].url { body = "" }
+    // So is that of a GIF under the words it was sent with.
+    for e in m.embeds { if e.kind == "gifv" && e.url != "" && std.text.trim(body).ends_with("\n${e.url}") { let t = std.text.trim(body); body = std.text.trim(part(t, 0, t.len() - e.url.len())) } }
     if m.forwarded {
         out.pics.push(Shown { x: left, y: y + 3.0, w: 14.0, h: 14.0, what: .Icon(.Join), ink: .Faint })
         out.words.push(Word { x: left + 19.0, y: y + 1.0, w: 120.0, h: 18.0, text: "Forwarded", size: 12.0, face: FACE_ITALIC, ink: .Faint })
@@ -185,7 +195,12 @@ pub fn lay_message(s: Store, g: Scene, mut c: Widths, m: Message, width: f32, to
     }
     if said {
         left -= BUBBLE_X
-        y = b.close(mut out, y + BUBBLE_Y, m)
+        y = b.close(mut out, y + BUBBLE_Y, m, 6.0)
+    }
+    if hug {
+        left -= BUBBLE_X - 2.0
+        right += BUBBLE_X
+        y = b.close(mut out, y + BUBBLE_Y, m, 18.0) + 1.0
     }
     if m.reacts.len() > 0 { y = if said { lay_reacts(mut out, mut c, g, m, left + 8.0, right, y - 9.0) - 1.0 } else { lay_reacts(mut out, mut c, g, m, left, right, y) } }
     if (m.flags & FLAG_ONLY_ME) != 0 {
@@ -275,7 +290,8 @@ priv fn Sizes.avatar_below(z: Sizes, line: bool, top: Top) -> f32 {
     (if top.day != "" { 36.0 } else if top.fresh { 18.0 } else { 0.0 }) + z.seat_y + if line { 22.0 } else { 0.0 }
 }
 
-priv fn divider(mut out: Sheet, mut c: Widths, z: Sizes, width: f32, left: f32, top: Top) needs { Meter } {
+priv fn divider(mut out: Sheet, mut c: Widths, g: Scene, width: f32, left: f32, top: Top) needs { Meter } {
+    let z = g.z
     let fill: Fill = if top.fresh { .New } else { .Line }
     let y = if top.day != "" { 20.0 } else { 9.0 }
     let x = z.seat_x
@@ -292,11 +308,13 @@ priv fn divider(mut out: Sheet, mut c: Widths, z: Sizes, width: f32, left: f32, 
         }
         return
     }
+    if g.vein { hang(mut out, mut c, left, y, z.spine(g.cast), top); return }
     if top.day != "" {
-        let day = std.text.upper(top.day)
-        let w = c.of(day, 17.0, FACE_TALL)
+        let day = if g.clear { top.day.clone() } else { std.text.upper(top.day) }
+        let ds: f32 = if g.clear { 12.5 } else { 17.0 }
+        let w = c.of(day, ds, FACE_TALL)
         out.plates.push(Plate { x, y, w: left - x - 10.0, h: 1.0, fill })
-        out.words.push(Word { x: left, y: y - 12.0, w, h: 24.0, text: day, size: 17.0, face: FACE_TALL, ink: if top.fresh { .Bad } else { .Dim } })
+        out.words.push(Word { x: left, y: y - 12.0, w, h: 24.0, text: day, size: ds, face: FACE_TALL, ink: if top.fresh { .Bad } else { .Dim } })
         x = left + w + 10.0
     }
     let end = if top.fresh { right - 44.0 } else { right }
@@ -305,6 +323,15 @@ priv fn divider(mut out: Sheet, mut c: Widths, z: Sizes, width: f32, left: f32, 
         out.plates.push(Plate { x: end, y: y - 8.0, w: 44.0, h: 17.0, fill: .Stamp })
         out.words.push(Word { x: end + (44.0 - c.of("NEW", 10.0, ui.FACE_BOLD)) * 0.5, y: y - 8.0, w: 40.0, h: 17.0, text: "NEW", size: 10.0, face: ui.FACE_BOLD, ink: .OnFill })
     }
+}
+
+/// A day, or where what is new begins, as a drop of its own on the line.
+priv fn hang(mut out: Sheet, mut c: Widths, left: f32, y: f32, at: f32, top: Top) needs { Meter } {
+    out.plates.push(Plate { x: at - 9.0, y: y - 9.0, w: 18.0, h: 18.0, radius: 9.0, fill: .Gap })
+    out.plates.push(Plate { x: at - 5.0, y: y - 5.0, w: 10.0, h: 10.0, radius: 5.0, fill: if top.fresh { .New } else { .Vessel } })
+    let x = left
+    if top.day != "" { let w = c.of(top.day, 13.0, 0); out.words.push(Word { x, y: y - 10.0, w, h: 20.0, text: top.day.clone(), size: 13.0, ink: .Faint }); x += w + 12.0 }
+    if top.fresh { out.words.push(Word { x, y: y - 10.0, w: c.of("New", 13.0, ui.FACE_SEMIBOLD), h: 20.0, text: "New", size: 13.0, face: ui.FACE_SEMIBOLD, ink: .Bad }) }
 }
 
 priv fn writer(s: Store, m: Message) -> (str, Ink) {
@@ -336,7 +363,7 @@ priv fn worn(s: Store, m: Message) -> ServerTag {
 
 /// A tag in a message, `w` wide.
 priv fn pin_tag(s: Store, g: Scene, mut out: Sheet, tag: ServerTag, letters: str, user: u64, x: f32, y: f32, w: f32) {
-    out.plates.push(Plate { x, y, w, h: TAG_H, fill: .Bit })
+    out.plates.push(Plate { x, y, w, h: TAG_H, radius: 4.0, fill: .Bit })
     if tag_pic(tag, g) is .Some(p) { out.pics.push(Shown { x: x + 4.0, y: y + 2.0, w: TAG_ART, h: TAG_ART, what: .Pic(p.clone()) }) }
     out.words.push(Word { x: x + tag.inset(), y, w: w - tag.inset() - 5.0, h: TAG_H, text: letters.clone(), size: TAG_TEXT, face: ui.FACE_BOLD, ink: .Dim })
     let home = if s.guilds.get_view(tag.guild) is .Some(k) { k.name.clone() } else { "" }
@@ -354,7 +381,7 @@ priv fn hour_of(m: Message, g: Scene) -> str { if m.delivery is .Sending { "send
 pub fn cast_need(s: Store, g: Scene, mut c: Widths, m: Message) -> f32 needs { Meter } {
     if !m.is_talk() { return 0.0 }
     let tag = worn(s, m)
-    let most = std.num.max(c.of(writer(s, m).0, CAST_NAME, ui.FACE_BOLD), c.of(hour_of(m, g), 11.0, 0))
+    let most = std.num.max(c.of(writer(s, m).0, g.at(CAST_NAME), ui.FACE_BOLD), c.of(hour_of(m, g), g.at(11.0), 0))
     if tag.text != "" { most = std.num.max(most, tag.inset() + c.of(c.fit(tag.text, TAG_TEXT, ui.FACE_BOLD, 60.0), TAG_TEXT, ui.FACE_BOLD) + 5.0) }
     // In steps, so that it seldom has to grow.
     std.f32.ceil(most / 4.0) * 4.0
@@ -364,17 +391,17 @@ pub fn cast_need(s: Store, g: Scene, mut c: Widths, m: Message) -> f32 needs { M
 priv fn cast(s: Store, g: Scene, mut c: Widths, m: Message, mut out: Sheet, y: f32) -> f32 needs { Meter } {
     let (name, ink) = writer(s, m)
     let end = cast_end(g.cast)
-    let size = if c.of(name, CAST_NAME, ui.FACE_BOLD) > g.cast { CAST_LONG } else { CAST_NAME }
+    let size = if c.of(name, g.at(CAST_NAME), ui.FACE_BOLD) > g.cast { g.at(CAST_LONG) } else { g.at(CAST_NAME) }
     let shown = c.fit(name, size, ui.FACE_BOLD, g.cast)
     let w = c.of(shown, size, ui.FACE_BOLD)
-    out.words.push(Word { x: end - w, y, w, h: LINE, text: shown.clone(), size, face: ui.FACE_BOLD, ink })
-    if !m.webhook { out.spots.push(Spot { x: end - w, y, w, h: LINE, act: .Who { user: m.author.id }, touch: .Under, hint: if shown == name { "" } else { name } }) }
-    let low = y + 20.0
+    out.words.push(Word { x: end - w, y, w, h: g.at(LINE), text: shown.clone(), size, face: ui.FACE_BOLD, ink })
+    if !m.webhook { out.spots.push(Spot { x: end - w, y, w, h: g.at(LINE), act: .Who { user: m.author.id }, touch: .Under, hint: if shown == name { "" } else { name } }) }
+    let low = y + g.at(20.0)
     let x = end
     if m.author.bot || m.webhook {
         x -= BOT_W
         out.plates.push(Plate { x, y: low + 1.0, w: BOT_W, h: 14.0, fill: .Tag })
-        out.words.push(Word { x: x + (BOT_W - c.of("BOT", 9.5, ui.FACE_BOLD)) * 0.5, y: low + 1.0, w: 26.0, h: 14.0, text: "BOT", size: 9.5, face: ui.FACE_BOLD, ink: .OnFill })
+        out.words.push(Word { x: x + (BOT_W - c.of("BOT", 9.5, ui.FACE_BOLD)) * 0.5, y: low + 1.0, w: 26.0, h: 14.0, text: "BOT", size: 9.5, face: ui.FACE_BOLD, ink: .OnTag })
         x -= 6.0
     }
     let tag = worn(s, m)
@@ -386,10 +413,10 @@ priv fn cast(s: Store, g: Scene, mut c: Widths, m: Message, mut out: Sheet, y: f
     }
     if x < end { low += TAG_H }
     let hour = hour_of(m, g)
-    let hw = c.of(hour, 11.0, 0)
-    out.words.push(Word { x: end - hw, y: low, w: hw, h: 16.0, text: hour, size: 11.0, ink: .Faint })
+    let hw = c.of(hour, g.at(11.0), 0)
+    out.words.push(Word { x: end - hw, y: low, w: hw, h: g.at(16.0), text: hour, size: g.at(11.0), ink: .Faint })
     if m.pinned { out.pics.push(Shown { x: end - hw - 17.0, y: low + 2.0, w: 12.0, h: 12.0, what: .Icon(.Pin), ink: .Faint }) }
-    low + 15.0
+    low + g.at(15.0)
 }
 
 /// Who speaks, what they wear, and when, in one row.
@@ -408,19 +435,19 @@ priv fn header(s: Store, g: Scene, mut c: Widths, m: Message, mut out: Sheet, y:
     let left = z.gutter(0.0)
     let shown = c.fit(name, z.name.size, z.name.face, std.num.max(right - left - rest, 60.0))
     let w = c.of(shown, z.name.size, z.name.face)
-    let h = if z.theirs { z.name.line } else { 20.0 }
+    let h = if z.theirs { z.name.line } else { g.at(20.0) }
     out.words.push(Word { x: left, y, w, h, text: shown, size: z.name.size, face: z.name.face, ink })
     if !m.webhook { out.spots.push(Spot { x: left, y, w, h, act: .Who { user: m.author.id }, touch: .Under }) }
     let x = left + w + if z.theirs && bot { 4.0 } else { 8.0 }
-    if tw > 0.0 { pin_tag(s, g, mut out, tag, letters, m.author.id, x, y + 2.0, tw); x += tw + 7.0 }
+    if tw > 0.0 { pin_tag(s, g, mut out, tag, letters, m.author.id, x, y + h * 0.5 - 8.0, tw); x += tw + 7.0 }
     if bot {
-        let by = y + if z.theirs { 4.0 } else { 3.0 }
+        let by = y + if z.theirs { 4.0 } else { h * 0.5 - 7.0 }
         out.plates.push(Plate { x, y: by, w: bw, h: 15.0, radius: 4.0, fill: .Tag })
-        out.words.push(Word { x: x + (bw - c.of(word, size, face)) * 0.5, y: by, w: 26.0, h: 15.0, text: word, size, face, ink: .OnFill })
+        out.words.push(Word { x: x + (bw - c.of(word, size, face)) * 0.5, y: by, w: 26.0, h: 15.0, text: word, size, face, ink: .OnTag })
         x += bw + if z.theirs { 8.0 } else { 7.0 }
     }
     out.words.push(Word { x, y: y + 1.0, w: ww, h, text: when, size: z.stamp, face: z.stamp_face, ink: .When })
-    if m.pinned { out.pics.push(Shown { x: x + ww + 7.0, y: y + 4.0, w: 13.0, h: 13.0, what: .Icon(.Pin), ink: .Faint }) }
+    if m.pinned { out.pics.push(Shown { x: x + ww + 7.0, y: y + h * 0.5 - 6.0, w: 13.0, h: 13.0, what: .Icon(.Pin), ink: .Faint }) }
 }
 
 /// A text on one line, for quotes and lists: marks read away, mentions by name.
@@ -474,6 +501,7 @@ priv fn bend(mut out: Sheet, g: Scene, y: f32, left: f32, fill: Fill) {
         out.plates.push(Plate { x: x + 0.5, y: y + 8.5, w: 2.0, h: 2.0, radius: 1.0, fill })
         return
     }
+    if g.vein { out.plates.push(Plate { x, y: y + 9.0, w: left - x - 6.0, h: 2.0, radius: 1.0, fill: if fill is .New { .New } else { .Vessel } }); return }
     out.plates.push(Plate { x, y: y + 9.0, w: 1.0, h: 11.0, fill })
     out.plates.push(Plate { x, y: y + 9.0, w: left - x - 5.0, h: 1.0, fill })
     out.plates.push(Plate { x: left - 8.0, y: y + 7.0, w: 5.0, h: 5.0, fill })
@@ -492,10 +520,10 @@ priv fn reply_line(s: Store, g: Scene, mut c: Widths, m: Message, q: Quote, mut 
     let x = left
     if avatar_pic(q.author, 16.0, g) is .Some(p) { out.pics.push(Shown { x, y: y + 1.5, w: 16.0, h: 16.0, radius: 8.0, what: .Pic(p.clone()) }); x += 21.0 }
     // The user's own words, answered: a stamp says so.
-    if mine { label = "YOU"; x += 5.0 }
+    if mine { label = if g.clear { "You" } else { "YOU" }; x += 5.0 }
     let w = c.of(label, note, ui.FACE_BOLD)
-    if mine { out.plates.push(Plate { x: x - 5.0, y: y + 1.5, w: w + 10.0, h: 16.0, fill: .Stamp }) }
-    out.words.push(Word { x, y, w, h: 19.0, text: label, size: note, face: ui.FACE_BOLD, ink: if mine { .OnFill } else { ink } })
+    if mine { out.plates.push(Plate { x: x - 5.0, y: y + 1.5, w: w + 10.0, h: 16.0, radius: 5.0, fill: if g.clear { .Bit } else { .Stamp } }) }
+    out.words.push(Word { x, y, w, h: 19.0, text: label, size: note, face: ui.FACE_BOLD, ink: if mine { if g.clear { .Text } else { .OnFill } } else { ink } })
     if mine { x += 5.0 }
     let flat = flat_text(s, g.zone, m.guild, q.text)
     let text = c.fit(if flat == "" { "a picture or a file" } else { flat }, note, 0, right - x - w - 8.0)
@@ -522,16 +550,17 @@ priv fn system_message(s: Store, g: Scene, mut c: Widths, m: Message, move sheet
         46 => (Icon.Check, "had a poll end")
         _ => (Icon.Dot, if m.text != "" { m.text.clone() } else { "did something this program does not know" })
     }
-    out.pics.push(Shown { x: g.z.spine(g.cast) - 8.0, y: y + 2.0, w: 17.0, h: 17.0, what: .Icon(icon), ink: if m.kind == 2 { .Bad } else { .Good } })
-    let t = Setter.new(left, right, y, LINE)
-    t.text(mut c, name, Hand { size: 13.5, face: ui.FACE_BOLD, ink })
+    if g.vein { out.plates.push(Plate { x: g.z.spine(g.cast) - 13.0, y: y + g.at(LINE) * 0.5 - 13.0, w: 26.0, h: 26.0, radius: 13.0, fill: .Gap }) }
+    out.pics.push(Shown { x: g.z.spine(g.cast) - 8.0, y: y + g.at(LINE) * 0.5 - 8.5, w: 17.0, h: 17.0, what: .Icon(icon), ink: if m.kind == 2 { .Bad } else { .Good } })
+    let t = Setter.new(left, right, y, g.at(LINE))
+    t.text(mut c, name, Hand { size: g.at(13.5), face: ui.FACE_BOLD, ink })
     let w = t.x - left
-    t.text(mut c, " $text ", Hand { size: 13.5, ink: .Dim })
-    t.text(mut c, stamp_of(m.at, g.now, g.zone), Hand { size: 11.0, ink: .Faint })
+    t.text(mut c, " $text ", Hand { size: g.at(13.5), ink: .Dim })
+    t.text(mut c, stamp_of(m.at, g.now, g.zone), Hand { size: g.at(11.0), ink: .Faint })
     t.close(0.0)
     let end = t.y
     out.lay(t.sheet.clone(), 0.0, 0.0)
-    out.spots.push(Spot { x: left, y, w: std.num.min(w, right - left), h: LINE, act: .Who { user: m.author.id }, touch: .Under })
+    out.spots.push(Spot { x: left, y, w: std.num.min(w, right - left), h: g.at(LINE), act: .Who { user: m.author.id }, touch: .Under })
     if m.reacts.len() > 0 { end = lay_reacts(mut out, mut c, g, m, left, right, end) }
     out.h = end + 6.0
     out.own = out.h
@@ -899,8 +928,8 @@ priv fn lay_poll(mut out: Sheet, mut c: Widths, g: Scene, p: Poll, left: f32, ri
     let voted = false
     for a in p.answers { all += a.votes; if a.mine { voted = true } }
     let top = from + 5.0
-    let t = Setter.new(left + 15.0, right - 15.0, top + 12.0, 21.0)
-    t.text(mut c, p.ask, Hand { size: 15.0, face: ui.FACE_BOLD, body: true })
+    let t = Setter.new(left + 15.0, right - 15.0, top + 12.0, g.at(21.0))
+    t.text(mut c, p.ask, Hand { size: g.at(15.0), face: ui.FACE_BOLD, body: true })
     t.close(1.0)
     let y = t.y
     let card = Sheet {}
@@ -980,7 +1009,7 @@ priv fn said_from(s: Store, g: Scene, mut c: Widths, m: Message, mut out: Sheet,
             let x = left + w + 9.0
             if m.author.bot || m.webhook {
                 out.plates.push(Plate { x, y: y + 1.5, w: 28.0, h: 14.0, radius: 3.0, fill: .Tag })
-                out.words.push(Word { x: x + 14.0 - c.of("Bot", 9.5, ui.FACE_SEMIBOLD) * 0.5, y: y + 1.5, w: 26.0, h: 14.0, text: "Bot", size: 9.5, face: ui.FACE_SEMIBOLD, ink: .OnFill })
+                out.words.push(Word { x: x + 14.0 - c.of("Bot", 9.5, ui.FACE_SEMIBOLD) * 0.5, y: y + 1.5, w: 26.0, h: 14.0, text: "Bot", size: 9.5, face: ui.FACE_SEMIBOLD, ink: .OnTag })
                 x += 37.0
             }
             out.words.push(Word { x, y, w: ww, h: 17.0, text: when, size: 12.0, ink: .Faint })
@@ -1008,7 +1037,7 @@ priv fn said_to(s: Store, g: Scene, mut c: Widths, m: Message, q: Quote, mut out
 }
 
 /// Ends the bubble at `low`, as wide as what is in it, and puts it behind that. Emoji and stickers alone go without.
-priv fn Bubble.close(b: Bubble, mut out: Sheet, low: f32, m: Message) -> f32 {
+priv fn Bubble.close(b: Bubble, mut out: Sheet, low: f32, m: Message, radius: f32) -> f32 {
     let end: f32 = b.x
     let bare = m.reply is .None && m.embeds.len() == 0 && m.files.len() == 0 && m.poll is .None && m.parts.len() == 0
     for i in b.words..out.words.len() { let w = out.words[i].clone(); end = std.num.max(end, w.x + w.w); if w.size > 0.0 && w.text != "" { bare = false } }
@@ -1016,7 +1045,7 @@ priv fn Bubble.close(b: Bubble, mut out: Sheet, low: f32, m: Message) -> f32 {
     for i in b.plates..out.plates.len() { end = std.num.max(end, out.plates[i].x + out.plates[i].w) }
     for i in b.spots..out.spots.len() { let p = out.spots[i].clone(); end = std.num.max(end, p.x + p.w) }
     if bare { return low }
-    let _ = out.plates.insert(b.plates, Plate { x: b.x, y: b.y, w: end - b.x + BUBBLE_X, h: low - b.y, radius: 6.0, fill: if b.mine { .Mine } else { .Said } }) catch { _ => {} }
+    let _ = out.plates.insert(b.plates, Plate { x: b.x, y: b.y, w: end - b.x + BUBBLE_X, h: low - b.y, radius, fill: if b.mine { .Mine } else { .Said } }) catch { _ => {} }
     low
 }
 

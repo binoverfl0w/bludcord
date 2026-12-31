@@ -104,6 +104,7 @@ pub fn channel_of(n: std.json.DocNode, guild: u64, mut people: Vec<User>) -> Cha
     }
     jeach(n, "recipients") { u => let u = user_of(u); c.people.push(u.id); people.push(move u) }
     if c.people.len() == 0 { c.people = jids(n, "recipient_ids") }
+    c.pinned = c.kind is .Thread && (jnum(n, "flags") & 2) != 0
     if jget(n, "thread_metadata") is .Some(t) { c.archived = jbool(t, "archived"); c.locked = jbool(t, "locked") }
     c
 }

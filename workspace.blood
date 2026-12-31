@@ -1,3 +1,10 @@
 Workspace {
     members: ["apps/*", "pkg/**"]
+    // Newer ones may not take what is written for this one; `blood` gets it when it is not there.
+    toolchain: "0.0.28"
+    // What the packages that `http` is made of may do.
+    grants: [
+        Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
 }

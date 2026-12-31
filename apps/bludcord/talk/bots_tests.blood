@@ -457,8 +457,8 @@ test "a colour that was left out is nothing" {
 }
 
 test "a bot's main button never looks like the one to beware of" {
-    for n in 0..SKINS.len() {
-        let s = skin_of(n.to_u8())
+    for n in 0..LOOKS.len() * COLOURS.len() {
+        let s = skin_of((n % LOOKS.len()).to_u8(), (n / LOOKS.len()).to_u8())
         let (x, y) = (s.fill(.Push(1)), s.fill(.Push(4)))
         assert std.f32.abs(x.r - y.r) + std.f32.abs(x.g - y.g) + std.f32.abs(x.b - y.b) > 0.15
     }

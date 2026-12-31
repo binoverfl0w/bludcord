@@ -163,3 +163,146 @@ test "suggestions while typing offer only what can be used" {
         assert names.contains(":own:") && !names.contains(":own_shut:") && !names.contains(":own_moves:")
     }
 }
+
+/// The GIFs as if the search had just found one, and Ana's message to answer.
+priv fn gif_user() -> App needs { Meter } {
+    let a = tray_user()
+    a.store.fill(201, .Latest, [Message { id: id_at(NOW) - 9, channel: 201, guild: 100, author: User { id: 2, name: "ana" }, text: "well?", at: NOW }], 50)
+    let _ = a.update(.Tray(.Gifs))
+    found_cat(mut a)
+    a
+}
+priv fn found_cat(mut a: App) {
+    a.shelf.rows = [Slip { label: "a cat", deed: .Some(.TakeGif { channel: 201, gif: Gif { url: "https://tenor.com/view/a-cat-1", name: "a cat" }, q: "cat" }) }]
+}
+priv fn posted(a: App) -> Vec<str> { let out: Vec<str> = []; for w in a.wishes { if w is .Mail(j) { if j.path == "/channels/201/messages" { out.push(j.body.clone()) } } }; out }
+
+test "a GIF waits for words, and goes with them as the answer" {
+    provide { Meter.Fixed } {
+        let a = gif_user()
+        let to = id_at(NOW) - 9
+        a.reply_to = to
+        let low = a.compose_more()
+        let _ = a.update(.Slip { n: 0 })
+        assert a.over is .None && a.gif is .Some(_) && a.reply_to == to && posted(a).len() == 0
+        assert a.compose_more() == low + GIF_H
+        a.edit = Edit.of("look")
+        let _ = a.update(.Send)
+        let sent = posted(a)
+        assert sent.len() == 1 && sent[0].contains("\"content\":\"look\\nhttps://tenor.com/view/a-cat-1\"")
+        assert sent[0].contains("\"message_reference\":{\"message_id\":\"$to\"}") && sent[0].contains("\"replied_user\":true")
+        assert a.gif is .None && a.reply_to == 0 && a.edit.text == ""
+        // Without any words it is only the GIF.
+        let _ = a.update(.Tray(.Gifs))
+        found_cat(mut a)
+        let _ = a.update(.Slip { n: 0 })
+        let _ = a.update(.Send)
+        assert posted(a).len() == 2 && posted(a)[1].contains("\"content\":\"https://tenor.com/view/a-cat-1\"") && !posted(a)[1].contains("message_reference")
+    }
+}
+
+test "a GIF that waits can be put away, and does not follow into another channel" {
+    provide { Meter.Fixed } {
+        let a = gif_user()
+        a.reply_to = id_at(NOW) - 9
+        let _ = a.update(.Slip { n: 0 })
+        // Escape takes back the last step first.
+        let _ = a.update(.Close)
+        assert a.gif is .None && a.reply_to != 0
+        let _ = a.update(.Send)
+        assert posted(a).len() == 0
+        let _ = a.update(.Tray(.Gifs))
+        found_cat(mut a)
+        let _ = a.update(.Slip { n: 0 })
+        a.enter(300)
+        assert a.gif is .None && posted(a).len() == 0
+    }
+}
+
+test "with Shift a GIF goes at once, with what is written, and the tray stays" {
+    provide { Meter.Fixed } {
+        let a = gif_user()
+        a.edit = Edit.of("this")
+        let _ = a.update(.SlipMore { n: 0 })
+        assert a.tray_now() == .Some(.Gifs) && a.gif is .None && a.edit.text == ""
+        assert posted(a).len() == 1 && posted(a)[0].contains("this\\nhttps://tenor.com/view/a-cat-1")
+    }
+}
+
+test "words, a GIF and Discord's limit" {
+    let g: Option<Gif> = .Some(Gif { url: "u" })
+    assert with_gif("a", g) == "a\nu" && with_gif("", g) == "u" && with_gif("a", .None) == "a" && with_gif("@silent", g) == "@silent u"
+    provide { Meter.Fixed } {
+        let a = gif_user()
+        let _ = a.update(.Slip { n: 0 })
+        a.edit = Edit.of("a".repeat(1_990))
+        let _ = a.update(.Send)
+        // Nothing of it is lost.
+        assert posted(a).len() == 0 && a.gif is .Some(_) && a.edit.text.len() == 1_990
+    }
+}
+
+test "a sticker answers too, and so does its second try" {
+    provide { Meter.Fixed } {
+        let a = tray_user()
+        let to = id_at(NOW) - 9
+        a.store.fill(201, .Latest, [Message { id: to, channel: 201, guild: 100, author: User { id: 2, name: "ana" }, text: "well?", at: NOW }], 50)
+        a.reply_to = to
+        a.reply_ping = false
+        a.deed(.SendSticker(Sticker { id: 11, name: "own sticker", format: 1 }))
+        assert posted(a).len() == 1 && posted(a)[0].contains("\"message_reference\":{\"message_id\":\"$to\"}") && posted(a)[0].contains("\"replied_user\":false")
+        assert a.reply_to == 0 && a.reply_ping
+        let id: u64 = 0
+        a.unsent.for_each { k, _ => id = k }
+        let _ = a.update(.Act { id, act: .Retry })
+        assert posted(a).len() == 2 && posted(a)[1].contains("\"message_id\":\"$to\"") && posted(a)[1].contains("\"replied_user\":false")
+    }
+}
+
+priv fn still_cat(n: u64) -> Pic { .Net { url: "https://media.tenor.com/$n.webp$STILL", w: 308, h: 200, cover: true } }
+priv fn moving_asked(a: App) -> Vec<str> { let out: Vec<str> = []; for w in a.wishes { if w is .Want(p) { if p.key().contains(MOVES) { out.push(p.key()) } } }; out }
+
+test "a GIF moves while the mouse is on it, and only that one" {
+    provide { Meter.Fixed } {
+        let a = tray_user()
+        a.focused = true
+        let _ = a.update(.Tray(.Gifs))
+        a.shelf.rows = [Slip { label: "one", icon: .Gif, w: 154.0, h: 100.0, pic: .Some(still_cat(1)) }, Slip { label: "two", icon: .Gif, w: 154.0, h: 100.0, pic: .Some(still_cat(2)) }]
+        a.sift()
+        a.arrange()
+        assert a.pics.contains(still_cat(1).key()) && a.pics.contains(still_cat(2).key()) && moving_asked(a).len() == 0
+        let (n, x, y, w, _) = a.shelf.view[1]
+        let _ = a.update(.TileOn { x: a.tray_at().0 + x + w * 0.5, y: a.shelf_top() + y + 5.0 })
+        a.arrange()
+        // On the way across it is left alone.
+        assert a.shelf.on == .Some(n) && a.tile_waits() && moving_asked(a).len() == 0
+        a.now += 200
+        a.arrange()
+        let .Some(p) = a.tile_film() else { assert false; return }
+        assert moving_asked(a) == [p.key()] && p.key().starts_with("https://media.tenor.com/2.webp$MOVES 154 100") && !a.tile_moves()
+        a.took(p.key(), [ui.ImageId.none(), ui.ImageId.none()], [100, 100], 154, 100)
+        assert a.tile_moves()
+        // Scrolled away from under the mouse, or left by it, it stands again.
+        let _ = a.update(.TileOn { x: -1.0, y: -1.0 })
+        assert !a.tile_moves() && a.tile_film() is .None && !a.tile_waits()
+        a.over = .None
+        a.shelf.on = .Some(n)
+        assert a.tile_film() is .None
+    }
+}
+
+test "pictures that go along are seen, and make room for themselves" {
+    provide { Meter.Fixed } {
+        let a = tray_user()
+        let low = a.compose_more()
+        a.hear(.Picked { paths: ["/tmp/notes.txt"] })
+        a.arrange()
+        assert a.compose_more() == low + 50.0 && !a.pics.contains(file_pic("/tmp/notes.txt", a.scale).key())
+        a.hear(.Picked { paths: ["/tmp/a photo.JPG"] })
+        a.arrange()
+        assert a.compose_more() == low + files_h(a.files) && files_h(a.files) > 50.0
+        assert a.pics.contains(file_pic("/tmp/a photo.JPG", a.scale).key())
+        let _ = a.update(.Detach { n: 1 })
+        assert a.compose_more() == low + 50.0
+    }
+}

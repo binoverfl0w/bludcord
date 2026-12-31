@@ -36,7 +36,8 @@ priv fn Lines.enter(k: Lines, home: Home, token: str, status: str) needs { std.s
     let _ = k.orders.try_send(.Start { token: token.clone(), status: status.clone(), face: face.clone() })
 }
 
-pub fn log_id() -> ui.Id { ui.key("all").child("main").index(0).child("in").child("loghold").index(0) }
+/// The messages' place in the window. On glass they lie under everything else and not in the page.
+pub fn log_id(glass: bool) -> ui.Id { if glass { return ui.key("all").child("under").index(0).child("loghold").index(0) }; ui.key("all").child("main").index(0).child("in").child("loghold").index(0) }
 
 pub fn box_id() -> ui.Id {
     ui.key("all").child("main").index(0).child("in").child("compose").index(0).child("in").child("boxhold").index(0).child("box")
@@ -52,7 +53,7 @@ pub enum World {
 }
 
 pub fn open(site: Site, world: World, script: str) -> u8 needs { std.sys.Stdio,
-    ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
+    ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, http.Client, desk.Desk, desk.Native,
 } {
     let orders = std.sync.Channel.unbounded<Order>()
@@ -147,17 +148,35 @@ priv fn slant(mut r: ui.app.Runner<ui.app.Main, Msg>, own: bool) needs { ui.Wind
     }
 }
 
+/// Loads the fonts that the user chose, where another one was before.
+priv fn chosen(mut r: ui.app.Runner<ui.app.Main, Msg>, was: Letters, now: Letters) needs { ui.WindowHost, desk.Native, std.sys.Fs } {
+    if is_family(now.words) && now.words != was.words {
+        for w in 0..4 { r.font(CHOSEN + w.to_u8(), now.words, w.to_u8()) }
+        for k in 0..2 {
+            // One that has no slanted letters, or none that can be told apart, borrows some.
+            let spec = desk.slanted(now.words, k == 1)
+            if spec == "" { spec = letter_file(if k == 0 { "clear/italic" } else { "clear/bolditalic" }) }
+            if spec != "" { r.font(CHOSEN_ITALIC + k.to_u8(), spec, 0) }
+        }
+    }
+    if is_family(now.heads) && now.heads != was.heads { r.font(CHOSEN_HEADS, now.heads, 3) }
+    if is_family(now.code) && now.code != was.code { r.font(CHOSEN_CODE, now.code, 0) }
+}
+
 /// How long until the window has something new to show by itself.
 priv fn App.beat(a: App) -> i64 {
     if a.pet.lively() && (a.focused || a.signed) { return FRAME }
     if !a.signed && a.focused && a.gore.lively() { return FRAME }
     if a.carry is .Some(c) { if c.far { return FRAME } }
-    if a.glide != 0.0 || a.now < a.flash_until || a.wants_box || a.wants_field > 0 { return FRAME }
+    if a.glide != 0.0 || a.coast.left != 0.0 || a.now < a.flash_until || a.wants_box || a.wants_field > 0 { return FRAME }
     let lively = !a.signed && !a.prefs.calm || a.store.typists(a.open, a.now).len() > 0
     if lively && a.focused { return FRAME * 2 }
     if a.moving && a.focused && !a.prefs.calm { return FRAME * 2 }
+    if a.focused && a.tile_moves() { return FRAME * 2 }
     if a.ooze.moving && a.focused { return FRAME * a.ooze.pace() }
+    if a.tile_waits() { return 60_000_000 }
     if a.react_due != 0 { return 60_000_000 }
+    if a.wide_waits() { return 200_000_000 }
     // Something is asked for as soon as the typing pauses.
     if a.slash.ask.due != 0 || (a.over is .Shelf && a.shelf.due != 0) { return 90_000_000 }
     if (a.box_on || a.chain.desk.on) && a.focused { return 265_000_000 }
@@ -175,7 +194,7 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
     let a = App { site: site.clone(), demo: !real, prefs: if real { load_prefs(home) } else { Prefs {} } }
     let hid = script != ""
     desk.stamp("starting")
-    let r = if hid { ui.app.Runner.open_headless<ui.app.Main, Msg>(.Scale1x) } else { ui.app.Runner.open<ui.app.Main, Msg>() }
+    let r = if hid { ui.app.Runner.open_headless<ui.app.Main, Msg>(if script.starts_with("sharp") { .Retina2x } else { .Scale1x }) } else { ui.app.Runner.open<ui.app.Main, Msg>() }
     defer r.close()
     desk.stamp("the toolkit is up")
     // All of them are there from the start, so a look and its letters can be changed at once; a file is
@@ -183,21 +202,26 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
     for (face, file) in OFFICE_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } }
     for (face, file) in THEIR_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } }
     a.own_letters = true
+    for (face, file) in CLEAR_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
+    for (face, file) in VEIN_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
+    for (face, file) in GLASS_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
     for (face, file) in OWN_FACES { let path = letter_file(file); if path != "" { r.font(face, path, 0) } else { a.own_letters = false } }
-    let lettered = a.own_letters && a.prefs.letters
-    slant(mut r, lettered)
+    let lettered = a.letters_now()
+    let own = a.own_letters && lettered.words != SYSTEM
+    slant(mut r, own)
+    chosen(mut r, Letters {}, lettered)
     a.scratch = desk.scratch_dir()
     let helper = std.sys.Env.var_non_empty("BLUDCORD_AV") ?? desk.beside("bludcord-av")
     // Said at once then, and films are opened in the browser.
     if real && !(std.os.target() is .Linux) { a.helper = .Missing }
     a.tell_time()
-    let first = ui.app.Size { w: 1240.0, h: 800.0 }
-    let least = ui.app.Size { w: 760.0, h: 480.0 }
+    let first = ui.Size { w: 1240.0, h: 800.0 }
+    let least = ui.Size { w: 760.0, h: 480.0 }
     match world {
         .Preview(p) => {
             a.look_at(p)
-            first = ui.app.Size { w: p.wide, h: if hid { MOST_TALL } else { 700.0 } }
-            least = ui.app.Size { w: 240.0, h: 60.0 }
+            first = ui.Size { w: p.wide, h: if hid { MOST_TALL } else { 700.0 } }
+            least = ui.Size { w: 240.0, h: 60.0 }
         }
         .Demo => a.play_along()
         .Discord => {
@@ -214,15 +238,20 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
         }
     }
     let play = Play.new(script)
+    // For pictures the first line may say how large the window opens.
+    let words = script.split("\n")[0].split_whitespace()
+    if words.len() == 3 && words[0] == "sharp" { first = ui.Size { w: (std.num.parse_u64(words[1]) ?? 1240).to_f32(), h: (std.num.parse_u64(words[2]) ?? 800).to_f32() } }
     let spec = ui.app.WindowSpec { kind: .Standard { initial_size: first, min: .Some(least) } }
     // Pictures that were asked for and are not here yet.
     let owed: u64 = 0
     let known: u64 = 0
     // Whose colours the sleeping drop has and how fine it is; how fine the other is, and whether it moved.
-    let napped: (u64, f32) = (99, 0.0)
+    let napped: (u64, f32) = (99999, 0.0)
     let dropped: f32 = 0.0
     let stirs = false
     let saved = prefs_json(a.prefs)
+    // Whether it is known how high the font stands that the user chose.
+    let settled = false
     let told: Option<(f32, f32)> = .None
     // Starting, and an account's first message, take much memory for a moment.
     let trim_at = a.tick + TRIM_AFTER
@@ -261,12 +290,15 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
         // Its shape is only known when what was done has been drawn: one more turn for that.
         if a.stirred { a.stirred = false; let _ = desk.Native.wake() }
         // What lies on the messages takes the mouse without a word to them.
-        if r.hovers_within(FAR, log_id()) {
+        let full = known != 0 && ui.WindowHost.is_fullscreen(known) != 0
+        if full != a.full { a.full = full; fresh = true }
+        if r.hovers_within(FAR, log_id(a.glassy())) {
             let (px, py) = { let at = r.pointer_at(FAR); (at.0, at.1 - a.barred) }
             if a.log_over(px - a.main_x(), py - 8.0 - a.log_top()) { fresh = true }
         } else if a.log_left() { fresh = true }
         if known != 0 && !a.bare {
             let (px, py) = { let at = r.pointer_at(FAR); (at.0, at.1 - a.barred) }
+            if a.wide_turn(px, py) { fresh = true }
             let was = a.pet.here
             if a.pet_turn(px, py) { fresh = true; stirs = a.pet.here }
             // What it took to show it is given back.
@@ -386,6 +418,8 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
                 .Note { text, bad } => a.hear(.Note { text, bad })
                 .StageDark => a.hear(.StageDark)
                 .Release(version) => a.hear(.Release(version))
+                .Versions(all) => a.hear(.Versions(all))
+                .Fonts(all) => a.hear(.Fonts(all))
                 .Renewed { old, new } => a.hear(.Renewed { old, new })
             }
         }
@@ -414,6 +448,9 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
                 .PickFiles => { let _ = k.chores.try_send(.PickFiles) }
                 .Notify { title, body } => { let _ = k.chores.try_send(.Notify { title: title.clone(), body: body.clone() }) }
                 .SeekRelease => { let _ = k.chores.try_send(.SeekRelease) }
+                .SeekVersions => { let _ = k.chores.try_send(.SeekVersions) }
+                .SeekFonts => { let _ = k.chores.try_send(.SeekFonts) }
+                .Sample { slot, family } => r.font(slot, family, 0)
                 .Enter { token, keep } => {
                     k.enter(home, token, a.store.status)
                     if keep { let _ = k.secrets.try_send(.Keep(token.clone())) }
@@ -441,9 +478,25 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
                 .AvOff => if av is .Some(c) { c.hush() }
                 .Trash(path) => std.sys.Fs.remove(path) catch { _ => {} }
                 .Quit => r.request_quit()
+                .Full => { let _ = ui.WindowHost.toggle_fullscreen(known) }
             }
         }
-        if (a.own_letters && a.prefs.letters) != lettered { lettered = !lettered; slant(mut r, lettered); fresh = true }
+        let letters = a.letters_now()
+        if letters != lettered {
+            let o = a.own_letters && letters.words != SYSTEM
+            if o != own { own = o; slant(mut r, own) }
+            chosen(mut r, lettered, letters)
+            lettered = letters.clone()
+            a.measure_anew()
+            fresh = true
+            settled = false
+        }
+        if !settled && known != 0 {
+            settled = true
+            a.settle = 0.0
+            if is_family(lettered.words) { let _ = r.with_window(FAR) { mut win => if win.font_metrics(13.5, CHOSEN) is .Some(m) { a.settle = settle_of(m, 13.5) } } }
+        }
+        if known != 0 { let _ = r.with_window(FAR) { mut win => if a.board_turn(mut win) { fresh = true } } }
         if drops >= TRIM_DROPS && trim_at == 0 { trim_at = a.tick + TRIM_AFTER; drops = 0 }
         if fresh {
             provide { Meter.Host(handle, a.look_no()) } { a.arrange() }
@@ -453,8 +506,8 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
                 a.paint_pet()
                 let _ = r.with_window(FAR) { mut win => a.drop.image = win.replace_image(a.drop.image, a.drop.rgba, a.drop.w, a.drop.h) }
             }
-            if a.signed && known != 0 && (a.prefs.skin.to_u64(), a.scale) != napped {
-                napped = (a.prefs.skin.to_u64(), a.scale)
+            if a.signed && known != 0 && (a.skin_no(), a.scale) != napped {
+                napped = (a.skin_no(), a.scale)
                 a.paint_nap()
                 let _ = r.with_window(FAR) { mut win => a.nap.image = win.replace_image(a.nap.image, a.nap.rgba, a.nap.w, a.nap.h) }
             }
@@ -468,7 +521,7 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
             if a.wants_box || a.wants_field > 0 || a.wishes.len() > 0 { let _ = desk.Native.wake() }
             r.invalidate(FAR)
         }
-        if fresh { play.still = a.tick + REST }
+        if fresh { play.still = a.tick + AT_REST }
         if hid {
             match play.next(a, known == 0 || owed > 0) {
                 .None => {}
@@ -548,7 +601,10 @@ priv fn App.play_along(mut a: App) {
     a.signed = true
     a.hear(.Link(.Up))
     a.hear(.Event(demo_start(a.now)))
+    a.prefs.blood = "0.0.23"
+    a.heard_versions(demo_versions(a.now))
     a.hear(.Event(demo_seats()))
+    a.hear(.Event(demo_crowd()))
     a.go(GARAGE)
     a.enter(SHIP)
 }
@@ -600,7 +656,7 @@ enum Move { None, Shot(str), Shape(str), Post(Vec<(u32, u32, i32, i32)>), Say(st
 /// `right 10 20`, `down 10 20` and `up 10 20` (to hold on to something), `shift 10 20` (a click with Shift held), `drag 10 20 90 20`, `shape hand` (or `text`, `arrow`: what the mouse should look like now), `wheel 10 20 -120`, `type hello`, `key ctrl+k`, `size 900 600`,
 /// `shot /tmp/a.png`; and `pick Reply`, which clicks what is called that in an open menu, list or
 /// form, or else in the messages; `more hello` opens the menu of the message that says so; `say 1` writes that to the output, for who waits for it; `rest` waits until all pictures are there and
-/// nothing moves; `fit` makes a preview's window as tall as what it shows, `fit 700` at least that tall. Used with a window that is never shown.
+/// nothing moves; `fit` makes a preview's window as tall as what it shows, `fit 700` at least that tall; `sharp`, first, draws twice as fine. Used with a window that is never shown.
 struct Play {
     lines: Vec<str>, at: u64 = 0, until: u64 = 0, begun: bool = false
     /// When nothing will have moved for a while, if nothing does; and while it rests, how long at most.
@@ -608,7 +664,7 @@ struct Play {
 }
 
 const RIGHT_BUTTON: u32 = 1 << 16
-const REST: u64 = 150_000_000
+const AT_REST: u64 = 150_000_000
 const REST_MOST: u64 = 20_000_000_000
 
 priv fn Play.new(script: str) -> Play { Play { lines: [std.text.trim(l) for l in script.split("\n") if std.text.trim(l) != "" && !l.starts_with("#")] } }
@@ -628,9 +684,11 @@ priv fn Play.next(mut p: Play, a: App, owed: bool) -> Move {
     let w = line.split_whitespace()
     match w[0] {
         "wait" => { p.until = a.tick + (std.num.parse_u64(w[1]) ?? 0) * 1_000_000; .None }
+        // As the first line: everything is drawn twice as fine, for pictures to show.
+        "sharp" => .None
         "say" => { p.until = a.tick; .Say(part(line, 4, line.len())) }
         "shot" => .Shot(part(line, 5, line.len()))
-        "rest" => { p.still = a.tick + REST; p.rests = a.tick + REST_MOST; .None }
+        "rest" => { p.still = a.tick + AT_REST; p.rests = a.tick + REST_MOST; .None }
         "fit" => .Post([spot(2, 0, "${a.w.to_u64()}", "${std.num.max(a.bare_h().to_u64(), if w.len() > 1 { std.num.parse_u64(w[1]) ?? 0 } else { 0 })}")])
         "shape" => .Shape(line.clone())
         "move" => .Post([spot(3, 0, w[1], w[2])])
@@ -684,7 +742,7 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
         .Form => {
             if a.theirs() { return a.form_spot_there(name) }
             let f = a.form
-            let left = (a.w - FORM_W) * 0.5
+            let left = a.form_x()
             let foot = a.form_top() + a.form_room() + 33.0
             if f.yes == name { return .Some((left + FORM_W - 80.0, foot)) }
             for i in 0..f.also.len() { if f.also[i].label == name { return .Some((left + 72.0 + i.to_f32() * 104.0, foot)) } }
@@ -695,7 +753,7 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
                 if f.open == .Some(i) {
                     let all = a.picks(e, f.query)
                     let more: f32 = if a.picks(e, "").len() > MANY { 44.0 } else { 0.0 }
-                    for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 80.0, at + 67.0 + more + k.to_f32() * PICK + 15.0)) } }
+                    for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 80.0, at + 67.0 + more + k.to_f32() * PICK + 15.0 - if f.open == .Some(i) { a.slides[Pane.Picks.ix()] } else { 0.0 })) } }
                 }
             }
         }
@@ -717,10 +775,13 @@ priv fn App.spot_of(a: App, name: str) -> Option<(f32, f32)> {
             // The suggestions lie over the messages.
             let (from, to) = a.hints_seen()
             if !a.hint_side { for i in from..to { if a.hints[i].label.starts_with(name) { return .Some((a.main_x() + a.box_x() + 60.0, a.log_top() + a.log_h - a.hints_h() + a.hint_y(i - from) + 19.0)) } } }
-            for r in a.rows {
-                let .Some(m) = a.row_message(r) else { continue }
-                let .Some(k) = a.laid.get_view(m.id) else { continue }
-                for w in k.sheet.words { if w.text.starts_with(name) { return .Some((a.main_x() + w.x + 5.0, 8.0 + a.log_top() + r.y + w.y + w.h * 0.5)) } }
+            // What is called just that comes first: "Yes" is not "Yesterday".
+            for whole in [true, false] {
+                for r in a.rows {
+                    let .Some(m) = a.row_message(r) else { continue }
+                    let .Some(k) = a.laid.get_view(m.id) else { continue }
+                    for w in k.sheet.words { if w.text == name || !whole && w.text.starts_with(name) { return .Some((a.main_x() + w.x + 5.0, 8.0 + a.log_top() + r.y + w.y + w.h * 0.5)) } }
+                }
             }
         }
         _ => {}

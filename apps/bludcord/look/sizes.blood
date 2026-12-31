@@ -61,6 +61,7 @@ pub struct Sizes {
     pub bit_x: f32 = 5.0
     pub chip_x: f32 = 4.0
     pub chip_r: f32 = 5.0
+    pub chip_face: u8 = ui.FACE_MEDIUM
     pub emoji: f32 = 1.5
     pub code_r: f32 = 9.0
     pub edited: f32 = 11.0
@@ -167,6 +168,26 @@ pub struct Sizes {
     pub write_y: f32 = 9.0
     pub tall_least: f32 = 81.0
 }
+
+/// The sizes of one of the program's own looks, where what is said is written as large as `hand`. What belongs to the words
+/// grows with them; pictures, buttons and the room between things do not.
+pub fn own_sizes(look: u8, hand: f32) -> Sizes {
+    let k = hand / body_in(look)
+    let body = type_of(look, hand, 0, .Text)
+    let vein = look == VEIN
+    Sizes {
+        body, framed: body, card: type_of(look, 13.5 * k, 0, .Text)
+        name: Type { size: (if vein { 15.5 } else { 14.5 }) * k, line: LINE * k, face: ui.FACE_BOLD }, stamp: (if vein { 12.0 } else { 11.0 }) * k
+        title: Type { size: 14.5 * k, line: 20.0 * k, face: ui.FACE_BOLD, ink: .Strong }
+        fact_name: type_of(look, 12.5 * k, ui.FACE_BOLD, .Strong), fact: type_of(look, 13.0 * k, 0, .Text)
+        chip_face: if vein { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+    }
+}
+
+priv fn type_of(look: u8, size: f32, face: u8, ink: Ink) -> Type { Type { size, line: line_in(look, size), face, ink } }
+
+/// How far apart lines of a size are.
+pub fn line_in(look: u8, size: f32) -> f32 { match look { VEIN => size * 24.0 / VEIN_BODY, CLEAR => size * 22.0 / CLEAR_BODY, GLASS => size * 22.0 / CLEAR_BODY, _ => size * LINE / BODY } }
 
 /// How far above and below a thing the next one stands, if each has its own say.
 pub fn Sizes.over(z: Sizes, own: f32) -> f32 { if z.apart > 0.0 { 0.0 } else { own } }

@@ -1,0 +1,57 @@
+/// The look that is made to be read: letters that are not all as wide as each other, headings as they are written, names
+/// above what is said, and red kept for what is new. What is meant for the user stands on gold.
+namespace bludcord
+
+/// Its place in `LOOKS`.
+pub const CLEAR: u8 = 2
+
+/// The files of its faces, in fonts/clear.
+pub const CLEAR_FACES: [(u8, str); 6] = [(31, "clear/regular"), (32, "clear/medium"), (33, "clear/semibold"), (34, "clear/bold"), (35, "clear/italic"), (36, "clear/bolditalic")]
+
+/// Whether corners are round in a look, and things cast shadows.
+pub fn is_round(look: u8) -> bool { look_in(look) != BLOODY }
+
+/// The size of what is said there, and of what is being written.
+pub const CLEAR_BODY: f32 = 15.0
+pub fn body_in(look: u8) -> f32 { match look { CLEAR => CLEAR_BODY, VEIN => VEIN_BODY, GLASS => GLASS_BODY, _ => BODY } }
+
+pub fn clear_face(face: u8) -> u8 {
+    match face { 0 | ui.FACE_LIGHT => 31, 1 => 32, 2 => 33, 3 | FACE_TALL => 34, FACE_ITALIC => 35, FACE_BOLD_ITALIC => 36, ui.FACE_MONO | ui.FACE_TABULAR_MONO => 23, _ => face }
+}
+
+pub fn clear_fill(s: Skin, f: Fill) -> ui.Color {
+    match f {
+        .Code => if s.dark { s.back } else { s.card }, .Bit => s.raise, .Chip => s.card, .ChipMine => s.fade(s.iris, 0.24), .Card => s.card, .Quote => s.raise
+        .Bar(c) => if c == 0 { s.raise } else { s.named(c) }
+        .Mention => s.fade(s.iris, 0.16), .Veil => s.raise, .Tag => s.raise, .Stamp => s.love, .Rest => s.raise, .Share => s.faint, .ShareMine => s.iris, .Line => s.line, .New => s.love
+        .Push(k) => match k { 3 => s.foam, 4 => s.love, _ => s.lead() }, .Wave => s.faint, .Said => s.card, .Mine => s.card, .Gap => s.ground, .Vessel => s.vessel()
+        .Stain(came) => s.fade(if came { s.foam } else { s.love }, 0.14), .Shell(n) => s.fade(s.ink(.Shell(n)), 0.3)
+        .Well | .Dull(_) => s.card, .Paper | .Care => s.raise, .Hole => s.back, .Dab => s.text
+    }
+}
+
+/// A full round for who is there, a moon for who is away, a bar for who is not to be disturbed, a ring for the rest.
+pub fn clear_dot(mut v: ui.View<Msg>, s: Skin, key: str, ix: u64, st: Status, x: f32, y: f32, size: f32, behind: ui.Color) {
+    let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
+    v.canvas_static("i", ui.Size { w: size, h: size }) { mut c =>
+        let m = size * 0.5
+        let k = size - 5.0
+        dot(mut c, m, m, m, behind)
+        dot(mut c, m, m, k * 0.5, s.status(st))
+        match st {
+            .Online => {}
+            .Idle => dot(mut c, m - k * 0.2, m - k * 0.2, k * 0.36, behind)
+            .Busy => c.line(pt(m - k * 0.22, m), pt(m + k * 0.22, m), pen(2.0, behind))
+            _ => dot(mut c, m, m, k * 0.26, behind)
+        }
+    }
+    v.end(move hold)
+}
+
+/// What the chosen one of a list lies on, and is written in.
+pub fn Skin.here(s: Skin) -> ui.Color { if s.clear { s.raise } else { s.love } }
+pub fn Skin.here_ink(s: Skin) -> ui.Color { if s.clear { s.text } else { s.back } }
+/// What is written on red.
+pub fn Skin.on_love(s: Skin) -> ui.Color { if s.clear && contrast(hue(0xffffff), s.love) > (if s.vein { std.num.max(contrast(s.back, s.love), 2.8) } else { 2.8 }) { hue(0xffffff) } else { s.on_fill() } }
+/// How large the heading over a part of a list is.
+pub fn Skin.small_head(s: Skin) -> f32 { if s.clear { 12.5 } else { 15.0 } }

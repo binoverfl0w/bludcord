@@ -4,6 +4,7 @@
 #include <CoreText/CoreText.h>
 #include <malloc/malloc.h>
 #include <stdlib.h>
+#include <string.h>
 
 uint64_t desk_huge(uint64_t on) { (void)on; return 0; }
 uint64_t desk_trim(void) { return malloc_zone_pressure_relief(NULL, 0); }
@@ -12,6 +13,50 @@ uint64_t desk_trim(void) { return malloc_zone_pressure_relief(NULL, 0); }
 uint64_t desk_font(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap) {
     (void)name; (void)len; (void)out; (void)cap;
     return 0;
+}
+
+uint64_t desk_families(uint8_t *out, uint64_t cap) {
+    CFArrayRef all = out ? CTFontManagerCopyAvailableFontFamilyNames() : NULL;
+    uint64_t   n = 0;
+    for (CFIndex i = 0; all && i < CFArrayGetCount(all); i++) {
+        CFStringRef name = (CFStringRef)CFArrayGetValueAtIndex(all, i);
+        char        text[256];
+        // Names that begin with a point are the system's own.
+        if (!CFStringGetCString(name, text, sizeof text, kCFStringEncodingUTF8) || !text[0] || text[0] == '.') continue;
+        CTFontRef font = CTFontCreateWithName(name, 12, NULL);
+        if (!font) continue;
+        const CTFontSymbolicTraits traits = CTFontGetSymbolicTraits(font);
+        const UniChar              a = 'a';
+        CGGlyph                    glyph = 0;
+        const bool                 latin = CTFontGetGlyphsForCharacters(font, &a, &glyph, 1);
+        CFRelease(font);
+        const size_t len = strlen(text);
+        if (!latin || (traits & kCTFontTraitClassMask) == kCTFontClassSymbolic || n + len + 2 > cap) continue;
+        out[n++] = traits & kCTFontTraitMonoSpace ? '=' : ' ';
+        memcpy(out + n, text, len);
+        n += len;
+        out[n++] = '\n';
+    }
+    if (all) CFRelease(all);
+    return n;
+}
+
+uint64_t desk_slanted(const uint8_t *name, uint64_t len, uint64_t bold, uint8_t *out, uint64_t cap) {
+    if (!name || len == 0 || len > 255 || !out || cap < 2) return 0;
+    CFStringRef want = CFStringCreateWithBytes(NULL, name, (CFIndex)len, kCFStringEncodingUTF8, false);
+    CTFontRef   font = want ? CTFontCreateWithName(want, 12, NULL) : NULL;
+    const CTFontSymbolicTraits ask = kCTFontTraitItalic | (bold ? kCTFontTraitBold : 0);
+    CTFontRef   leans = font ? CTFontCreateCopyWithSymbolicTraits(font, 0, NULL, ask, kCTFontTraitItalic | kCTFontTraitBold) : NULL;
+    CFStringRef family = leans ? CTFontCopyFamilyName(leans) : NULL;
+    CFStringRef full = leans ? CTFontCopyPostScriptName(leans) : NULL;
+    uint64_t    n = 0;
+    if (family && full && CFEqual(family, want) && CFStringGetCString(full, (char *)out, (CFIndex)cap, kCFStringEncodingUTF8)) n = strlen((const char *)out);
+    if (full) CFRelease(full);
+    if (family) CFRelease(family);
+    if (leans) CFRelease(leans);
+    if (font) CFRelease(font);
+    if (want) CFRelease(want);
+    return n;
 }
 
 /// Whether a line is written in the font it was asked for in, and not in one that stands in for it.

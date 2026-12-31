@@ -250,7 +250,7 @@ pub fn preview_start(p: Preview) -> Event {
 pub fn App.look_at(mut a: App, p: Preview) {
     a.bare = true
     a.prefs.calm = true
-    a.prefs.skin = p.look
+    a.prefs.look = p.look
     a.signed = true
     a.hear(.Link(.Up))
     a.hear(.Event(preview_start(p)))

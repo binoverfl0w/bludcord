@@ -28,5 +28,5 @@ pub fn talk_face(a: App, s: Skin, mut v: ui.View<Msg>, id: u64, x: f32, y: f32, 
     let .Some(c) = a.store.channels.get_cloned(id) else { return }
     if c.kind is .Dm && c.people.len() > 0 { face(mut v, a, s, "f", 0, a.store.user(c.people[0]), x, y, size, AVATAR); return }
     let k = size * 0.56
-    put(mut v, "f", 0, x, y, size, size, ui.Style { radius: size * 0.5, bg: .Some(if s.office { hue(0xdcdff7) } else { mix(s.back, s.pine, 0.5) }) }) { mut v => icon(mut v, "i", 0, .People, (size - k) * 0.5, (size - k) * 0.5, k, if s.office { s.iris } else { s.text }) }
+    put(mut v, "f", 0, x, y, size, size, ui.Style { radius: size * 0.5, bg: .Some(if s.office { s.paler() } else { mix(s.back, s.pine, 0.5) }) }) { mut v => icon(mut v, "i", 0, .People, (size - k) * 0.5, (size - k) * 0.5, k, if s.office { s.iris } else { s.text }) }
 }

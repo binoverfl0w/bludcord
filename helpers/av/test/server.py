@@ -402,7 +402,7 @@ class Server(asyncio.DatagramProtocol):
             gone = [(s["last"] + 1 + i) & 0xFFFF for i in range(((seq - s["last"]) & 0xFFFF) - 1)]
             self.loop.call_later(0.02, self._nack, c, ssrc, gone, 3)
         if (seq - s["last"]) & 0xFFFF < 0x8000: s["last"] = seq
-        self._relay(c, p[:clear], body, ssrc if kind != 120 else None)
+        self._relay(c, p[:clear], body, ssrc)
 
     def _nack(self, c, ssrc, gone, tries):
         have = c.stats.get(ssrc, {}).get("have", set())
@@ -415,9 +415,10 @@ class Server(asyncio.DatagramProtocol):
     def _send(self, c, clear, body):
         if c.addr: self.udp.sendto(c.cipher.seal(clear, body), c.addr)
 
-    def _relay(self, c, clear, body, video):
+    def _relay(self, c, clear, body, ssrc):
         for o in c.room.others(c):
-            if video and not o.wants.get(str(video), o.wants.get("any", 100)): continue
+            # As Discord does it: "any" is for voices as well, not for pictures alone.
+            if not o.wants.get(str(ssrc), o.wants.get("any", 100)): continue
             if self.loss and self.random.random() < self.loss: continue
             if self.reorder and self.random.random() < self.reorder:
                 self.loop.call_later(self.random.uniform(0.005, 0.035), self._send, o, clear, body)

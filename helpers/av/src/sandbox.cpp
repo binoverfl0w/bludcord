@@ -15,7 +15,7 @@ void sandbox()
 {
     prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
     // Memory of a process in a call is nobody else's business (and holds its keys).
-    prctl(PR_SET_DUMPABLE, testing() ? 1 : 0, 0, 0, 0);
+    prctl(PR_SET_DUMPABLE, testing() && !getenv("BLUDCORD_AV_TEST_PORTAL") ? 1 : 0, 0, 0, 0);
 
     long version = syscall(SYS_landlock_create_ruleset, nullptr, 0, LANDLOCK_CREATE_RULESET_VERSION);
     if (version < 1) return;

@@ -7,12 +7,14 @@ pub enum Icon {
     Reply, Edit, Trash, Smile, Copy, Link, Plus, Cross, Send, Clip, Gif, Down, Right, Up, Left, Check
     Gear, Moon, Dot, Crown, Play, File, Download, Dots, Join, Leave, Star, Eye, Warn, Phone, Door, Mic, MicOff, DeafOff, Live
     Shield, Sticker, Clock, Home, Folder, Bot, Camera, CameraOff, Screen, Stop, Pause, Poll, Ear, HangUp, Call, Slash, Forward, Expand, Out
+    Drop
 }
 
 /// M moves, L draws a line, Q and C curves, A an arc (centre, radius, from and to in degrees),
 /// O a circle, D a dot.
 priv fn path_of(i: Icon) -> str {
     match i {
+        .Drop => "M 5.5 14.5 Q 5.5 10.5 12 3.5 Q 18.5 10.5 18.5 14.5 A 12 14.5 6.5 0 180"
         .Hash => "M 5 9 L 20 9 M 4 15 L 19 15 M 10 4 L 8 20 M 16 4 L 14 20"
         .Speaker => "M 4 10 L 4 14 L 8 14 L 12.5 18 L 12.5 6 L 8 10 L 4 10 A 13 12 4 -45 45 A 13 12 7.8 -45 45"
         .Thread => "M 5 5 L 5 14 Q 5 17 8 17 L 12 17 M 5 9 L 12 9 M 15 9 L 20 9 M 15 17 L 20 17"

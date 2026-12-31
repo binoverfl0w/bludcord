@@ -152,6 +152,6 @@ test "a text shows how it begins, and any other file what kind it is" {
 
 test "on a phone a form is no wider than that" {
     let a = App { w: 380.0, h: 800.0 }
-    a.prefs.skin = THEIRS
+    a.prefs.look = THEIRS
     assert a.sizes().form_w == 364.0 && App { w: 380.0 }.sizes().form_w == 460.0
 }

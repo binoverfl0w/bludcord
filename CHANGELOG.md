@@ -30,9 +30,91 @@ What people who use bludcord will notice, newest first.
 - Bots' lists of people, and options that ask for someone, find everyone in the server, not only those bludcord had seen.
 - What is new in bots' messages is shown: parts that fold, and menus behind three dots. Forms can ask for files and for a colour.
   What bludcord does not know yet is said, where before it was left out without a word.
-- The main button of a bot no longer has the red of the one that warns.
+- The main button of a bot no longer has the red of the one that warns, and what is written on it and on the small tag of a bot
+  can be read in every look.
 - In winter, times in summer are right, and the other way round; before, they were an hour off. So are times of another season
   that you type, such as when an event starts. Dates in quotes and lists are those of your place.
+
+## 0.3.2
+
+- A new look, **Glass**: the lists, the head of the page and the box for writing are panes of glass over a picture of mountains,
+  and the messages go by under them. The picture takes on whatever colours you choose, and a bar in the settings fades it into
+  one plain colour. So far it has been tried on Linux only.
+- What floats over the page has the shape of its look everywhere: who reacted, menus, suggestions, notices and calls. Some of
+  it was a sharp box in every look.
+- In Vein the light on a reaction under the mouse has the shape of the reaction, and “Add a reaction” is no longer cut off
+  under the last message.
+- Beside a thread stand those who are in it. The list there said “Fetching people” and never got further. The thread's head
+  names its channel, and a click leads there.
+- The list of a channel's threads goes on as you scroll, and a name is looked for in all of them, not only in the first 25.
+  Each says who began it, how much was written and whether you are in it.
+- Among the channels stand only threads you are in or were mentioned in, and only those mark a server as unread.
+- A new thread is begun with its first message. If Discord refuses it, what you wrote stays.
+- The posts of a forum stand beside each other where there is room, with their pictures and tags, pinned ones first. The older
+  ones follow below; before, only the first 25 open ones were there.
+
+## 0.3.1
+
+- A GIF of the search moves while the mouse is on it, and so does a sticker. The search has begun to send its GIFs as moving
+  WebP pictures, of which bludcord only showed the first frame.
+- Pictures you attach are seen above the box before they are sent, photos the right way up.
+- On Linux the window follows the mouse while you drag its edge. On a fast screen, or beside a running game, it could stand
+  still until the mouse did and be called “not responding”. A picture that could not be shown is drawn again at once.
+- On Linux Ctrl+V, Ctrl+C and the others work with keyboards that write other letters, like Cyrillic or Greek, and pasting
+  waits longer for programs that are slow to hand over what was copied.
+- A notch of the mouse wheel goes as far as in other programs, five times as far as before on Linux, and the lists beside the
+  chat glide there as the chat does.
+
+## 0.3.0
+
+- A new look, **Vein**, easy on the eyes and like nothing else: one thin line runs through the talk and everyone hangs on it
+  as a drop, soft rose on dark, with letters made to be told apart. What is meant for you is said in a warmer bubble. Who
+  installs bludcord now begins with it; who has it already keeps what they chose. The page for signing in stays as it was.
+- Another new look, **Clear**, plain and made for reading: names over what people wrote, larger letters, calmer lists.
+- Looks and colours are chosen each on their own, in the settings: four looks (Vein, Clear, Blood, Teams) and nine sets of
+  colours, four of them new (Dusk, Ink, Slate, Paper). Any goes with any, so Teams can be dark now,
+  and another look leaves the colours as they are.
+- Colours of your own: the plus beside the others opens a board to pick them from, and the window wears them while you
+  choose. Eight are chosen and the rest follows from them; words that could not be read on what is behind them are not
+  accepted. You can keep six sets, and each can be copied as one line of text, which a friend can paste into theirs.
+- Letters of your own: any font on your computer, for the text, the headings and the code, and messages from 12 to 22 points
+  large. It is **Letters** in the settings, where the switch between bludcord's letters and the system's was.
+
+## 0.2.4
+
+- On Linux notifications show bludcord's own icon.
+- In Blood's own server the last release of Blood stands over the channels, marked until you have looked; a click lists those
+  before it, and each leads to its page. GitHub is asked for them while that server is open.
+- A GIF you pick waits over the box: write something to go with it, or just press Enter. It also goes as the answer to the
+  message you are replying to, which it did not before; so does a sticker. Shift+click sends a GIF at once.
+
+## 0.2.3
+
+- The others in a call are heard. bludcord told Discord that it wanted no pictures nobody looks at, and Discord took that
+  for the voices as well and sent none.
+- How your voice is treated can be chosen, in **Sound and camera**: **Voice isolation** takes noise and echo out and is what
+  you have unless you say otherwise; **Studio** sends all as the microphone hears it; **Custom** lets you set each on your
+  own, and the noise can now be taken out gently too.
+- Taking the noise out makes a voice much less dull.
+- A quiet microphone, or a quiet voice, is no longer taken for silence.
+- In a call, the arrows beside the buttons for the microphone and for hearing (or the right button of the mouse on them) change
+  the microphone, the speakers, how loud they are and how your voice is treated.
+- A shared screen or a camera opens over the whole window with a click, and from there (F, or a double click) over the whole
+  screen. It is fetched as sharp as it is then shown. The buttons go away while the mouse rests; faces in the corner tell who
+  is speaking, unless you switch them off (S).
+- **Try your microphone** in **Sound and camera**: speak, then hear yourself as others would. A call hears nothing of it.
+- The bar beside a list of choices, as for how loud you hear others, can be pulled, and the list opens where the chosen one is.
+
+## 0.2.2
+
+- On Linux the desktop no longer refuses to share the screen with "The desktop has no way to share the screen". Closing the
+  desktop's question without choosing anything does not say so either, and stopping while it is open holds nothing up.
+
+## 0.2.1
+
+- Older messages show what people are called in the server, and their colour there. 0.2.0 was meant to do that, but did so only
+  for what was written while it ran.
+- The card of a person opens beside the face or name that was clicked, no longer always at the same height.
 
 ## 0.2.0
 

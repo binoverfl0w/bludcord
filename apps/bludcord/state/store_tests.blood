@@ -146,11 +146,12 @@ test "request routes count together only what Discord counts together" {
 }
 
 test "frames for the gateway are JSON" {
-    for t in [identify("Bot abc", "online", 0, Face {}), identify("abc", "idle", 0, face_for(Guise {}, Vec.filled(48, 1u8))), subscribe_json(1, 2, 150), members_json(3, "a\"b", 10), status_json("dnd", "in a \"meeting\"")] {
+    for t in [identify("Bot abc", "online", 0, Face {}), identify("abc", "idle", 0, face_for(Guise {}, Vec.filled(48, 1u8))), subscribe_json(1, 2, 150, 0), subscribe_json(1, 2, 0, 3), members_json(3, "a\"b", 10), status_json("dnd", "in a \"meeting\"")] {
         let ok = try { let _ = std.json.Doc.parse(t)?; true } catch { _ => false }
         assert ok
     }
-    assert subscribe_json(1, 2, 150).contains("[[0,99],[100,199]]")
+    assert subscribe_json(1, 2, 0, 3).contains("\"thread_member_lists\":[\"3\"]")
+    assert subscribe_json(1, 2, 150, 0).contains("[[0,99],[100,199]]")
     assert !identify("Bot abc", "online", 0, Face {}).contains("Bot ")
 }
 
@@ -172,7 +173,8 @@ test "one's roles in a server outlast connecting again, and with them the channe
     assert s.lines(100, [], 0) == []
 }
 
-priv fn old_by(id: u64, who: u64) -> Message { Message { id, channel: 201, guild: 100, author: User { id: who, name: "u$who", global: "User $who" }, text: "hey" } }
+/// As Discord hands it out: without a word of the server it is in.
+priv fn old_by(id: u64, who: u64) -> Message { Message { id, channel: 201, author: User { id: who, name: "u$who", global: "User $who" }, text: "hey" } }
 priv fn people_asked(a: App) -> Vec<str> {
     let out: Vec<str> = []
     for w in a.wishes { if w is .Say(t) { if t.contains("user_ids") { out.push(t.clone()) } } }
@@ -193,5 +195,35 @@ test "whoever wrote what is loaded is asked for once, and is then called as in t
         assert people_asked(a).len() == 1
         let _ = a.store.apply(ev("GUILD_MEMBERS_CHUNK", "{\"guild_id\":\"100\",\"members\":[{\"user\":{\"id\":\"7\",\"username\":\"u7\",\"global_name\":\"User 7\"},\"nick\":\"Sev\",\"roles\":[\"101\"]}]}", 1), 0)
         assert a.store.name_in(100, 7) == "Sev" && a.store.color_in(100, 7) == 0xFF0000
+        // And that is what stands beside the messages.
+        a.arrange()
+        assert called_beside(a, 5005) == "Sev" && called_beside(a, 5001) == "Annie"
     }
+}
+
+/// Whose name stands beside a message.
+priv fn called_beside(a: App, id: u64) -> str {
+    if a.laid.get_view(id) is .Some(k) { for w in k.sheet.words { if w.text == "Sev" || w.text == "Annie" || w.text.contains("User") || w.text == "Ana" { return w.text.clone() } } }
+    ""
+}
+
+test "one's own nickname, changed while the messages are on show, stands beside them at once" {
+    provide { Meter.Fixed } {
+        let a = App { now: 1_800_000_000_000, signed: true, w: 1240.0, h: 800.0, store: ready(), place: 100, open: 201, link: .Up }
+        a.store.fill(201, .Latest, [old_by(5001, 1)], 50)
+        a.arrange()
+        let _ = a.store.apply(ev("GUILD_MEMBER_UPDATE", "{\"guild_id\":\"100\",\"user\":{\"id\":\"1\",\"username\":\"me\"},\"nick\":\"Sev\",\"roles\":[]}", 1), 0)
+        a.arrange()
+        assert called_beside(a, 5001) == "Sev"
+    }
+}
+
+test "the card of someone stands beside them, and on the other side where there is no room" {
+    let a = App { w: 1240.0, h: 800.0 }
+    assert a.card_x(300.0, 400.0) == 408.0
+    assert a.card_x(1008.0, 1240.0) == 694.0
+    // From a menu it comes where the menu was.
+    a.over = .Menu { x: 500.0, y: 700.0, items: [] }
+    a.deed(.Card { user: 7 })
+    assert match a.over { .Card { user, x, y } => user == 7 && x == 500.0 && y == 700.0, _ => false }
 }

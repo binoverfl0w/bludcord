@@ -22,7 +22,7 @@ BLUDCORD_TOKEN in the environment is used instead when it is set; a bot's starts
 priv fn tell_out(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(text) catch { _ => {} } }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, ui.WindowHost, ui.FileDrops, ui.desktop.DesktopSys, ui.desktop.KeychainSys, ui.desktop.Host.Live, ui.desktop.CredentialHost.Live, desk.Native, desk.Desk.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited, ui.WindowHost, ui.FileDrops, ui.desktop.DesktopSys, ui.desktop.KeychainSys, ui.desktop.Host.Live, ui.desktop.CredentialHost.Live, desk.Native, desk.Desk.Live } {
         let demo = false
         let script = ""
         let args = std.os.args()
@@ -62,7 +62,7 @@ pub fn main() -> u8 {
         if show != "" {
             let seen = look_named(look) ?? { std.sys.Stdio.eprintln("bludcord: there is no look “$look”; there are discord, light and bludcord"); return 2 }
             site.local = true
-            return provide { http.Client.Live } { preview(site, script, show, shot, files, bot, wide.to_f32(), seen) }
+            return provide { http.Client.Live } { draw_reply(site, script, show, shot, files, bot, wide.to_f32(), seen) }
         }
         let world: World = if demo { .Demo } else { .Discord }
         if demo { site.cdn = "demo:" }
@@ -75,8 +75,8 @@ pub fn main() -> u8 {
 }
 
 /// Reads what a bot sends and shows it.
-priv fn preview(site: Site, script: str, file: str, shot: str, files: str, bot: str, wide: f32, look: u8) -> u8 needs { std.sys.Stdio,
-    ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
+priv fn draw_reply(site: Site, script: str, file: str, shot: str, files: str, bot: str, wide: f32, look: u8) -> u8 needs { std.sys.Stdio,
+    ui.WindowHost, ui.FileDrops, std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, http.Client, desk.Desk, desk.Native,
 } {
     let text = std.sys.Fs.read_text(if file == "-" { "/dev/stdin" } else { file }) catch { _ => { std.sys.Stdio.eprintln("bludcord: $file cannot be read"); return 2 } }
@@ -86,7 +86,7 @@ priv fn preview(site: Site, script: str, file: str, shot: str, files: str, bot: 
     let scratch = "${desk.scratch_dir()}/bludcord-preview-${std.sys.Clock.wall().ns}"
     if !bare_dir(desk.scratch_dir(), scratch) { std.sys.Stdio.eprintln("bludcord: $scratch cannot be made"); return 2 }
     bring_along(mut p, if files != "" { files } else if beside == "" { "." } else { beside }, scratch)
-    if is_theirs(look) { for m in p.messages { if m.poll is .Some(_) { p.doubt("a poll is drawn as bludcord draws it, not as Discord does") } } }
+    if is_there(look) { for m in p.messages { if m.poll is .Some(_) { p.doubt("a poll is drawn as bludcord draws it, not as Discord does") } } }
     for d in p.doubts { std.sys.Stdio.eprintln("note: $d") }
     p.wide = wide
     p.look = look

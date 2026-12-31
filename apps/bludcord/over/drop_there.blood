@@ -30,7 +30,7 @@ pub fn App.sift_drop(mut a: App) {
 
 pub fn draw_drop(a: App, s: Skin, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32) {
     let k = a.shelf
-    floating(mut v, s, "drop", x, y, w, h, 8.0, { move ev => wheel(.Shelf, move ev) }) { mut v =>
+    floating(mut v, s, "drop", x, y, w, h, .List, { move ev => wheel(.Shelf, move ev) }) { mut v =>
         if k.view.len() == 0 { say(mut v, if k.busy { "Loading..." } else { "No results found" }, 0.0, 0.0, w, h, Pen { size: 16.0, color: s.dim, mid: true }) }
         roll(a, mut v, .Shelf, w, h - 2.0) { mut v => for j in 0..k.view.len() {
             let (i, rx, ry, _, rh) = k.view[j]

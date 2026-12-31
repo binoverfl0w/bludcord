@@ -42,6 +42,20 @@ pub struct Share {
     pub up: bool = false
 }
 
+/// What is done to the user's voice before others hear it.
+@derive(Copy, Eq, Show)
+pub enum Treated {
+    /// Noise and echo are taken out, and it is sent when they speak.
+    Alone
+    /// Nothing is done to it, and all of it is sent.
+    Bare
+    /// As `noise`, `echo` and `gate` say.
+    Own
+}
+
+pub fn Treated.word(t: Treated) -> str { match t { .Alone => "alone", .Bare => "bare", .Own => "own" } }
+pub fn Treated.of(w: str) -> Treated { match w { "bare" => .Bare, "own" => .Own, _ => .Alone } }
+
 /// How the user wants to hear and be heard.
 pub struct Ears {
     pub input: str = ""
@@ -49,8 +63,10 @@ pub struct Ears {
     pub camera: str = ""
     pub in_gain: u64 = 100
     pub out_gain: u64 = 100
+    pub treated: Treated = .Alone
+    /// The rest is for a voice treated as one likes. `noise` is "strong", "gentle" or "off".
     pub gate: u64 = 0
-    pub clean: bool = true
+    pub noise: str = "strong"
     pub echo: bool = true
     pub muted: bool = false
     pub deaf: bool = false
@@ -68,6 +84,13 @@ pub struct Reel { pub id: str = "", pub name: str = "", pub url: str = "", pub w
 
 /// A voice message being spoken.
 pub struct Recorder { pub on: bool = false, pub channel: u64 = 0, pub since: i64 = 0, pub path: str = "", pub send: bool = false, pub loud: Vec<f32> = [] }
+
+/// How far the user is with trying the microphone.
+@derive(Copy, Eq, Show)
+pub enum Trying { None, Speaks, Hears }
+
+/// The microphone being tried: the user speaks, and then hears what others would have heard.
+pub struct Trial { pub at: Trying = .None, pub loud: Vec<f32> = [], pub mute: bool = false }
 
 /// A moving picture from the helper, as it is on the graphics card.
 pub struct Canvas { pub key: str, pub slot: u64, pub image: ui.ImageId = ui.ImageId.none(), pub w: u32 = 0, pub h: u32 = 0 }
@@ -107,6 +130,8 @@ pub enum AvNews {
     Level(f32)
     Recorded { path: str, secs: f32, wave: str }
     Devices(Devices)
+    /// The trial of the microphone plays back, or is over; `heard` whether anything was said.
+    Tried { over: bool, heard: bool }
     Trouble(str)
 }
 
@@ -117,6 +142,8 @@ const LET_IN: i64 = 15_000
 const RINGS: i64 = 60_000
 /// The helper is let go of when it had nothing to do for so long.
 const AV_REST: i64 = 20_000
+pub const GAINS: [u64; 8] = [10, 25, 40, 50, 60, 75, 90, 100]
+const VOICES: [(str, Treated); 3] = [("Voice isolation", .Alone), ("Studio", .Bare), ("Custom", .Own)]
 const LOUDER: [u64; 7] = [0, 25, 50, 75, 100, 150, 200]
 
 priv fn jreal(n: std.json.DocNode, key: str) -> f32 { if jget(n, key) is .Some(v) { (v.as_f64() ?? 0.0).to_f32() } else { 0.0 } }
@@ -146,6 +173,7 @@ pub fn av_news(line: str) -> Option<AvNews> {
         "level" => .Some(.Level(jreal(n, "to")))
         "recorded" => .Some(.Recorded { path: jstr(n, "path"), secs: jreal(n, "secs"), wave: jstr(n, "wave") })
         "devices" => .Some(.Devices(Devices { inputs: listed_devices(n, "inputs"), outputs: listed_devices(n, "outputs"), cameras: listed_devices(n, "cameras") }))
+        "try" => .Some(.Tried { over: jstr(n, "what") == "over", heard: jbool(n, "heard") })
         "trouble" => .Some(.Trouble(jstr(n, "text")))
         _ => .None
     }
@@ -163,12 +191,25 @@ pub fn App.av(mut a: App, what: str, more: str) {
     a.wish(.Av("{\"do\":\"$what\"${if more == "" { "" } else { ",$more" }}}"))
 }
 
+/// What the helper is to do to the voice.
+pub fn Ears.treatment(e: Ears) -> str {
+    let (noise, echo, gate) = match e.treated { .Alone => ("strong", true, 0u64), .Bare => ("off", false, 0u64), .Own => (e.noise.clone(), e.echo, e.gate) }
+    "\"gate\":$gate,\"noise\":\"$noise\",\"echo\":$echo,\"open\":${e.treated is .Bare}"
+}
+
+/// Which devices, how loud, and what is done to the voice.
+priv fn Ears.lines(e: Ears) -> Vec<str> {
+    [
+        "{\"do\":\"input\",\"device\":${quoted(e.input)},\"gain\":${e.in_gain},${e.treatment()},\"hold\":false}"
+        "{\"do\":\"output\",\"device\":${quoted(e.output)},\"gain\":${e.out_gain}}"
+    ]
+}
+
 /// The devices, and how loud everyone is.
 priv fn App.av_gear(mut a: App) {
     let e = a.prefs.ears
+    for l in e.lines() { a.wish(.Av(l.clone())) }
     let lines: Vec<str> = [
-        "{\"do\":\"input\",\"device\":${quoted(e.input)},\"gain\":${e.in_gain},\"gate\":${e.gate},\"clean\":${e.clean},\"echo\":${e.echo},\"hold\":false}"
-        "{\"do\":\"output\",\"device\":${quoted(e.output)},\"gain\":${e.out_gain}}"
         "{\"do\":\"mute\",\"on\":${e.muted || e.deaf}}"
         "{\"do\":\"deaf\",\"on\":${e.deaf}}"
     ]
@@ -182,7 +223,7 @@ pub fn App.gear_changed(mut a: App) { if a.helper.runs() { a.av_gear() } }
 /// Lets go of the helper when nothing needs it.
 pub fn App.av_rest(mut a: App) {
     if !a.helper.runs() { return }
-    if !(a.call.state is .Off) || a.tune.id != "" || a.reel.id != "" || a.rec.on || a.rec.path != "" || a.ringing.len() > 0 || a.clips.len() > 0 { a.av_busy = a.now; return }
+    if !(a.call.state is .Off) || a.tune.id != "" || a.reel.id != "" || !(a.trial.at is .None) || a.rec.on || a.rec.path != "" || a.ringing.len() > 0 || a.clips.len() > 0 { a.av_busy = a.now; return }
     if a.now - a.av_busy > AV_REST { a.helper = .Off; a.wish(.AvOff) }
 }
 
@@ -488,6 +529,7 @@ pub fn App.heard_av(mut a: App, n: AvNews) -> bool {
             let link = a.reel.url.clone()
             a.tune = Tune {}
             a.rec = Recorder {}
+            a.trial = Trial {}
             if a.reel.id != "" { a.reel.id = ""; a.reel.wrong = "It cannot be played here"; if a.helper is .Missing { a.reel = Reel {}; a.over = .None; a.browse(link) } }
             true
         }
@@ -519,6 +561,7 @@ pub fn App.heard_av(mut a: App, n: AvNews) -> bool {
             true
         }
         .Level(to) => {
+            if a.trial.at is .Speaks { a.trial.loud.push(to / 100.0); return true }
             if !a.rec.on { return false }
             a.rec.loud.push(to / 100.0)
             true
@@ -530,7 +573,12 @@ pub fn App.heard_av(mut a: App, n: AvNews) -> bool {
             a.post_voice(r.channel, path, secs, wave)
             true
         }
-        .Devices(d) => { a.devices = Devices { inputs: [c.clone() for c in d.inputs], outputs: [c.clone() for c in d.outputs], cameras: [c.clone() for c in d.cameras] }; a.name_devices(); true }
+        .Devices(d) => { a.devices = Devices { inputs: [c.clone() for c in d.inputs], outputs: [c.clone() for c in d.outputs], cameras: [c.clone() for c in d.cameras] }; a.name_devices(); a.name_gear(); true }
+        .Tried { over, heard } => {
+            if a.trial.at is .None { return false }
+            if over { a.trial = Trial { mute: !heard }; a.gear_changed() } else { a.trial.at = .Hears }
+            true
+        }
         .Trouble(text) => { a.fail(text); true }
         .Film { .. } | .Frame { .. } | .Dark(_) => true
     }
@@ -642,6 +690,83 @@ pub fn App.film_do(mut a: App, what: FilmDo) {
         .Web => {}
     }
 }
+
+// ---- other devices, while one speaks ----
+
+/// The menu of the microphones, or of the speakers. Each begins with the devices.
+priv fn App.gear_items(a: App, out: bool) -> Vec<Item> {
+    let e = a.prefs.ears
+    let sign: Icon = if out { .Speaker } else { .Mic }
+    let now = if out { e.output } else { e.input }
+    let all: Vec<Item> = [Item { label: p.0.clone(), icon: if p.1 == now { .Check } else { sign }, deed: .Device { out, id: p.1.clone() } } for p in device_picks(if out { a.devices.outputs } else { a.devices.inputs }, now)]
+    if !out { all.push(Item { label: "Your voice", icon: .Edit, deed: .More([Item { label: p.0.clone(), icon: if p.1 == e.treated { .Check } else { .Mic }, deed: .Treat(p.1) } for p in VOICES]) }) }
+    let loud = if out { e.out_gain } else { e.in_gain }
+    all.push(Item { label: if out { "How loud you hear" } else { "How loud you are" }, icon: .Speaker, deed: .More([Item { label: "$x %", icon: if x == loud { .Check } else { .Speaker }, deed: .Gain { out, to: x } } for x in GAINS]) })
+    all.push(Item { label: "Sound and camera", icon: .Gear, deed: .Fill(.Sound) })
+    all
+}
+
+/// `y` is where the menu ends.
+pub fn App.open_gear(mut a: App, out: bool, x: f32, y: f32) {
+    let all = a.gear_items(out)
+    a.av("devices", "")
+    a.menu(x, y - all.len().to_f32() * 34.0 - 14.0, move all)
+}
+
+/// The helper has named the devices: an open menu of them has them too.
+priv fn App.name_gear(mut a: App) {
+    let (x, y, n, out) = match a.over {
+        .Menu { x, y, items } => if items.len() > 0 { match items[0].deed { .Device { out, .. } => (x, y, items.len(), out), _ => return } } else { return }
+        _ => return
+    }
+    let all = a.gear_items(out)
+    a.menu(x, y + (n.to_f32() - all.len().to_f32()) * 34.0, move all)
+}
+
+pub fn App.take_gear(mut a: App, d: Deed) {
+    match d {
+        .Device { out, id } => if out { a.prefs.ears.output = id.clone() } else { a.prefs.ears.input = id.clone() }
+        .Gain { out, to } => if out { a.prefs.ears.out_gain = to } else { a.prefs.ears.in_gain = to }
+        .Treat(t) => a.prefs.ears.treated = t
+        _ => return
+    }
+    a.wish(.Save)
+    a.gear_changed()
+}
+
+// ---- trying the microphone ----
+
+/// Speaking, then hearing it, then nothing again.
+pub fn App.try_mic(mut a: App) {
+    match a.trial.at {
+        .None => {
+            if a.helper is .Missing { a.fail(no_av("Calls and voice messages")); return }
+            if a.rec.on { a.fail("A voice message is being spoken"); return }
+            a.hush_tune()
+            a.trial = Trial { at: .Speaks }
+            a.av("try", "\"what\":\"hear\"")
+            a.gear_tried()
+        }
+        .Speaks => a.av("try", "\"what\":\"play\"")
+        .Hears => a.end_trial()
+    }
+}
+
+/// It is tried as the form says, though nothing of that is kept yet.
+pub fn App.gear_tried(mut a: App) {
+    if a.trial.at is .None { return }
+    for l in a.ears_asked().lines() { a.wish(.Av(l.clone())) }
+}
+
+pub fn App.end_trial(mut a: App) {
+    if a.trial.at is .None { return }
+    a.trial = Trial {}
+    a.av("try", "\"what\":\"stop\"")
+    a.gear_changed()
+}
+
+/// Nobody tries it once the form is gone.
+pub fn App.mind_trial(mut a: App) { if !(a.over is .Form && a.form.duty is .Sound) { a.end_trial() } }
 
 // ---- voice messages ----
 

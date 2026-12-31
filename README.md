@@ -3,16 +3,14 @@
 <p align="center"><a href="https://binoverfl0w.github.io/bludcord/">binoverfl0w.github.io/bludcord</a></p>
 
 A Discord client for Linux, macOS and Windows, written in [Blood](https://github.com/anomalyco/blood): gateway, REST and
-window, one 14 MB program without a browser in it. Calls, films and voice messages are handled by a small C++ program beside it,
+window, one 16 MB program without a browser in it. Calls, films and voice messages are handled by a small C++ program beside it,
 `bludcord-av`, which runs only while it is needed (on Linux; see [Systems](#systems)), and vector stickers are drawn by an even smaller one, `bludcord-sticker`.
 
-![Messages](docs/messages.png)
-![Going anywhere](docs/quick.png)
-![A chain beside its channel](docs/chain.png)
-![In a call](docs/call.png)
-![The page for signing in, with its drop](docs/drop.png)
+![A channel, in the look called Vein](site/img/messages.webp)
+![One window in its five looks: Vein, Glass, Clear, Blood and Teams](site/img/looks.webp)
 
-The pictures show `bludcord --demo`, a made-up account that works without a network.
+The pictures show `bludcord --demo`, a made-up account that works without a network; `tools/pictures.py` takes them.
+bludcord is not affiliated with Discord.
 
 ## Systems
 
@@ -78,15 +76,16 @@ It is drawn as Discord draws it in the dark: messages, embeds, buttons, menus an
 in its colours, to a pixel or two when measured against [discord-ui-mcp](https://github.com/jamie5w/discord-ui-mcp), to which
 thanks are due. Discord's letters are not free to pass on, so others of the same width stand in for them; emoji are those of
 your system, what is hidden is under a plain lid where Discord blurs it, and polls look as bludcord has them. `--look light` is
-Discord's light look, and `--look bludcord` is how it looks to people who use bludcord. bludcord is not made or approved by
+Discord's light look, and `--look bludcord` is how it looks to people who use bludcord. bludcord is not affiliated with
 Discord.
 
 ## Newer versions
 
 Once a day bludcord asks GitHub (`api.github.com`) which release is the last, and says so when it is newer than the one you
 have. GitHub sees your address and that bludcord asks; nothing of your Discord account goes along. **What is new** opens the
-release's page in your browser, and the rest is up to you: nothing is fetched or replaced by itself. **New versions** in the
-settings switches the asking off, and `--demo` never asks.
+release's page in your browser, and the rest is up to you: nothing is fetched or replaced by itself. While Blood's own server
+is open, GitHub is asked in the same way, every half hour, which releases of Blood there are. **New versions** in the
+settings switches all of it off, and `--demo` never asks.
 
 ## What stays on the disk
 
@@ -114,7 +113,8 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
   you may not use (they need Nitro, or a role) are shown faded, with the reason
 - stickers of every kind that move, Discord's own vector ones among them
 - calls: voice channels, stages, private and group calls, with camera, screen sharing (with its sound) both ways,
-  end-to-end encryption, the soundboard, noise and echo removal, and a loudness for each person
+  end-to-end encryption, the soundboard, a loudness for each person, and voice isolation, studio
+  sound or your own mix of noise and echo removal for your voice, which you can try out first
 - GIFs play by themselves while they are in sight; a picture is copied, saved or opened from the menu of its message
   or, once it is large, with a right click
 - videos, sounds and voice messages play in the window
@@ -126,13 +126,17 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
 - chains: "Open chain" in the menu of a message puts only that conversation beside the chat (see below)
 - a server's banner over its channels; in Blood's own server (known by its number, not its name) blood
   runs from the red letters in it, further the more channels are unread; it drips now and then, dries and starts elsewhere, and faster while the
-  mouse is there; `#123` leads to that issue, and code is coloured as Blood when it does not say what it is
+  mouse is there; `#123` leads to that issue, code is coloured as Blood when it does not say what it is, and the last release of
+  Blood stands over the channels, with those before it a click away
 - Markdown, code with colours, embeds, Discord's own and the usual emoji
-- what is meant for you, a mention or an answer to you, stands on red
+- what is meant for you, a mention or an answer to you, stands out from the rest
 - who wrote to you in private, or in a group, stands with their face above the servers until you have read it
 - spoilers, opened with a click; the preview of a hidden link is hidden with it
-- notifications, four looks after [blood-lang.org](https://blood-lang.org) and one after Microsoft Teams, with its own
-  letters or the system's
+- notifications
+- five looks: Vein, where everyone hangs as a drop on one line through the talk; Glass, panes over a picture of mountains, so
+  far tried on Linux only; Clear, plain and made for reading; Blood, after [blood-lang.org](https://blood-lang.org); and one
+  after Microsoft Teams. Nine sets of colours, dark and light, go with any of them, and so do up to six of your own, which can
+  be sent to a friend as a line of text. The letters are its own or any font on your computer, as large as you like to read them
 - it starts with the page you left, before Discord has answered
 
 What it does not do: Nitro, the shop, quests and boosts, activities inside its own window, webhooks and AutoMod,
@@ -164,12 +168,13 @@ else speaks meanwhile. The bell says whether they are pinged. Escape closes the 
 | Ctrl+K | go to a server, channel or person |
 | Ctrl+F | search |
 | Ctrl+G, Ctrl+S, Ctrl+E | GIFs, stickers, emoji; what you looked for in one goes along to the next |
-| Shift+click | in there: take one and keep it open for more; Enter then sends |
+| Shift+click | in there: take one and keep it open for more; Enter then sends (a GIF or a sticker goes at once) |
 | Ctrl+L | put the list of channels away, or back |
 | Alt+Up, Alt+Down | next channel; with Shift, the next unread one |
 | Up | edit your last message |
 | Shift+Enter | new line |
 | Ctrl+Shift+M, Ctrl+Shift+D | in a call: mute; hear nothing |
+| F, S, Left, Right | over a shared screen or a camera that was clicked: the whole screen; who is speaking; the next one |
 | Space, Left, Right | in a film: pause, five seconds back or on |
 | Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined; Ctrl+U in an empty box picks files, as does a double click on the plus |
 
@@ -180,9 +185,10 @@ On a Mac it is Cmd instead of Ctrl.
     ./build.sh            # makes build/bludcord and what belongs beside it
     ./build.sh --install  # and, on Linux, links it into ~/.local/bin and adds it to the menu
 
-It takes Blood 0.0.19 and `clang` 19 or newer (`BLOOD_CC=clang-20` where it has a number); on Linux also the headers of
-Wayland, xkbcommon, xcb, FreeType, HarfBuzz and fontconfig. At run time a browser signs you in. On Linux `zenity` chooses
-files, `wl-paste` pastes pictures and `wl-copy` (`xclip` under X11) copies them, `notify-send` notifies.
+It takes Blood 0.0.28 (any `blood` that is installed offers to get it) and `clang` 19 or newer (`BLOOD_CC=clang-20`
+where it has a number); on Linux also the headers of Wayland, xkbcommon, xcb, FreeType, HarfBuzz and fontconfig. At run
+time a browser signs you in. On Linux `zenity` chooses files, `wl-paste` pastes pictures and `wl-copy` (`xclip` under
+X11) copies them, `notify-send` notifies.
 
 `bludcord-av` needs a C++20 compiler and the headers of opus, libpulse, PipeWire, FFmpeg, libsodium, OpenSSL, libcurl (with
 WebSockets), libsystemd, webrtc-audio-processing and rnnoise. `build.sh` fetches Discord's own
@@ -194,8 +200,7 @@ and does everything but calls, films and voice messages. Sharing a screen goes t
 fetches (checking its sum) and builds with `meson` and `ninja`. It is started for one sticker and gone 0.02 seconds later,
 so what comes from the network is not read inside bludcord. Without it those stickers stay blank.
 
-There is no Blood for Windows yet. Linux writes LLVM's code for it, and `tools/release/windows.py` compiles and links that on
-Windows.
+For Windows, Linux writes LLVM's code, and `tools/release/windows.py` compiles and links that on Windows.
 
 ### Releases
 
@@ -215,7 +220,7 @@ The Linux build is made on Ubuntu 24.04 with everything linked in that a desktop
 |---|---|
 | `apps/bludcord/` | the program: Discord's data (`discord`), signing in (`door`), what is fetched and sent (`errands`), what it knows (`state`), the window (`pages`, `over`, `talk`, `text`, `look`), the drop and the blood (`blood`), the made-up account (`demo`) |
 | `pkg/desk/` | what the desktop does for it, on each system: other programs, notifications, files, secrets, emoji |
-| `pkg/ui`, `pkg/http` | changed copies of Blood's packages; [pkg/README.md](pkg/README.md) says why |
+| `pkg/ui` | a changed copy of Blood's package; [pkg/README.md](pkg/README.md) says why |
 | `helpers/` | `bludcord-av` and `bludcord-sticker` |
 | `assets/` | letters and the icon |
 | `tools/` | tests, the made-up Discord, and what makes a release |
@@ -229,12 +234,20 @@ sight, and in `~/.cache/bludcord` 200 MB of pictures no older than 30 days.
 
 ## Letters
 
-`assets/fonts/` has cuts of Open Mono Kinky (SIL Open Font License, `OFL.txt` in it) and belongs beside `bludcord` as `fonts/`. Without it, or with
-**Its own letters** switched off, the system's fonts are used from the next start on.
+`assets/fonts/` has cuts of Open Mono Kinky (SIL Open Font License, `OFL.txt` in it) and belongs beside `bludcord` as `fonts/`. Without it
+the system's fonts are used. **Letters** in the settings has every other font that is installed on the computer; one that is
+gone again gives way to the system's.
+
+`assets/fonts/vein/` is for the look called Vein: weights cut from Atkinson Hyperlegible Next, which the Braille Institute had
+made to keep letters apart that are easily mixed up (SIL Open Font License, `OFL.txt` there).
+
+`assets/fonts/glass/` is for the look called Glass: Inter by Rasmus Andersson (SIL Open Font License, `OFL.txt` there).
+
+`assets/fonts/clear/` is for the look called Clear: IBM Plex Sans as IBM made it (SIL Open Font License, `OFL.txt` there).
 
 `assets/fonts/teams/` is for the Teams look only and is used there either way: Selawik, which Microsoft made to take the same
 room as Segoe UI (SIL Open Font License, `OFL.txt` there), a slanted cut of it under a name of its own, and
-signs from Fluent UI System Icons (MIT, `LICENSE-signs`). bludcord is not made or approved by Microsoft.
+signs from Fluent UI System Icons (MIT, `LICENSE-signs`). bludcord is not affiliated with Microsoft.
 
 `assets/fonts/discord/` is for `--preview` only: Noto Sans SemiCondensed and Noto Sans Mono (SIL Open Font License, `OFL.txt` there),
 cut down to fewer letters and with their line moved to where Discord's sits.

@@ -44,7 +44,7 @@ priv fn Needs.text(mut n: Needs, t: str) {
 
 /// The emoji of a line that stands on full ink, in the colour of its letters.
 priv fn Needs.stamped(mut n: Needs, t: str, s: Skin) {
-    if !may_glyph(t) || s.office { return }
+    if !may_glyph(t) || s.office || s.clear { return }
     for (glyph, bit) in pieces(t) { if glyph { n.pics.push(inked_glyph(bit, n.g, s.back)) } }
 }
 
@@ -73,10 +73,16 @@ pub fn App.want_around(mut a: App) {
     let n = Needs { g: a.scene() }
     gather(a, mut n)
     for p in n.pics { a.want(p) }
+    if a.tile_film() is .Some(p) { a.want(p) }
 }
 
 priv fn gather(a: App, mut n: Needs) {
+    if a.glassy() && a.prefs.wall > 0 { n.pics.push(wall_pic(a.skin())) }
     n.user(a, a.store.me.id)
+    for f in a.files { if picture_name(f) { n.pics.push(file_pic(f, a.scale)) } }
+    for f in a.chain.desk.files { if picture_name(f) { n.pics.push(file_pic(f, a.scale)) } }
+    if a.gif is .Some(r) { if r.pic is .Some(p) { n.pics.push(p.clone()) } }
+    if a.chain.desk.gif is .Some(r) { if r.pic is .Some(p) { n.pics.push(p.clone()) } }
     if a.on_react.message != 0 {
         n.pics.push(emoji_pic(a.on_react.emoji, REACT_PIC, n.g))
         if a.reactors.get_view(react_key(a.on_react.message, a.on_react.emoji)) is .Some(r) { for id in r.ids { n.text(a.store.name_in(a.place, id)) } }
@@ -94,7 +100,8 @@ priv fn gather(a: App, mut n: Needs) {
         for id in a.store.talks() { if y > 0.0 - a.talk_h() && y < a.h { n.channel(a, id) }; y += a.talk_h() }
     } else {
         n.text(a.store.guild_name(a.place))
-        if a.banner() is .Some(p) { n.pics.push(p.clone()); y += a.side_lead() - HEAD }
+        if a.banner() is .Some(p) { n.pics.push(p.clone()); y -= HEAD }
+        y += a.side_lead()
         for l in a.list {
             if y > -40.0 && y < a.h { match l { .Item { id, .. } => n.text(a.store.title(id)), .Group { id, .. } => n.text(a.store.title(id)), .Voice { user } => n.user(a, user) } }
             y += line_h(l)
@@ -102,13 +109,13 @@ priv fn gather(a: App, mut n: Needs) {
     }
     if a.open != 0 {
         n.channel(a, a.open)
-        n.stamped(a.store.title(a.open), skin_of(a.prefs.skin))
-        if a.store.channels.get_view(a.open) is .Some(c) { if c.kind is .Dm && c.people.len() > 0 { n.stamped(a.store.presence(c.people[0]).doing, skin_of(a.prefs.skin)) } }
+        n.stamped(a.store.title(a.open), a.skin())
+        if a.store.channels.get_view(a.open) is .Some(c) { if c.kind is .Dm && c.people.len() > 0 { n.stamped(a.store.presence(c.people[0]).doing, a.skin()) } }
         if a.store.channels.get_view(a.open) is .Some(c) { n.text(c.topic) }
         for id in a.store.typists(a.open, a.now) { n.text(a.store.name_in(a.guild(), id)) }
         if a.panel_now() is .People {
             y = -a.slides[Pane.Side2.ix()]
-            for s in a.store.roll.seats {
+            for s in a.seated() {
                 if y > -50.0 && y < a.h { match s { .One { user } => n.user(a, user), .Head { role, .. } => if a.store.guilds.get_view(a.guild()) is .Some(k) { if k.role(role) is .Some(r) { n.text(r.name) } }, .Gap => {} } }
                 y += seat_h(s)
             }
@@ -128,7 +135,20 @@ priv fn gather(a: App, mut n: Needs) {
             if h.pic is .Some(p) { n.pics.push(p.clone()) }
             n.text(h.label); n.text(h.note)
         }
-        if a.is_forum() { for p in a.posts { n.user(a, p.who); n.text(p.first); n.text(a.store.title(p.channel)) } }
+        if a.is_forum() {
+            let (at, _, _) = a.posts_laid()
+            let up = a.slides[Pane.Forum.ix()]
+            for i in 0..a.posts.len() {
+                // Some more than are seen, so that scrolling finds them there.
+                if at[i].1 + TILE_H < up - 200.0 || at[i].1 > up + a.h + 200.0 { continue }
+                let p = a.posts[i].clone()
+                n.user(a, p.who)
+                n.text(p.first)
+                n.text(a.store.title(p.channel))
+                if a.post_pic(p) is .Some(pic) { n.pics.push(pic.clone()) }
+            }
+            if a.store.channels.get_view(a.open) is .Some(c) { for t in c.tags { n.text(t.emoji.name); n.text(t.name) } }
+        }
     } else if a.place == 0 { for id in a.friends() { n.user(a, id) } }
     for t in a.toasts { n.text(t.text) }
     match a.over {

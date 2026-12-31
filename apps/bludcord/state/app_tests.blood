@@ -2,14 +2,38 @@
 namespace bludcord
 
 test "settings survive a round trip" {
-    let p = Prefs { skin: 2, people: false, notify: false, calm: true, folded: true, place: 77, shut: [5, 6] }
+    let p = Prefs { look: OFFICE, colours: 6, people: false, notify: false, calm: true, folded: true, wall: 73, place: 77, shut: [5, 6] }
     p.last.insert(77, 88)
     let q = prefs_of(prefs_json(p))
-    assert q.skin == 2 && !q.people && !q.notify && q.calm && q.folded && q.place == 77 && q.shut == [5, 6]
+    assert q.look == OFFICE && q.colours == 6 && !q.people && !q.notify && q.calm && q.folded && q.wall == 73 && q.place == 77 && q.shut == [5, 6]
     assert q.last.get_cloned(77) == .Some(88)
     // A broken file is as good as none.
     assert prefs_of("{oops").people == Prefs {}.people
-    assert prefs_of("{\"look\":99}").skin == 4
+    let far = prefs_of("{\"look\":99,\"colours\":99}")
+    assert far.look == VEIN && far.colours == colours_of_look(VEIN)
+}
+
+test "settings from before looks and colours were two things stay as they were" {
+    for (was, look, colours) in [(0u64, BLOODY, 0u8), (1, OFFICE, 1), (2, BLOODY, 2), (3, BLOODY, 3), (4, BLOODY, 4)] {
+        let p = prefs_of("{\"look\":$was,\"letters\":true}")
+        assert p.look == look && p.colours == colours
+    }
+    let new = prefs_of("")
+    assert new.look == VEIN && new.colours == colours_of_look(VEIN)
+}
+
+test "another look leaves the colours as they are, and other colours the look" {
+    provide { Meter.Fixed } {
+        let a = App {}
+        // Also those that the look before it was made with.
+        for colours in [a.prefs.colours, 1, 7, 0] {
+            let _ = a.update(.Colours(colours))
+            for look in LOOK_ROW {
+                let _ = a.update(.Look(look))
+                assert a.prefs.look == look && a.prefs.colours == colours
+            }
+        }
+    }
 }
 
 test "powers modulo a number" {

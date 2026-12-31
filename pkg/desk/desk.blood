@@ -15,6 +15,7 @@ pub shareable service Desk {
     /// Opens a web address where such are opened.
     fn browse(url: str) -> bool
     /// A note beside the clock. The words may come from strangers: they are never read as options or markup.
+    /// On Linux it carries the picture `app`.png that lies beside the program.
     fn notify(app: str, title: str, body: str)
     /// Lets the user choose files; none of them when they thought better of it. Fails where that can not be asked.
     fn pick_files(title: str) -> Vec<str> fails { Error }
@@ -30,7 +31,7 @@ pub shareable service Desk {
 }
 
 /// On Linux each is done by the program that is there for it, on macOS and Windows by the system.
-pub layer Desk.Live: Desk needs { std.sys.Process, Native, ui.desktop.Host, ui.desktop.CredentialHost } {
+pub layer Desk.Live: Desk needs { std.sys.Process, std.sys.Fs, Native, ui.desktop.Host, ui.desktop.CredentialHost } {
     fn browse(url: str) -> bool {
         if std.os.target() is .Linux {
             let _ = Native.huge(1)
@@ -45,7 +46,7 @@ pub layer Desk.Live: Desk needs { std.sys.Process, Native, ui.desktop.Host, ui.d
         match std.os.target() {
             .Windows => { let _ = Native.note(std.bytes.of_str(title), std.bytes.of_str(body)) }
             .MacOs => ui.desktop.notify(ui.desktop.Notification { title: title.clone(), body: body.clone() }) catch { _ => {} }
-            _ => { let _ = ran(["notify-send", "--app-name=$app", "--icon=user-available", "--", bare(title), bare(body)]) }
+            _ => { let _ = ran(["notify-send", "--app-name=$app", "--icon=${icon_of(app)}", "--hint=string:desktop-entry:$app", "--", bare(title), bare(body)]) }
         }
     }
 
@@ -125,6 +126,12 @@ pub layer Desk.Live: Desk needs { std.sys.Process, Native, ui.desktop.Host, ui.d
             }
         }
     }
+}
+
+/// The program's picture where it lies beside it, or else the name that the desktop's own icons may have it under.
+priv fn icon_of(app: str) -> str needs { Native, std.sys.Fs } {
+    let path = beside("$app.png")
+    if path.starts_with("/") { path } else { app.clone() }
 }
 
 /// Text without the markup that a notification's words can have on Linux.

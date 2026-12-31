@@ -108,6 +108,8 @@ class Run:
             os.makedirs(tools)
             self.photo = f"{self.home}/a photo.png"
             open(self.photo, "wb").write(base64.b64decode(DOT))
+            if name == "acts":
+                subprocess.run(["magick", "-size", "300x200", "gradient:#ff2020-#ffe020", self.photo], check=True)
             for name_, more in (("notify-send", ""), ("xdg-open", ""), ("zenity", f"echo '{self.photo}'"), ("wl-paste", "exit 1"), ("wl-copy", f"cat > '{self.home}/clipboard'; sleep 20 &"), ("secret-tool", "exit 1"),
                                 ("google-chrome-stable", f"'{CHROME}' --headless=new \"$@\" 4>&1 | tee -a '{self.home}/heard' >&4" if CHROME else "exit 1")):
                 open(f"{tools}/{name_}", "w").write(f"#!/bin/sh\nfor x in {name_} \"$@\"; do printf '%s|' \"$x\"; done >> '{self.home}/called'\necho >> '{self.home}/called'\n{more}\n")
@@ -249,6 +251,7 @@ def main():
             wait 200
             pick File
             wait 900
+            shot photo.png
             type with a photo
             key enter
             wait 1500
@@ -410,13 +413,30 @@ def main():
             pick Send
             wait 700
             shot 2.png
+            more message number 119
+            wait 300
+            pick Reply
+            wait 300
             click 850 748
             wait 500
             type cat
             wait 900
             shot 3.png
-            pick a cat
+            move 560 360
+            wait 1500
+            shot 3x.png
             wait 700
+            shot 3y.png
+            move 700 200
+            wait 400
+            pick a cat
+            wait 400
+            type look at this
+            wait 200
+            shot 3b.png
+            key enter
+            wait 700
+            shot 3c.png
             click 886 748
             wait 600
             pick Wave
@@ -561,7 +581,7 @@ def main():
             pick House rules
             wait 300
             shot 5.png
-            click 800 599
+            click 720 599
             wait 300
             shot 6.png
             pick Keep it at
@@ -663,10 +683,10 @@ def main():
             wait 1500
             click 40 105
             wait 1800
-            move 456 688
+            move 400 688
             wait 900
             shot 1.png
-            right 456 688
+            right 400 688
             wait 600
             shot 2.png
             key esc
@@ -772,7 +792,12 @@ def main():
 
     def shift():
         # In a server of one's own a channel goes under another category, where the rights are others, and takes them over. Then the
-        # category goes over the first; and the channel is opened, with its emoji in black.
+        # category goes over the first; and the channel is opened, with its emoji in black,
+        # which is so where the open one lies on red: in the look called Blood.
+        def blood(home):
+            os.makedirs(f"{home}/config/bludcord")
+            open(f"{home}/config/bludcord/prefs.json", "w").write('{"look": 0, "colours": 0}')
+
         out["shift"] = Run("shift", """
             wait 3200
             click 36 105
@@ -800,7 +825,7 @@ def main():
             click 150 183
             wait 700
             shot 7.png
-        """, token="test-token", controls=[
+        """, token="test-token", before=blood, controls=[
             (2.2, {"event": "GUILD_CREATE", "d": {"id": "6000", "name": "Own Hall", "icon": None, "owner_id": "1000001", "member_count": 1,
                                                   "roles": [{"id": "6000", "name": "@everyone", "permissions": str(1 << 10 | 1 << 11 | 1 << 16), "position": 0, "color": 0, "hoist": False, "mentionable": False}],
                                                   "channels": [{"id": i, "type": t, "name": n, "position": p, "parent_id": u, "permission_overwrites": o, "last_message_id": None} for i, t, n, p, u, o in (
@@ -819,6 +844,20 @@ def main():
             key ctrl+,
             wait 500
             shot 3.png
+            key esc
+            wait 300
+            key ctrl+k
+            wait 300
+            type Blood
+            wait 300
+            key enter
+            wait 2500
+            shot 5.png
+            click 180 85
+            wait 400
+            shot 6.png
+            click 180 165
+            wait 500
         """, token="test-token", again="wait 1500\nshot 4.png")
 
     def preview():
@@ -841,7 +880,34 @@ def main():
                           run(f"{home}/sent.json", "--wide", "500", "--look", "bludcord", "--shot", f"{shots}/preview-4.png"),
                           run(f"{home}/sent.json", "--look", "teams", "--shot", f"{shots}/preview-3.png"))
 
-    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, shift, fresh, preview)]
+    def dress():
+        # Colours that a friend sent as a line are put on and are there again after the next start; and a font that the settings
+        # name but the computer has not leaves nothing unwritten.
+        def odd(home):
+            os.makedirs(f"{home}/config/bludcord")
+            open(f"{home}/config/bludcord/prefs.json", "w").write('{"look": 2, "colours": 5, "font": {"words": "No Such Font", "code": "Nor This"}}')
+
+        out["dress"] = Run("dress", """
+            wait 2000
+            shot 1.png
+            key ctrl+,
+            wait 500
+            click 890 297
+            wait 600
+            wheel 990 550 900
+            wait 400
+            click 990 667
+            wait 200
+            key ctrl+a
+            type Moss: 10180f 0b110a e4efe0 8fd06a e5484d e3b341 5fcf8f 7fb7ff
+            wait 400
+            shot 2.png
+            key enter
+            wait 700
+            shot 3.png
+        """, token="test-token", before=odd, again="wait 1500\nshot 4.png")
+
+    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, shift, fresh, dress, preview)]
     if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
     # A slow machine is not given everything at once.
     few = len(all_) if SLOW == 1 else 2
@@ -899,8 +965,12 @@ def main():
         agents = {tuple(l["agents"]) for l in d.lines if "agents" in l}
         check("sends one User-Agent, never Blood's", agents and all(len(a) == 1 and "blood" not in a[0].lower() for a in agents), agents)
 
+    moved = lambda run, a, b, where: float(subprocess.run(["magick", "compare", "-metric", "RMSE", "-extract", where, f"{shots}/{run}-{a}.png", f"{shots}/{run}-{b}.png", "null:"], capture_output=True, text=True).stderr.split("(")[-1].rstrip(") \n") or 0)
+
     if "acts" in out:
         c = out["acts"]
+        inks = subprocess.run(["magick", f"{shots}/acts-photo.png", "-crop", "1x1+400+650", "-format", "%[fx:u.r>.8&&u.g<.4&&u.b<.3]", "info:"], capture_output=True, text=True).stdout
+        check("shows a picture before it is sent", inks == "1", inks)
         sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages")]
         check("answers a message", len(sent) > 1 and "message_reference" in sent[1], sent[1:2])
         check("edits from the menu", [l["body"] for l in c.lines if l.get("rest") == "PATCH"] == [{"content": "an answer of mine"}])
@@ -909,6 +979,8 @@ def main():
         check("sends a file", len(whole) == 1 and 'filename="a photo.png"' in whole[0] and '"attachments":[{"id":0,"filename":"a photo.png"}]' in whole[0] and "PNG" in whole[0], whole)
         check("writes in private", [l["body"]["content"] for l in c.rest("POST", "/channels/3001/messages")] == ["psst"])
         check("tells of a private message elsewhere", any(x.startswith("notify-send|") and "a word in private" in x for x in c.called), c.called)
+        icon = os.path.join(os.path.dirname(os.path.realpath(app)), "bludcord.png")
+        check("and with its own icon", os.path.exists(icon) and any(x.startswith("notify-send|") and f"|--icon={icon}|" in x for x in c.called), c.called)
         posts = [l["body"] for l in c.rest("POST", "/channels/2003/threads")]
         check("starts a forum's post", len(posts) == 1 and posts[0]["name"] == "A new *post*" and posts[0]["message"]["content"] == "with more to it", posts)
 
@@ -917,7 +989,9 @@ def main():
         sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages")]
         polls = [b["poll"] for b in sent if b.get("poll")]
         check("plays: asks a poll", len(polls) == 1 and polls[0]["question"]["text"] == "Tea or coffee?" and [a["poll_media"]["text"] for a in polls[0]["answers"]] == ["Tea", "Coffee"], sent)
-        check("plays: finds and sends a GIF", any(b.get("content") == "https://tenor.com/view/a-cat-1" for b in sent) and any("q=cat" in l["query"] for l in c.rest("GET", "/gifs/search")), sent)
+        check("plays: finds a GIF and sends it with words, as an answer", any(b.get("content") == "look at this\nhttps://tenor.com/view/a-cat-1" and b.get("message_reference") for b in sent) and any("q=cat" in l["query"] for l in c.rest("GET", "/gifs/search")), sent)
+        tile = "150x112+484+312"
+        check("plays: a GIF of the search moves under the mouse", moved("plays", "3x", "3y", tile) > 0.03 and moved("plays", "3", "3x", tile) > 0.03, (moved("plays", "3x", "3y", tile), moved("plays", "3", "3x", tile)))
         check("plays: sends a sticker", any(b.get("sticker_ids") == ["801"] for b in sent), sent)
         on = [l["body"] for l in c.rest("POST", "/channels/3001/messages")]
         check("plays: forwards", len(on) == 1 and on[0]["message_reference"]["type"] == 1 and on[0]["message_reference"]["channel_id"] == "2001", on)
@@ -928,16 +1002,15 @@ def main():
 
     if "pictures" in out:
         c = out["pictures"]
-        moved = lambda a, b, where: float(subprocess.run(["magick", "compare", "-metric", "RMSE", "-extract", where, f"{shots}/pictures-{a}.png", f"{shots}/pictures-{b}.png", "null:"], capture_output=True, text=True).stderr.split("(")[-1].rstrip(") \n") or 0)
-        check("pictures: a GIF of the search plays by itself", moved(1, 2, "320x200+505+290") > 0.03, moved(1, 2, "320x200+505+290"))
-        check("pictures: so does a long one sent as a file", moved(1, 2, "320x200+505+502") > 0.03, moved(1, 2, "320x200+505+502"))
+        check("pictures: a GIF of the search plays by itself", moved("pictures", 1, 2, "320x200+505+290") > 0.03, moved("pictures", 1, 2, "320x200+505+290"))
+        check("pictures: so does a long one sent as a file", moved("pictures", 1, 2, "320x200+505+502") > 0.03, moved("pictures", 1, 2, "320x200+505+502"))
         # Once each for where it stands, and once more for the viewer; none is asked for over and over.
         asked = [l["cdn"] for l in c.lines if l.get("cdn", "").endswith(".mp4")]
         check("pictures: the film is fetched as often as it is shown anew", 2 <= len(asked) <= 3, asked)
         check("pictures: goes to the clipboard as a PNG, both times", len([x for x in c.called if x == "wl-copy|--type|image/png|"]) == 2 and open(f"{c.home}/clipboard", "rb").read(8) == b"\x89PNG\r\n\x1a\n", c.called)
         saved = f"{c.home}/saved/cat.mp4"
         check("pictures: is saved", os.path.exists(saved) and b"ftyp" in open(saved, "rb").read(12), os.listdir(c.home))
-        check("pictures: escape goes from the menu to the picture, and then to the messages", moved(7, 8, "200x60+330+710") > 0.02, moved(7, 8, "200x60+330+710"))
+        check("pictures: escape goes from the menu to the picture, and then to the messages", moved("pictures", 7, 8, "200x60+330+710") > 0.02, moved("pictures", 7, 8, "200x60+330+710"))
 
     if "bots" in out:
         c = out["bots"]
@@ -1110,13 +1183,28 @@ def main():
             yellow.append(sum(1 for x in range(80, 300) for y in range(170, 196) for r, g, b in [at(x, y)[:3]] if r > 180 and g > 130 and b < 120))
         check("shift: the emoji of the open channel is as black as its name", yellow[0] > 40 and yellow[1] == 0, yellow)
 
+    if "dress" in out:
+        from calls import pixels
+        kept = json.load(open(f"{out['dress'].home}/config/bludcord/prefs.json"))
+        check("dress: the colours are kept, and the letters stay as they were", kept["colours"] == 100 and [(o["name"], o["inks"].split()[0]) for o in kept["own"]] == [("Moss", "#10180f")] and kept["font"]["words"] == "No Such Font", kept)
+        seen = []
+        for n in range(1, 5):
+            w, h, at = pixels(f"{shots}/dress-{n}.png")
+            spots = [at(x, y)[:3] for x in range(330, 990, 2) for y in range(80, 700, 2)]
+            seen.append((sum(max(abs(a - b) for a, b in zip(p, (0x10, 0x18, 0x0f))) < 2 for p in spots) / len(spots), sum(min(at(x, y)[:3]) > 170 for x in range(360, 430) for y in range(22, 46))))
+        check("dress: they are worn while they are chosen, afterwards, and from the next start on", seen[0][0] == 0 and all(s[0] > 0.3 for s in seen[1:]), seen)
+        check("dress: a font that is not there gives way to another", min(s[1] for s in seen) > 100, seen)
+
     if "fresh" in out:
         c = out["fresh"]
         page = "https://github.com/binoverfl0w/bludcord/releases/tag/v99.0.0"
         asked = [l["release"] for l in c.lines if "release" in l]
         check("fresh: the last release is asked for once", len(asked) == 1, asked)
         check("fresh: nothing of the account goes along", all(not {"authorization", "cookie", "x-super-properties", "referer"} & {k.lower() for k in h} and h.get("User-Agent") == "bludcord" for h in asked), asked)
-        check("fresh: the page of the newer one opens in the browser", [l for l in c.called if "releases" in l] == [f"xdg-open|{page}|"], c.called)
+        check("fresh: the page of the newer one opens in the browser", [l for l in c.called if "bludcord/releases" in l] == [f"xdg-open|{page}|"], c.called)
+        asked = [l["versions"] for l in c.lines if "versions" in l]
+        check("fresh: Blood's releases are asked for in its server, with nothing of the account", len(asked) == 1 and all(not {"authorization", "cookie", "x-super-properties", "referer"} & {k.lower() for k in h} and h.get("User-Agent") == "bludcord" for h in asked), asked)
+        check("fresh: and one before the last opens in the browser", [l for l in c.called if "blood/releases" in l] == ["xdg-open|https://github.com/anomalyco/blood/releases/tag/v0.0.23|"], c.called)
         kept = json.load(open(f"{c.home}/config/bludcord/prefs.json"))
         check("fresh: it is remembered as told", (kept["newest"], kept["passed"]) == ("99.0.0", "99.0.0") and kept["asked"] > 0, kept)
 

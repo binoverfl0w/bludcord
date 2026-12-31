@@ -11,7 +11,7 @@ pub const BANNER_H: f32 = 137.0
 
 /// The banner over the open server's channels, if it has one and the window is tall enough to spare the room.
 pub fn App.banner(a: App) -> Option<Pic> {
-    if a.place == 0 || a.h < 480.0 || a.office() { return .None }
+    if a.place == 0 || a.h < 480.0 || a.office() || a.glassy() { return .None }
     let .Some(g) = a.store.guilds.get_view(a.place) else { return .None }
     if g.banner == "" { return .None }
     let w = px(SIDE, a.scale)
@@ -22,7 +22,7 @@ pub fn App.banner(a: App) -> Option<Pic> {
 pub fn App.side_top(a: App) -> f32 { if a.banner() is .Some(_) { 0.0 } else { HEAD } }
 pub fn App.side_room(a: App) -> f32 { a.side_h() + HEAD - a.side_top() }
 /// How far down in it the first channel is.
-pub fn App.side_lead(a: App) -> f32 { if a.banner() is .Some(_) { BANNER_H + if a.place == HOME_OF_BLOOD { a.ooze.room() } else { 0.0 } } else { 0.0 } }
+pub fn App.side_lead(a: App) -> f32 { a.versions_h() + if a.banner() is .Some(_) { BANNER_H + if a.place == HOME_OF_BLOOD { a.ooze.room() } else { 0.0 } } else { 0.0 } }
 
 priv fn banner_reply(a: App, move ev: ui.InputEvent) -> ui.Reply<Msg> {
     match ev.kind {

@@ -34,13 +34,13 @@ pub fn release_in(body: Vec<u8>) -> str {
     if version_of(jstr(doc.root(), "tag_name")) is .Some(v) { "${v.0}.${v.1}.${v.2}" } else { "" }
 }
 
-/// Asks for the last release. Nothing of Discord's goes along: no token, no cookies, none of its headers.
-pub fn last_release(site: Site) -> str needs { http.Client } {
-    let req = http.ClientRequest.get(site.releases).with_max_response_bytes(1_000_000).with_timeout(http.ClientTimeout { connect_ms: 10_000, headers_ms: 20_000, total_ms: 30_000, idle_ms: 20_000 })
-    req = (move req).with_header("User-Agent", "bludcord") catch { _ => return "" }
-    req = (move req).with_header("Accept", "application/vnd.github+json") catch { _ => return "" }
-    let resp = http.Client.execute(req) catch { _ => return "" }
-    if resp.status == 200 { release_in(resp.body) } else { "" }
+/// What GitHub says at this address, or nothing. Nothing of Discord's goes along: no token, no cookies, none of its headers.
+pub fn asked_github(url: str) -> Vec<u8> needs { http.Client } {
+    let req = http.ClientRequest.get(url).with_max_response_bytes(1_000_000).with_timeout(http.ClientTimeout { connect_ms: 10_000, headers_ms: 20_000, total_ms: 30_000, idle_ms: 20_000 })
+    req = (move req).with_header("User-Agent", "bludcord") catch { _ => return [] }
+    req = (move req).with_header("Accept", "application/vnd.github+json") catch { _ => return [] }
+    let resp = http.Client.execute(req) catch { _ => return [] }
+    if resp.status == 200 { resp.body } else { [] }
 }
 
 /// Asks when a day has passed since the last answer.

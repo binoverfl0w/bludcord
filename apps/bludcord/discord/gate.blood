@@ -42,7 +42,7 @@ const STEADY: u64 = 60 * SECOND
 
 /// Holds one session after another, until there are no more orders.
 pub fn keeper(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>) needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, desk.Native,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, desk.Native,
 } {
     loop {
         let o = orders.recv() catch { _ => return }
@@ -52,7 +52,7 @@ pub fn keeper(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, orders: st
 
 /// Stays connected until told to stop or refused for good.
 pub fn gateway(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, token: str, status: str, face: Face, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>) needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, desk.Native,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, desk.Native,
 } {
     let s = Session { token: token.clone() }
     let wait: u64 = 1
@@ -80,7 +80,7 @@ pub fn gateway(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, token: st
 }
 
 priv fn session(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, token: str, status: str, face: Face, mut s: Session, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>) -> End needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, desk.Native,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, desk.Native,
 } {
     let base = if s.url != "" { s.url.clone() } else { site.gateway.clone() }
     let version: u64 = if token.starts_with("Bot ") { 10 } else { 9 }
@@ -110,7 +110,7 @@ priv fn no_line(e: str) -> str {
 priv struct Beat { every: u64 = 0, next: u64 = 0, heard: bool = true }
 
 priv fn talk(key: std.sync.Shared<std.sync.Mutex<Pass>>, token: str, status: str, face: Face, mut s: Session, mut c: http.WsConn, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>) -> End needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, desk.Native,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, desk.Native, tls.Tls,
 } {
     let beat = Beat {}
     let lost = "The connection to Discord was lost"
@@ -146,7 +146,7 @@ priv fn talk(key: std.sync.Shared<std.sync.Mutex<Pass>>, token: str, status: str
 /// What a wait on the line brought.
 priv enum Heard { Word(str), Quiet, Gone(http.WsClosed), Lost }
 
-priv fn await_word(mut c: http.WsConn, mut q: Squeeze, until: u64) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn await_word(mut c: http.WsConn, mut q: Squeeze, until: u64) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let ev = c.next_event(until) catch {
         // Nothing came in time; the line itself is well.
         http.WsConnError.Transport(why) => return if why is .Timeout { Heard.Quiet } else { Heard.Lost }
@@ -161,7 +161,7 @@ priv fn await_word(mut c: http.WsConn, mut q: Squeeze, until: u64) -> Heard need
     }
 }
 
-priv fn transmit(mut c: http.WsConn, text: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn transmit(mut c: http.WsConn, text: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     try { c.send_text(text, std.sys.Clock.now() + 10 * SECOND)?; true } catch { _ => false }
 }
 
@@ -183,7 +183,7 @@ priv fn closed(mut s: Session, how: http.WsClosed) -> End {
 }
 
 priv fn hear(key: std.sync.Shared<std.sync.Mutex<Pass>>, token: str, status: str, face: Face, mut s: Session, mut c: http.WsConn, mut beat: Beat, text: str, news: std.sync.Channel<News>) -> Option<End> needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, desk.Native,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, desk.Native, tls.Tls,
 } {
     if text.len() > 20_000 { desk.stamp("${text.len() / 1000} kB came") }
     let doc = std.json.Doc.parse(text) catch { _ => return .None }
@@ -260,13 +260,14 @@ priv fn resume(token: str, s: Session) -> str {
     "{\"op\":6,\"d\":{\"token\":${quoted(bare)},\"session_id\":${quoted(s.id)},\"seq\":${s.seq}}}"
 }
 
-/// Asks for a server's member list, typing and threads, around the channel being looked at.
-pub fn subscribe_json(guild: u64, channel: u64, upto: u64) -> str {
+/// Asks for a server's member list, typing and threads, around the channel being looked at. A thread has no such list: who
+/// is in it is asked for by itself, and `channel` is then the one it belongs to.
+pub fn subscribe_json(guild: u64, channel: u64, upto: u64, thread: u64) -> str {
     let ranges = ""
     let from: u64 = 0
     // Discord hands the list out by the hundred, three hundreds at most.
     while from <= upto && from < 300 { ranges = "$ranges${if from > 0 { "," } else { "" }}[$from,${from + 99}]"; from += 100 }
-    "{\"op\":14,\"d\":{\"guild_id\":\"$guild\",\"typing\":true,\"activities\":true,\"threads\":true,\"channels\":{\"$channel\":[$ranges]}}}"
+    "{\"op\":14,\"d\":{\"guild_id\":\"$guild\",\"typing\":true,\"activities\":true,\"threads\":true,\"channels\":{\"$channel\":[$ranges]},\"thread_member_lists\":[${if thread != 0 { "\"$thread\"" } else { "" }}]}}"
 }
 
 /// Asks for members by the start of their name, or for the first `limit`.

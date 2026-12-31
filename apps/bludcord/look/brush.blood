@@ -24,38 +24,89 @@ pub struct Skin {
     pub foam: ui.Color
     pub iris: ui.Color
     pub link: ui.Color
-    /// The main one of a bot's buttons. Never like `love`, which the one to beware of has.
-    pub lead: ui.Color
+    /// Teams' own light colours, of which more is known than is written here.
+    pub fluent: bool = false
     /// Drawn as Microsoft Teams is: rounded, with bubbles and other letters and signs (`office.blood`).
     pub office: bool = false
     /// Drawn as Discord is, in a preview (`discord.blood`).
     pub theirs: bool = false
+    /// Drawn to be read: rounded, with headings as they are written, and red kept for what is new (`clear.blood`).
+    pub clear: bool = false
+    /// Drawn like that, but as drops on a line (`vein.blood`).
+    pub vein: bool = false
+    /// Drawn like Clear, but on panes of glass (`glass.blood`).
+    pub glass: bool = false
+    /// How much lower fields set what is in them, where the font the user chose stands too high for them.
+    pub settle: f32 = 0.0
 }
 
 pub fn hue(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 /// The other way round, for pictures: 0xFFRRGGBB.
 pub fn ink_of(c: ui.Color) -> u32 { 0xFF00_0000 | (ui.linear_to_srgb_u8(c.r).to_u32() << 16) | (ui.linear_to_srgb_u8(c.g).to_u32() << 8) | ui.linear_to_srgb_u8(c.b).to_u32() }
 
-pub const SKINS: [str; 5] = ["Blood", "Teams", "Night", "Moon", "Dawn"]
+/// The looks, which say how everything is drawn: the shapes, the letters, where names stand. Any goes with any colours.
+pub const LOOKS: [str; 5] = ["Blood", "Teams", "Clear", "Vein", "Glass"]
+/// In what order they are offered.
+pub const LOOK_ROW: [u8; 5] = [VEIN, GLASS, CLEAR, BLOODY, OFFICE]
+pub const BLOODY: u8 = 0
 
-/// Ink on black is the program's own; the second is Teams' light one, and the others are Rosé Pine in its three moods.
-pub fn skin_of(n: u8) -> Skin {
-    if is_theirs(n) {
-        their_skin(n == THEIRS)
-    } else if n == 1 {
-        office_skin()
-    } else if n == 2 {
-        Skin { dark: true, back: hue(0x15131f), ground: hue(0x1d1b2a), card: hue(0x272438), raise: hue(0x373350), line: hue(0x2c2940), faint: hue(0x736e8c), dim: hue(0x9893b5), text: hue(0xe0def4),
-            love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xebbcba), pine: hue(0x31748f), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8), lead: hue(0xc4a7e7) }
-    } else if n == 3 {
-        Skin { dark: true, back: hue(0x232136), ground: hue(0x2a273f), card: hue(0x35314f), raise: hue(0x44415a), line: hue(0x3b3757), faint: hue(0x7d789b), dim: hue(0xa19dbd), text: hue(0xe0def4),
-            love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xea9a97), pine: hue(0x3e8fb0), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8), lead: hue(0xc4a7e7) }
-    } else if n == 4 {
-        Skin { dark: false, back: hue(0xf2e9e1), ground: hue(0xfffaf3), card: hue(0xf6eee6), raise: hue(0xe6dcd6), line: hue(0xeae1d9), faint: hue(0x8f8a9e), dim: hue(0x6e6a86), text: hue(0x464261),
-            love: hue(0xb4637a), gold: hue(0xc97f16), rose: hue(0xc9655d), pine: hue(0x286983), foam: hue(0x3f7f8a), iris: hue(0x7f679c), link: hue(0x3f7f8a), lead: hue(0x7f679c) }
-    } else {
-        Skin { dark: true, back: hue(0x0a0a0a), ground: hue(0x0a0a0a), card: hue(0x161413), raise: hue(0x272322), line: hue(0x2a2625), faint: hue(0x7b7370), dim: hue(0xaaa29e), text: hue(0xefebe8),
-            love: hue(0xe0213d), gold: hue(0xffe6a3), rose: hue(0xff4258), pine: hue(0x6f8a94), foam: hue(0xa9c08f), iris: hue(0xff4258), link: hue(0xffe6a3), lead: hue(0x8fb0c4) }
+pub const COLOURS: [str; 9] = ["Blood", "Teams", "Night", "Moon", "Dawn", "Ink", "Slate", "Paper", "Dusk"]
+pub const COLOUR_ROW: [u8; 9] = [8, 5, 6, 7, 0, 2, 3, 4, 1]
+
+/// The colours a look was made with. Only who starts with it has them by themselves: choosing a look later leaves the
+/// colours as they are.
+pub fn colours_of_look(look: u8) -> u8 { match look { CLEAR => 5, VEIN => 8, GLASS => 8, _ => look } }
+
+/// What everything is drawn with now: also colours that are only being tried in an open form. The page for signing in is
+/// always Blood's, whatever was chosen for the rest.
+pub fn App.skin(a: App) -> Skin { if !a.signed { return skin_of(BLOODY, colours_of_look(BLOODY)) }; Skin { settle: a.settle, ..if a.trying() { dressed(a.prefs.look, a.palette_asked().skin()) } else { a.prefs.skin_in(a.prefs.look, a.prefs.colours) } } }
+
+/// One number for a look with its colours.
+pub fn App.skin_no(a: App) -> u64 {
+    if !a.signed { return 0 }
+    let n = a.prefs.look.to_u64() * 256 + a.prefs.colours.to_u64()
+    let own = if a.trying() { Option.Some(a.palette_asked()) } else { a.prefs.own_palette(a.prefs.colours) }
+    if own is .Some(p) { for c in p.inks { n = ((n << 7) | (n >> 57)) ^ c.to_u64() } }
+    n
+}
+
+pub fn skin_of(look: u8, colours: u8) -> Skin { dressed(look, palette(colours)) }
+
+/// Colours as a look wears them.
+pub fn dressed(look: u8, s: Skin) -> Skin {
+    if is_there(look) { return their_skin(look == THEIRS) }
+    let s = s
+    // White cards on white: there they have an edge.
+    if look == OFFICE && s.fluent { s.card = s.ground }
+    s.office = look == OFFICE
+    s.vein = look == VEIN
+    s.glass = look == GLASS
+    s.clear = look == CLEAR || s.vein || s.glass
+    if s.glass { glazed(s) } else { s }
+}
+
+/// Ink on black is the program's own, the second Teams' light ones, then Rosé Pine in its three moods; the last four
+/// are for long reading.
+priv fn palette(n: u8) -> Skin {
+    match n {
+        1 => Skin { dark: false, fluent: true, back: hue(0xf1f5f9), ground: hue(0xffffff), card: hue(0xf5f5f5), raise: hue(0xebebeb), line: hue(0xe5e9ed), faint: hue(0x707070), dim: hue(0x424242), text: hue(0x242424),
+            love: hue(0xd13438), gold: hue(0xbc4b09), rose: hue(0x5b5fc7), pine: hue(0x038387), foam: hue(0x13a10e), iris: hue(0x5b5fc7), link: hue(0x5b5fc7) }
+        2 => Skin { dark: true, back: hue(0x15131f), ground: hue(0x1d1b2a), card: hue(0x272438), raise: hue(0x373350), line: hue(0x2c2940), faint: hue(0x736e8c), dim: hue(0x9893b5), text: hue(0xe0def4),
+            love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xebbcba), pine: hue(0x31748f), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8) }
+        3 => Skin { dark: true, back: hue(0x232136), ground: hue(0x2a273f), card: hue(0x35314f), raise: hue(0x44415a), line: hue(0x3b3757), faint: hue(0x7d789b), dim: hue(0xa19dbd), text: hue(0xe0def4),
+            love: hue(0xeb6f92), gold: hue(0xf6c177), rose: hue(0xea9a97), pine: hue(0x3e8fb0), foam: hue(0x9ccfd8), iris: hue(0xc4a7e7), link: hue(0x9ccfd8) }
+        4 => Skin { dark: false, back: hue(0xf2e9e1), ground: hue(0xfffaf3), card: hue(0xf6eee6), raise: hue(0xe6dcd6), line: hue(0xeae1d9), faint: hue(0x8f8a9e), dim: hue(0x6e6a86), text: hue(0x464261),
+            love: hue(0xb4637a), gold: hue(0xc97f16), rose: hue(0xc9655d), pine: hue(0x286983), foam: hue(0x3f7f8a), iris: hue(0x7f679c), link: hue(0x3f7f8a) }
+        5 => Skin { dark: true, back: hue(0x141211), ground: hue(0x1b1918), card: hue(0x262322), raise: hue(0x37332f), line: hue(0x2c2927), faint: hue(0x9a918b), dim: hue(0xc2bab4), text: hue(0xeee9e5),
+            love: hue(0xf0485c), gold: hue(0xf2c879), rose: hue(0xff8f85), pine: hue(0x74a7b5), foam: hue(0x8ccf8c), iris: hue(0xff7a80), link: hue(0x8fc1f0) }
+        6 => Skin { dark: true, back: hue(0x15171b), ground: hue(0x1c1f24), card: hue(0x262a31), raise: hue(0x363b44), line: hue(0x2b2f37), faint: hue(0x949ba7), dim: hue(0xbcc2cc), text: hue(0xe9ebef),
+            love: hue(0xf0485c), gold: hue(0xf0c36d), rose: hue(0xff9a90), pine: hue(0x5fa8b8), foam: hue(0x5fcf8f), iris: hue(0x9db4ff), link: hue(0x7fb7ff) }
+        7 => Skin { dark: false, back: hue(0xf1eeea), ground: hue(0xfdfcfa), card: hue(0xf3f0eb), raise: hue(0xe3ded8), line: hue(0xe4dfd9), faint: hue(0x6f6862), dim: hue(0x4c4641), text: hue(0x211d1a),
+            love: hue(0xc4183a), gold: hue(0x8f5a00), rose: hue(0xb3394a), pine: hue(0x1f6f85), foam: hue(0x1f8a4c), iris: hue(0xb3203c), link: hue(0x1a5fb4) }
+        8 => Skin { dark: true, back: hue(0x171316), ground: hue(0x1e191c), card: hue(0x282125), raise: hue(0x342b30), line: hue(0x2e262a), faint: hue(0x968588), dim: hue(0xb8a8aa), text: hue(0xebe1e1),
+            love: hue(0xe06a72), gold: hue(0xdfbd8a), rose: hue(0xe29a94), pine: hue(0x7fa3ab), foam: hue(0xa4c0a4), iris: hue(0xe29a94), link: hue(0xa9b8d4) }
+        _ => Skin { dark: true, back: hue(0x0a0a0a), ground: hue(0x0a0a0a), card: hue(0x161413), raise: hue(0x272322), line: hue(0x2a2625), faint: hue(0x7b7370), dim: hue(0xaaa29e), text: hue(0xefebe8),
+            love: hue(0xe0213d), gold: hue(0xffe6a3), rose: hue(0xff4258), pine: hue(0x6f8a94), foam: hue(0xa9c08f), iris: hue(0xff4258), link: hue(0xffe6a3) }
     }
 }
 
@@ -74,8 +125,8 @@ pub fn fade(c: ui.Color, alpha: f32) -> ui.Color { ui.Color { a: c.a * alpha, ..
 pub fn Skin.fade(s: Skin, c: ui.Color, alpha: f32) -> ui.Color { bludcord.fade(c, std.f32.pow(alpha, if s.dark { 1.6 } else { 0.85 })) }
 
 /// A heading as it is said here: in capitals, or not.
-pub fn Skin.head(s: Skin, text: str) -> str { if s.office || s.theirs { text.clone() } else { std.text.upper(text) } }
-pub fn Skin.head_size(s: Skin, size: f32) -> f32 { if s.office { std.num.min(size, 18.0) } else { size } }
+pub fn Skin.head(s: Skin, text: str) -> str { if s.office || s.clear || s.theirs { text.clone() } else { std.text.upper(text) } }
+pub fn Skin.head_size(s: Skin, size: f32) -> f32 { if s.office || s.clear { std.num.min(size, 18.0) } else { size } }
 
 /// The ink of what is chosen or on.
 pub fn Skin.mark(s: Skin) -> ui.Color { if s.office { s.iris } else { s.love } }
@@ -89,7 +140,7 @@ pub fn Skin.named(s: Skin, c: u32) -> ui.Color {
     let g = ((c >> 8) & 255).to_f32() / 255.0
     let b = (c & 255).to_f32() / 255.0
     let light = r * 0.3 + g * 0.59 + b * 0.11
-    let far = if s.dark { ui.clamp01((0.5 - light) * 1.6) } else { ui.clamp01((light - 0.45) * 1.5) }
+    let far = if s.dark { ui.clamp01((0.5 - light) * 1.6) } else { ui.clamp01((light - if s.clear { 0.36 } else { 0.45 }) * 1.5) }
     mix(hue(c), s.text, far)
 }
 
@@ -97,7 +148,7 @@ pub fn Skin.ink(s: Skin, i: Ink) -> ui.Color {
     if s.theirs { return their_ink(s, i) }
     match i {
         .Text => s.text, .Dim => s.dim, .Faint => s.faint, .Link => s.link, .Mention => s.iris, .Hue(c) => s.named(c)
-        .Good => s.foam, .Bad => s.love, .Word => s.iris, .Quoted => s.gold, .Number => s.rose, .Note => s.faint, .OnFill => s.on_fill(), .Bright => hue(0xf2f0fa), .Called => if s.office { hue(CALLED) } else { s.iris }
+        .Good => s.foam, .Bad => s.love, .Word => s.iris, .Quoted => s.gold, .Number => s.rose, .Note => s.faint, .OnFill => s.on_fill(), .OnTag => if s.clear { s.dim } else { s.on_fill() }, .Bright => hue(0xf2f0fa), .Called => if s.office { s.called() } else { s.iris }
         .Call => s.link, .Key => s.gold, .Given => s.iris
         .Shell(n) => match n { 0 => s.faint, 1 => s.love, 2 => s.foam, 3 => s.gold, 4 => s.link, 5 => s.rose, 6 => s.pine, _ => s.text }
         .Strong => s.text, .When | .Hint | .Off | .HintOff => s.faint
@@ -107,14 +158,24 @@ pub fn Skin.ink(s: Skin, i: Ink) -> ui.Color {
 pub fn Skin.fill(s: Skin, f: Fill) -> ui.Color {
     if s.office { return office_fill(s, f) }
     if s.theirs { return their_fill(s, f, false) }
+    if s.vein { return vein_fill(s, f) }
+    if s.glass { return glass_fill(s, f) }
+    if s.clear { return clear_fill(s, f) }
     match f {
         .Code => s.back, .Bit => s.raise, .Chip => s.card, .ChipMine => s.fade(s.iris, 0.3), .Card => s.card, .Quote => s.raise
         .Bar(c) => if c == 0 { s.raise } else { s.named(c) }
         .Mention => s.fade(s.gold, 0.09), .Veil => s.raise, .Tag => s.iris, .Stamp => s.love, .Rest => s.raise, .Share => s.dim, .ShareMine => s.iris, .Line => s.line, .New => s.love
-        .Push(k) => match k { 3 => s.foam, 4 => s.love, _ => s.lead }, .Wave => s.faint, .Said => s.card, .Mine => s.card
+        .Push(k) => match k { 3 => s.foam, 4 => s.love, _ => s.lead() }, .Wave => s.faint, .Said => s.card, .Mine => s.card, .Gap => s.ground, .Vessel => s.line
         .Stain(came) => s.fade(if came { s.foam } else { s.love }, 0.14), .Shell(n) => s.fade(s.ink(.Shell(n)), 0.3)
         .Well | .Dull(_) => s.card, .Paper | .Care => s.raise, .Hole => s.back, .Dab => s.text
     }
+}
+
+/// The main one of a bot's buttons, which is not to be taken for the one to beware of: where a palette has red for both, it
+/// is quieter.
+pub fn Skin.lead(s: Skin) -> ui.Color {
+    let apart = (s.iris.r - s.love.r).abs() + (s.iris.g - s.love.g).abs() + (s.iris.b - s.love.b).abs()
+    if apart < 0.45 { mix(s.pine, s.text, 0.3) } else { s.iris }
 }
 
 /// What a plate of a sheet is filled with.
@@ -129,11 +190,11 @@ pub fn Skin.plate_edge(s: Skin, p: Plate) -> Option<ui.Color> {
     if !p.edge { return .None }
     if s.theirs { return .Some(their_edge(s, p.fill, p.on_card)) }
     // White on white needs an edge.
-    if s.office { return match p.fill { .Chip => .Some(hue(0xd8d8d8)), .ChipMine => .Some(s.iris), _ => .None } }
+    if s.office { return match p.fill { .Chip => .Some(s.tone(0xd8d8d8, s.text, 0.2)), .ChipMine => .Some(s.iris), _ => .None } }
     .None
 }
 
-pub fn Skin.status(s: Skin, st: Status) -> ui.Color { match st { .Online => s.foam, .Idle => if s.office { hue(0xeaa300) } else { s.gold }, .Busy => s.love, _ => s.faint } }
+pub fn Skin.status(s: Skin, st: Status) -> ui.Color { match st { .Online => s.foam, .Idle => if s.office && s.fluent { hue(0xeaa300) } else { s.gold }, .Busy => s.love, _ => s.faint } }
 
 /// The hue someone without a picture gets, the same every time.
 pub fn Skin.person(s: Skin, id: u64) -> ui.Color {
@@ -152,24 +213,27 @@ pub struct Pen { pub size: f32, pub face: u8 = 0, pub color: ui.Color, pub mid: 
 pub fn say(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, p: Pen) {
     if text == "" || w <= 0.0 || h <= 0.0 { return }
     let align: ui.TextAlign = if p.mid { .Center } else if p.end { .Right } else { .Left }
-    let font = ui.Font.aligned(p.size, face_in(v.look, p.face), align)
+    let face = face_in(v.look, p.face)
+    let font = ui.Font.aligned(p.size, face, align)
+    // Fonts leave as much room over and under their letters as they like. One that the user chose is set by its letters
+    // alone, as far down as the program's own stand.
+    let trim_cap = is_theirs(face)
+    let shift_y = if trim_cap { p.size * SINK } else { 0.0 }
     // A taller box would be taken as room for a paragraph, which starts at the top.
     let tall = std.num.min(h, p.size * 2.0)
     let top = y + (h - tall) * 0.5
-    if v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, top, w, tall), color: p.color, font }) { return }
+    if v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, top, w, tall), color: p.color, font, trim_cap, shift_y }) { return }
     let hold = v.open_stack_at("say", spot_key(x, y), ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top } })
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: tall } })
-    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(0.0, 0.0, w, tall), color: p.color, font })
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(0.0, 0.0, w, tall), color: p.color, font, trim_cap, shift_y })
     v.end(move g)
     v.end(move hold)
 }
 
-/// Whether things have round corners in a look.
-pub fn rounds(look: u8) -> bool { look == OFFICE || is_theirs(look) }
-
 pub fn plate(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: ui.Color) {
     if w <= 0.0 || h <= 0.0 { return }
-    let radius = if rounds(v.look) { std.num.min(radius, std.num.min(w, h) * 0.5) } else { 0.0 }
+    let radius = corner(v.look, radius, w, h)
+    if is_vein(v.look) && is_card(radius, w, h) { leaf(mut v, x, y, w, h, radius, fill); return }
     if v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill, radius }) { return }
     let hold = v.open_stack_at("plate", spot_key(x, y), ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } })
@@ -178,7 +242,7 @@ pub fn plate(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, radius: f32, f
     v.end(move hold)
 }
 
-priv fn spot_key(x: f32, y: f32) -> u64 { (x.to_bits().to_u64() << 32) | y.to_bits().to_u64() }
+pub fn spot_key(x: f32, y: f32) -> u64 { (x.to_bits().to_u64() << 32) | y.to_bits().to_u64() }
 
 pub fn width_of(mut v: ui.View<Msg>, text: str, size: f32, face: u8) -> f32 {
     if !may_glyph(text) { return v.measure_text(text, ui.Font.sized(size, face_in(v.look, face))) }
@@ -234,7 +298,7 @@ priv fn rough(seed: u64, i: u64) -> f32 {
 
 /// A block of ink as a stamp leaves it: its ends are uneven. Goes before what stands on it.
 pub fn stamped(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, ink: ui.Color, seed: u64) {
-    if v.look == OFFICE { plate(mut v, x, y, w, h, if h < 20.0 { h * 0.5 } else { 4.0 }, ink); return }
+    if is_round(v.look) { plate(mut v, x, y, w, h, if h < 20.0 { h * 0.5 } else { 8.0 }, ink); return }
     let bite = std.num.min(w * 0.06, 3.0)
     plate(mut v, x + bite, y, w - bite * 2.0, h, 0.0, ink)
     let at: f32 = 0.0
@@ -257,7 +321,7 @@ pub fn stamped(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, ink: ui.Colo
 
 /// A line drawn with a brush: thick in the middle, thin where it begins and ends.
 pub fn stroke(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, ink: ui.Color, seed: u64) {
-    if v.look == OFFICE { plate(mut v, x, y, w, 3.0, 1.5, ink); return }
+    if is_round(v.look) { plate(mut v, x, y, w, 3.0, 1.5, ink); return }
     let a = 0.04 + rough(seed, 1) * 0.08
     let b = 0.05 + rough(seed, 2) * 0.12
     plate(mut v, x, y + 1.0, w, 1.0, 0.0, ink)
@@ -267,7 +331,7 @@ pub fn stroke(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, ink: ui.Color, seed: 
 
 /// How much of something, counted in strokes.
 pub fn tally(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, share: f32, ink: ui.Color, rest: ui.Color) {
-    if v.look == OFFICE {
+    if is_round(v.look) {
         plate(mut v, x, y, w, h, 4.0, rest)
         plate(mut v, x, y, w * ui.clamp01(share), h, 4.0, ink)
         return
@@ -285,14 +349,11 @@ pub fn stamp_word(mut v: ui.View<Msg>, word: str, x: f32, y: f32, w: f32, h: f32
 
 // ---- nodes at a point ----
 
-/// Nothing here has round corners or a shadow: what floats is told apart by its edge. In Teams' clothes it has both.
-pub fn cornered(look: u8, st: ui.Style) -> ui.Style { if rounds(look) { return ui.Style { squircle: false, ..st } }; ui.Style { radius: 0.0, squircle: false, shadow_blur: 0.0, shadow_dy: 0.0, shadow_alpha: 0.0, ..st } }
-
 /// A box at a point of the open stack.
 @inline
 pub fn put(mut v: ui.View<Msg>, key: str, ix: u64, x: f32, y: f32, w: f32, h: f32, st: ui.Style, body: |mut ui.View<Msg>| -> ()) {
     let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
-    let style = v.style(cornered(v.look, st))
+    let style = v.style(cornered(v.look, st, w, h))
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style })
     body(mut v)
     v.end(move g)
@@ -303,7 +364,7 @@ pub fn put(mut v: ui.View<Msg>, key: str, ix: u64, x: f32, y: f32, w: f32, h: f3
 @inline
 pub fn tap(mut v: ui.View<Msg>, key: str, ix: u64, x: f32, y: f32, w: f32, h: f32, st: ui.Style, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
     let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
-    let style = v.style(cornered(v.look, st))
+    let style = v.style(cornered(v.look, st, w, h))
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style })
     v.on_click(move msg)
     body(mut v)
@@ -316,7 +377,7 @@ pub fn tap(mut v: ui.View<Msg>, key: str, ix: u64, x: f32, y: f32, w: f32, h: f3
 @inline
 pub fn tap_in(mut v: ui.View<Msg>, key: str, ix: u64, x: f32, y: f32, w: f32, h: f32, st: ui.Style, move msg: Msg, hear: |move ui.InputEvent| -> ui.Reply<Msg>, body: |mut ui.View<Msg>| -> ()) {
     let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
-    let style = v.style(cornered(v.look, st))
+    let style = v.style(cornered(v.look, st, w, h))
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style })
     v.on_click(move msg)
     body(mut v)
@@ -331,7 +392,7 @@ pub fn put_in(mut v: ui.View<Msg>, key: str, ix: u64, x: f32, y: f32, w: f32, h:
     // The room around it is what hears, so the mouse takes its shape from there.
     let around = v.style(ui.Style { cursor: st.cursor })
     let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y }, style: around })
-    let style = v.style(cornered(v.look, st))
+    let style = v.style(cornered(v.look, st, w, h))
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style })
     body(mut v)
     v.end(move g)
@@ -350,7 +411,7 @@ pub fn soft(s: Skin, radius: f32) -> ui.Style {
 }
 
 pub fn icon(mut v: ui.View<Msg>, key: str, ix: u64, i: Icon, x: f32, y: f32, size: f32, color: ui.Color) {
-    if v.look == OFFICE { sign(mut v, key, ix, sign_of(i), x, y, size, color); return }
+    if look_in(v.look) == OFFICE { sign(mut v, key, ix, sign_of(i), x, y, size, color); return }
     let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
     v.canvas_static("i", ui.Size { w: size, h: size }) { mut c => paint_icon(i, mut c, size / 24.0, color) }
     v.end(move hold)
@@ -359,7 +420,9 @@ pub fn icon(mut v: ui.View<Msg>, key: str, ix: u64, i: Icon, x: f32, y: f32, siz
 /// A round-cornered button that is only an icon; its name shows while the mouse is on it.
 pub fn knob(mut v: ui.View<Msg>, s: Skin, key: str, i: Icon, x: f32, y: f32, size: f32, lit: bool, name: str, move msg: Msg) {
     let over = on(mut v, key, 0)
-    let st = if s.office { ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(s.text, 0.05)) } } else { ui.Style { bg: .Some(if lit { s.fade(s.iris, 0.2) } else { ui.Color.clear() }), hover_bg: .Some(if lit { s.fade(s.iris, 0.3) } else { s.fade(s.text, 0.08) }), radius: size * 0.3 } }
+    // Teams says it with the icon alone.
+    let glows = lit && !s.office
+    let st = ui.Style { radius: size * 0.3, bg: .Some(if glows { s.fade(s.iris, 0.2) } else { ui.Color.clear() }), hover_bg: .Some(if glows { s.fade(s.iris, 0.3) } else { s.fade(s.text, if s.office { 0.05 } else { 0.08 }) }) }
     let k = std.num.min(size * 0.58, 21.0)
     tap(mut v, key, 0, x, y, size, size, st, move msg) { mut v =>
         let color = if lit { s.iris } else if over { if s.office { s.iris } else { s.text } } else { s.dim }
@@ -368,15 +431,12 @@ pub fn knob(mut v: ui.View<Msg>, s: Skin, key: str, i: Icon, x: f32, y: f32, siz
     if over && name != "" { tip(mut v, s, name, x + size * 0.5, y + size + 6.0) }
 }
 
+const TIP_H: f32 = 25.0
+
 /// A small label over everything, centred on a point below or beside what it names.
 pub fn tip(mut v: ui.View<Msg>, s: Skin, name: str, mid: f32, y: f32) {
     let w = width_of(mut v, name, 11.5, ui.FACE_MEDIUM) + 18.0
-    let hold = v.open_stack_at("tip", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: mid - w * 0.5, top: y } })
-    let style = v.style(ui.Style { bg: .Some(s.text), radius: if s.office { 4.0 } else { 0.0 }, overlay: true, blocks_input: false })
-    let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 25.0 }, style })
-    say(mut v, name, 0.0, 0.0, w, 25.0, Pen { size: 11.5, face: ui.FACE_MEDIUM, color: s.back, mid: true })
-    v.end(move g)
-    v.end(move hold)
+    put(mut v, "tip", 0, mid - w * 0.5, y, w, TIP_H, s.afloat(.Tip)) { mut v => say(mut v, name, 0.0, 0.0, w, TIP_H, Pen { size: 11.5, face: ui.FACE_MEDIUM, color: s.back, mid: true }) }
 }
 
 // ---- pictures ----
@@ -386,8 +446,9 @@ pub fn App.frame_of(a: App, p: Pic) -> Option<ui.ImageId> {
     let .Some(s) = a.pics.get_view(p.key()) else { return .None }
     let n = s.images.len()
     if n == 0 { return .None }
-    if n == 1 || s.span == 0 || a.prefs.calm || !a.focused { return .Some(s.images[0]) }
-    let t = (a.tick / 1_000_000) % s.span
+    // The mouse is on it for its sake, so it moves for those as well who want little of that.
+    if n == 1 || s.span == 0 || !a.focused || a.prefs.calm && !a.is_tile_film(p) { return .Some(s.images[0]) }
+    let t = (std.num.max(a.tick, s.from) - s.from) / 1_000_000 % s.span
     let sum: u64 = 0
     for i in 0..n { sum += s.waits[i].to_u64(); if t < sum { return .Some(s.images[i]) } }
     .Some(s.images[n - 1])
@@ -406,7 +467,14 @@ pub fn picture(mut v: ui.View<Msg>, a: App, key: str, ix: u64, p: Pic, x: f32, y
         }
     }
     let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x + (w - pw) * 0.5, top: y + (h - ph) * 0.5 } })
-    let style = v.style(if rounds(v.look) && radius > 0.0 { ui.Style { fade_enter: true, clip_children: true, radius: std.num.min(radius, std.num.min(pw, ph) * 0.5) } } else { ui.Style { fade_enter: true } })
+    let st = ui.Style { fade_enter: true }
+    if is_round(v.look) && radius > 0.0 {
+        let half = std.num.min(pw, ph) * 0.5
+        st = cornered(v.look, ui.Style { fade_enter: true, clip_children: true, radius: std.num.min(radius, half) }, pw, ph)
+        // Glass makes square buttons round. A picture would lose its corners by that.
+        if look_in(v.look) == GLASS && radius < half { st.radius = std.num.min(st.radius, std.num.max(radius, half * 0.4)) }
+    }
+    let style = v.style(st)
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: pw }, h: .Fixed { pt: ph }, style })
     v.image("p", ui.Size { w: pw, h: ph }, id)
     v.end(move g)
@@ -414,7 +482,7 @@ pub fn picture(mut v: ui.View<Msg>, a: App, key: str, ix: u64, p: Pic, x: f32, y
     true
 }
 
-pub fn Pic.fits(p: Pic) -> bool { match p { .Net { cover, .. } => !cover, .Glyph { .. } => false, .Disk { .. } => false } }
+pub fn Pic.fits(p: Pic) -> bool { match p { .Net { cover, .. } => !cover, .Glyph { .. } => false, .Disk { .. } => false, .Wall { .. } => false } }
 
 /// One letter or two for something without a picture.
 pub fn initials(name: str) -> str {
@@ -454,7 +522,7 @@ pub fn draw_tag(a: App, s: Skin, mut v: ui.View<Msg>, t: ServerTag, x: f32, y: f
     if w <= 0.0 { return }
     let at = x + 7.0
     let top = y + (h - TAG_H) * 0.5
-    plate(mut v, at, top, w, TAG_H, 0.0, s.raise)
+    plate(mut v, at, top, w, TAG_H, 4.0, s.raise)
     if tag_pic(t, a.scene()) is .Some(p) { let _ = picture(mut v, a, "tagart", 0, p, at + 4.0, top + 2.0, TAG_ART, TAG_ART, 0.0) }
     let text = cut(mut v, t.text, TAG_TEXT, ui.FACE_BOLD, 60.0)
     tell_line(mut v, a, text, at + t.inset(), top, w, TAG_H, Pen { size: TAG_TEXT, face: ui.FACE_BOLD, color: s.dim })
@@ -463,6 +531,7 @@ pub fn draw_tag(a: App, s: Skin, mut v: ui.View<Msg>, t: ServerTag, x: f32, y: f
 /// The mark that says whether someone is there: a full block, a half one, one with a gap, or only its edge.
 pub fn status_dot(mut v: ui.View<Msg>, s: Skin, key: str, ix: u64, st: Status, x: f32, y: f32, size: f32, behind: ui.Color) {
     if s.office { office_dot(mut v, s, key, ix, st, x, y, size, behind); return }
+    if s.clear { clear_dot(mut v, s, key, ix, st, x, y, size, behind); return }
     let hold = v.open_stack_at(key, ix, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } })
     let color = s.status(st)
@@ -485,21 +554,21 @@ pub fn badge(mut v: ui.View<Msg>, s: Skin, n: u64, right: f32, mid: f32) {
     let t = if n > 99 { "99+" } else { "$n" }
     let w = std.num.max(width_of(mut v, t, 11.0, ui.FACE_BOLD) + 12.0, 20.0)
     stamped(mut v, right - w, mid - 8.5, w, 17.0, s.love, n)
-    say(mut v, t, right - w, mid - 8.5, w, 17.0, Pen { size: 11.0, face: ui.FACE_BOLD, color: s.on_fill(), mid: true })
+    say(mut v, t, right - w, mid - 8.5, w, 17.0, Pen { size: 11.0, face: ui.FACE_BOLD, color: s.on_love(), mid: true })
 }
 
 /// What something to be filled in stands in; `lit` while it is.
 pub fn Skin.well(s: Skin, lit: bool) -> ui.Style {
     if s.theirs { return ui.Style { bg: .Some(their_fill(s, .Well, true)), radius: 8.0, border_w: 1.0, border: .Some(if lit { s.iris } else { their_edge(s, .Well, true) }) } }
-    if s.office { ui.Style { bg: .Some(s.ground), radius: 4.0, border_w: 1.0, border: .Some(if lit { s.iris } else { hue(0xd1d1d1) }) } }
-    else { ui.Style { bg: .Some(s.back), border_w: 1.0, border: .Some(if lit { s.fade(s.iris, 0.5) } else { s.line }) } }
+    let line = if s.office { if lit { s.iris } else { s.edge() } } else if lit { s.fade(s.iris, 0.5) } else { s.line }
+    ui.Style { bg: .Some(if s.office { s.ground } else if s.glass { s.card } else { s.back }), radius: 8.0, border_w: 1.0, border: .Some(line) }
 }
 
 /// A switch, `t` of the way from off to on.
 pub fn flick(mut v: ui.View<Msg>, s: Skin, x: f32, y: f32, w: f32, h: f32, t: f32) {
     let k = h - if h > 20.0 { 6.0 } else { 4.0 }
     let in_by = (h - k) * 0.5
-    plate(mut v, x, y, w, h, h * 0.5, mix(if s.office { hue(0xa8a8a8) } else { s.raise }, s.mark(), t))
+    plate(mut v, x, y, w, h, h * 0.5, mix(if s.office { s.tone(0xa8a8a8, s.text, 0.4) } else { s.raise }, s.mark(), t))
     plate(mut v, x + in_by + t * (w - h), y + in_by, k, k, k * 0.5, if s.office { s.ground } else { mix(s.dim, s.back, t) })
 }
 
@@ -511,7 +580,7 @@ pub fn line_field(mut v: ui.View<Msg>, s: Skin, key: str, i: Icon, hint: str, va
 /// The same, one of several by the same key, with or without a sign in front.
 pub fn text_field(mut v: ui.View<Msg>, s: Skin, key: str, n: u64, i: Option<Icon>, hint: str, value: str, x: f32, y: f32, w: f32, h: f32, send: |move str| -> Msg) {
     let hold = v.open_stack_at(key, n, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } })
-    let style = v.style(s.well(false))
+    let style = v.style(cornered(v.look, s.well(false), w, h))
     let g = v.open_stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style })
     let left: f32 = 5.0
     if i is .Some(i) { icon(mut v, "i", 0, i, 11.0, (h - 17.0) * 0.5, 17.0, s.faint); left = 30.0 }
@@ -530,7 +599,7 @@ pub fn bare_field(mut v: ui.View<Msg>, s: Skin, key: str, n: u64, hint: str, val
 priv fn writing(mut v: ui.View<Msg>, s: Skin, hint: str, value: str, left: f32, w: f32, h: f32, send: |move str| -> Msg) {
     // A taller field would set its text at the top, so it is kept low and in the middle.
     let low: f32 = 27.0
-    let inner = v.open_stack("room", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets { left, top: (h - low) * 0.5, right: 4.0 } })
+    let inner = v.open_stack("room", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets { left, top: (h - low) * 0.5 + s.settle, right: 4.0 } })
     let fs = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear()), pressed_border: .Some(ui.Color.clear()), color: .Some(if value == "" { s.ink(.Hint) } else { s.text }), caret_ink: .Some(s.rose), font: ui.Font.sized(if s.theirs { 16.0 } else { 13.5 }, face_in(v.look, 0)) })
     v.field("text", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed { pt: low }, style: fs }, send)
     v.end(move inner)

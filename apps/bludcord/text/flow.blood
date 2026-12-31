@@ -47,6 +47,8 @@ pub enum Ink {
     /// One of a terminal's eight colours.
     Shell(u8)
     OnFill
+    /// What is written on a small tag, such as that of a bot.
+    OnTag
     /// On a dark plate, whatever the skin.
     Bright
     /// The user's own name, called.
@@ -100,6 +102,9 @@ pub enum Fill {
     /// Around what someone says, and around the user's own.
     Said
     Mine
+    /// Around what hangs on the line through the talk, and the line.
+    Gap
+    Vessel
 }
 
 /// What a click does.
@@ -365,7 +370,16 @@ pub struct Scene {
     pub bare: bool = false
     /// How large everything is.
     pub z: Sizes = Sizes {}
+    /// In the look that is made to be read (`clear.blood`), and how large what is said is.
+    pub clear: bool = false
+    /// And in the one that goes on from there (`vein.blood`).
+    pub vein: bool = false
+    /// How many times as large as the look has it.
+    pub larger: f32 = 1.0
 }
+
+/// A size that goes with that of what is said.
+pub fn Scene.at(g: Scene, size: f32) -> f32 { if g.larger == 1.0 { size } else { size * g.larger } }
 
 priv fn face_of(l: Look, base: u8) -> u8 {
     if l.code { return ui.FACE_MONO }
@@ -388,7 +402,7 @@ pub fn set_mark(s: Store, g: Scene, mut c: Widths, blocks: Vec<Block>, left: f32
     let z = g.z
     let size = as_.size
     let t = Setter.new(left, right, y, as_.line)
-    t.flat = g.cast < 0.0
+    t.flat = g.cast < 0.0 || g.vein
     let in_quote = false
     let quote_from: f32 = 0.0
     for at in 0..blocks.len() {
@@ -529,19 +543,19 @@ priv fn Setter.span(mut t: Setter, mut c: Widths, s: Store, g: Scene, sp: Span, 
             } else { t.text(mut c, text, k) }
         }
         .Link { text, url } => t.linked(mut c, text, Hand { ink: .Link, ..k }, url)
-        .User { id } => t.chip(mut c, g.z, "@${s.name_in(g.guild, id)}", Hand { ink: if id == s.me.id { .Called } else { .Mention }, face: ui.FACE_MEDIUM, ..k }, .Mention, .Who { user: id })
+        .User { id } => t.chip(mut c, g.z, "@${s.name_in(g.guild, id)}", Hand { ink: if id == s.me.id { .Called } else { .Mention }, face: g.z.chip_face, ..k }, .Mention, .Who { user: id })
         .Role { id } => {
             let name = "deleted role"
             let hue: u32 = 0
             if s.guilds.get_view(g.guild) is .Some(gu) { if gu.role(id) is .Some(r) { name = r.name.clone(); hue = r.color } }
-            t.chip(mut c, g.z, "@$name", Hand { ink: if hue != 0 { .Hue(hue) } else { .Mention }, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
+            t.chip(mut c, g.z, "@$name", Hand { ink: if hue != 0 { .Hue(hue) } else { .Mention }, face: g.z.chip_face, ..k }, .Mention, .None)
         }
         .Room { id } => {
             let known = s.channels.contains(id)
-            t.chip(mut c, g.z, if known { "# ${s.title(id)}" } else { "# unknown" }, Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, if known { .Room { id } } else { .None })
+            t.chip(mut c, g.z, if known { "# ${s.title(id)}" } else { "# unknown" }, Hand { ink: .Mention, face: g.z.chip_face, ..k }, .Mention, if known { .Room { id } } else { .None })
         }
-        .Everyone(name) => t.chip(mut c, g.z, name, Hand { ink: .Called, face: ui.FACE_MEDIUM, ..k }, .Mention, .None)
-        .Command { name, id } => t.chip(mut c, g.z, "/$name", Hand { ink: .Mention, face: ui.FACE_MEDIUM, ..k }, .Mention, .Slash { id, name: name.clone() })
+        .Everyone(name) => t.chip(mut c, g.z, name, Hand { ink: .Called, face: g.z.chip_face, ..k }, .Mention, .None)
+        .Command { name, id } => t.chip(mut c, g.z, "/$name", Hand { ink: .Mention, face: g.z.chip_face, ..k }, .Mention, .Slash { id, name: name.clone() })
         .Time { at, style } => t.chip(mut c, g.z, if g.z.theirs { told_there(at, style, g.now, g.zone) } else { told(at, style, g.now, g.zone) }, k, .Bit, .None)
         .Emoji(e) => {
             t.room(emoji)

@@ -22,10 +22,14 @@ const SHIP: u64 = 8_000_002
 const PARTS: u64 = 8_000_004
 const DIRECT: u64 = 8_100_001
 /// The channel of the Blood server that has something in it.
-const VEIN: u64 = 8_200_001
+const VENULE: u64 = 8_200_001
 
 priv fn room(id: u64, guild: u64, kind: ChannelKind, name: str, position: i64, parent: u64) -> Channel {
     Channel { id, guild, kind, name: name.clone(), position, parent }
+}
+
+pub fn demo_versions(now: i64) -> Vec<Version> {
+    [Version { name: "0.0.${24 - i}", at: now - 10_800_000 - i.to_i64() * 90_000_000 } for i in 0..6]
 }
 
 pub fn demo_start(now: i64) -> Event {
@@ -46,8 +50,8 @@ pub fn demo_start(now: i64) -> Event {
             Channel { topic: "What is on the bench this week. Pictures welcome.", last, ..room(SHIP, GARAGE, .Text, "show-and-tell", 1, 8_000_010) }
             Channel { last, ..room(8_000_003, GARAGE, .Text, "schematics", 2, 8_000_010) }
             room(8_000_004, GARAGE, .Text, "parts-swap", 3, 8_000_010)
-            Channel { count: 12, ..room(8_000_030, GARAGE, .Thread, "oscillator drift", 0, 8_000_003) }
-            room(8_000_005, GARAGE, .Forum, "help", 4, 8_000_010)
+            Channel { count: 12, joined: true, owner: u[2].id, ..room(8_000_030, GARAGE, .Thread, "oscillator drift", 0, 8_000_003) }
+            Channel { tags: [Label { id: 8_000_101, name: "Broken", emoji: Emoji { name: "🔥" } }, Label { id: 8_000_102, name: "Cases" }, Label { id: 8_000_103, name: "Rules" }, Label { id: 8_000_104, name: "Finished", emoji: Emoji { name: "🎉" } }], ..room(8_000_005, GARAGE, .Forum, "help", 4, 8_000_010) }
             room(8_000_011, GARAGE, .Category, "Hangout", 2, 0)
             Channel { last, ..room(8_000_006, GARAGE, .Text, "off-topic", 1, 8_000_011) }
             room(8_000_007, GARAGE, .Text, "🎧・music", 2, 8_000_011)
@@ -69,7 +73,7 @@ pub fn demo_start(now: i64) -> Event {
         channels: [
             room(8_200_000, HOME_OF_BLOOD, .News, "releases", 0, 0)
             room(8_200_010, HOME_OF_BLOOD, .Category, "Blood", 1, 0)
-            Channel { last, topic: "Fast, and red.", ..room(VEIN, HOME_OF_BLOOD, .Text, "compiler", 1, 8_200_010) }
+            Channel { last, topic: "Fast, and red.", ..room(VENULE, HOME_OF_BLOOD, .Text, "compiler", 1, 8_200_010) }
             Channel { last, ..room(8_200_002, HOME_OF_BLOOD, .Text, "show-your-work", 2, 8_200_010) }
             Channel { last, ..room(8_200_003, HOME_OF_BLOOD, .Text, "help", 3, 8_200_010) }
             room(8_200_004, HOME_OF_BLOOD, .Text, "ui", 4, 8_200_010)
@@ -113,6 +117,12 @@ pub fn demo_seats() -> Event {
     .Seats { guild: GARAGE, list: "everyone", online: 8, total: 248, moves: [.Sync { from: 0, to: 99, seats }], members: [], people: [], seen: [] }
 }
 
+/// Who is in the thread there is.
+pub fn demo_crowd() -> Event {
+    let u = demo_people()
+    .Crowd { guild: GARAGE, thread: 8_000_030, who: [u[0].id, u[2].id, u[4].id, u[7].id], members: [], people: [], seen: [] }
+}
+
 /// Words for the channel's older days, so that scrolling has something to go through.
 const TALK: [str; 12] = [
     "Did anyone try the new filter board yet?", "Second revision came back from the fab. The silkscreen is *much* better.",
@@ -132,7 +142,7 @@ pub fn demo_page(channel: u64, before: u64, now: i64) -> Vec<Message> {
         return out
     }
     if before == 0 && channel == PARTS { return demo_parts(now) }
-    if channel == VEIN { return if before == 0 { demo_vein(now) } else { [] } }
+    if channel == VENULE { return if before == 0 { demo_vein(now) } else { [] } }
     let from = if before == 0 { now - 26 * 3_600_000 } else { made_at(before) - 7 * 60_000 }
     if now - from > 12 * DAY { return out }
     for i in 0..50 {
@@ -166,7 +176,7 @@ pub fn demo_vein(now: i64) -> Vec<Message> {
         (6u64, 12, "Scheduler stream moved to eight, my cat is on the keyboard", 99u64)
     ]
     for (who, ago, text, up) in say {
-        let m = Message { channel: VEIN, guild: HOME_OF_BLOOD, ..wrote(u[who], at, ago, text) }
+        let m = Message { channel: VENULE, guild: HOME_OF_BLOOD, ..wrote(u[who], at, ago, text) }
         m.id += out.len()
         if up < out.len() { m.kind = 19; m.reply = .Some(Quote { id: out[up].id, author: out[up].author.clone(), text: out[up].text.clone() }) }
         out.push(move m)
@@ -252,28 +262,53 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
             if (flags & FLAG_VOICE) != 0 { jeach(doc.root(), "attachments") { f => files.push(File { name: "voice-message.ogg", mime: "audio/ogg", url: "demo:voice", ms: 3200, wave: jstr(f, "waveform") }) } }
             let reply: Option<Quote> = .None
             if jget(doc.root(), "message_reference") is .Some(r) { for m in demo_page(channel, 0, now) { if m.id == jid(r, "message_id") { reply = .Some(Quote { id: m.id, author: m.author.clone(), text: m.text.clone() }) } } }
-            [.Reply(.Sent { channel, id, message: Message { kind: if reply is .Some(_) { 19 } else { 0 }, reply: reply.clone(), id: id_at(now) + 1, channel, guild: if channel >= DIRECT && channel < DIRECT + 100 { 0 } else if channel == VEIN { HOME_OF_BLOOD } else { GARAGE }, author: me.clone(), text, at: now, flags, files } })]
+            [.Reply(.Sent { channel, id, message: Message { kind: if reply is .Some(_) { 19 } else { 0 }, reply: reply.clone(), id: id_at(now) + 1, channel, guild: if channel >= DIRECT && channel < DIRECT + 100 { 0 } else if channel == VENULE { HOME_OF_BLOOD } else { GARAGE }, author: me.clone(), text, at: now, flags, files } })]
         }
         .Pins { channel } => { let all = demo_page(channel, 0, now); [.Reply(.Pins { channel, messages: [Message { pinned: true, ..all[0].clone() }] })] }
         .Find { turn } => { let all = demo_page(SHIP, 0, now); [.Reply(.Found { turn, messages: [all[1].clone(), all[2].clone(), all[4].clone()], total: 3 })] }
-        .Threads { channel } => {
+        .Threads { channel, from, old } => {
+            if old || from > 0 { return [.Reply(.Threads { channel, from, old, threads: [], firsts: [] })] }
             let u = demo_people()
-            let names: [str; 3] = ["Filter oscillates on its own", "Which soldering iron for a beginner?", "Panel lettering that lasts"]
+            let all: [(str, str, str, u64); 16] = [
+                ("Read this before you ask", "Say what you built, what you expected and what happens instead. A picture of the board helps more than anything.", "", 3)
+                ("Filter oscillates on its own", "As soon as I turn the resonance past two o'clock it whistles, with nothing plugged in. Swapped the op-amp, no change. The schematic is the one from last month's evening.", "walnut", 1)
+                ("Which soldering iron for a beginner?", "Something that heats up fast and does not cost more than the synth.", "", 0)
+                ("Panel lettering that lasts", "Water slide decals peel after a month. Has anyone tried engraving and filling with paint?", "tower", 2)
+                ("Spring reverb hums", "Moving the tank away from the transformer helps a little, turning it by a quarter helps more.", "", 1)
+                ("Voltage regulator gets hot", "It runs at 70 degrees with only two modules on it.", "", 1)
+                ("Knobs that fit a 6 mm shaft", "The ones from the last batch are too loose, and glue is not what I want.", "", 0)
+                ("My first oscillator 🎉", "It is out of tune and I love it.", "walnut", 4)
+                ("Clicks when the envelope starts", "Only with a short attack. The scope shows a step of about 200 mV right at the gate, long before the envelope itself moves.", "", 1)
+                ("Etching at home", "Which acid do you use, and where does it go afterwards?", "", 0)
+                ("Reading resistor colours", "Brown and red look the same to me under the lamp in the workshop.", "tower", 0)
+                ("Cheap scope, good enough?", "For audio alone.", "", 0)
+                ("Noise from the USB supply", "A battery makes it silent, so it is the supply.", "", 1)
+                ("Case from an old suitcase", "Walnut sides, brass corners and far too heavy for the train.", "walnut", 4)
+                ("Drum voice without a chip", "Two transistors, a coil and some patience.", "", 4)
+                ("Where to buy sliders", "The shop I used closed down.", "", 0)
+            ]
             let threads: Vec<Channel> = []
             let firsts: Vec<Message> = []
-            for i in 0..3 {
+            for i in 0..all.len() {
+                let (name, text, art, mark) = all[i]
                 let id = id_at(now - (i.to_i64() + 1) * 5 * 3_600_000)
-                threads.push(Channel { id, guild: GARAGE, kind: .Thread, name: names[i].clone(), parent: channel, owner: u[i + 3].id, count: 4 + i * 9, last: id })
-                firsts.push(Message { id, channel: id, guild: GARAGE, author: u[i + 3].clone(), text: TALK[i * 3].clone(), at: made_at(id) })
+                let who = u[1 + i % 9].clone()
+                let last = id_at(now - (i * i + 1).to_i64() * 11 * 60_000)
+                threads.push(Channel { id, guild: GARAGE, kind: .Thread, name: name.clone(), parent: channel, owner: who.id, count: 3 + i * 7 % 40, last, tagged: if mark == 0 { [] } else { [8_000_100 + mark] }, pinned: i == 0, locked: i == 0 })
+                firsts.push(Message { id, channel: id, guild: GARAGE, author: who, text: text.clone(), at: made_at(id), files: if art == "" { [] } else { [File { id: 1, name: "$art.png", w: 400, h: 400, mime: "image/png", url: "demo:$art" }] } })
             }
-            [.Reply(.Threads { channel, threads, firsts })]
+            [.Reply(.Threads { channel, from, old, threads, firsts })]
         }
         .Profile { user } => {
             let u = demo_people()
             for p in u { if p.id == user { return [.Reply(.Profile { user, person: p.clone(), people: [], profile: Profile { bio: "Builds small noisy boxes. Ask me about transformers.", pronouns: "they/them", guilds: [(GARAGE, ""), (TREES, "moss")], friends: [u[2].id, u[3].id] } })] } }
             []
         }
-        .Form { turn } => [.Reply(.Formed { turn, what: Formed { id: id_at(now), code: "m4d3up" } })]
+        .Form { turn } => if j.path.ends_with("/threads") {
+            let doc = std.json.Doc.parse(j.body) catch { _ => return [] }
+            let id = id_at(now)
+            [.Event(.ChannelSet { channel: Channel { id, guild: GARAGE, kind: .Thread, name: jstr(doc.root(), "name"), parent: num_in(j.path.split("/")[2]), owner: me.id, joined: true }, people: [] }), .Reply(.Formed { turn, what: Formed { id } })]
+        } else { [.Reply(.Formed { turn, what: Formed { id: id_at(now), code: "m4d3up" } })] }
         .Stock { turn, what } => {
             let doc = std.json.Doc.parse(demo_stock(what, now)) catch { _ => return [] }
             let people: Vec<User> = []
@@ -293,13 +328,23 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
             let from = (std.bytes.of_str(emoji.name)[std.bytes.of_str(emoji.name).len() - 1] % 5).to_u64()
             [.Reply(.Reactors { message, emoji: emoji.clone(), people: [u[1 + (from + i) % 8].clone() for i in 0..5] })]
         }
-        .Do(_) | .Fix { .. } | .Hush => []
+        .Do(_) | .Fix { .. } | .Hush | .Crowd { .. } => []
     }
 }
 
 /// A picture made of nothing: soft discs whose colours and places follow from its address.
 pub fn demo_paint(url: str, w: u32, h: u32) -> Option<Film> {
     if url.contains("/$HOME_OF_BLOOD/") { return .Some(demo_blood(w, h)) }
+    // Those that move turn once around in two seconds.
+    if url.ends_with(MOVES) {
+        let film = Film {}
+        for i in 0..30 { film.frames.push(demo_discs(bare(url), w, h, i.to_f32() / 30.0)); film.waits.push(66) }
+        return .Some(film)
+    }
+    .Some(Film { frames: [demo_discs(bare(url), w, h, 0.0)], waits: [0] })
+}
+
+priv fn demo_discs(url: str, w: u32, h: u32, turned: f32) -> Pixels {
     let seed: u64 = 1469598103934665603
     for b in std.bytes.of_str(url.split("?")[0]) { seed = (seed ^ b.to_u64()).wrapping_mul(1099511628211) }
     let inks: [u32; 8] = [0xEB6F92, 0xF6C177, 0xEBBCBA, 0x31748F, 0x9CCFD8, 0xC4A7E7, 0x26233A, 0x56526E]
@@ -310,7 +355,9 @@ pub fn demo_paint(url: str, w: u32, h: u32) -> Option<Film> {
     for i in 0..5 {
         let turn = (i + 1) * 11
         let k = (seed << turn) | (seed >> (64 - turn))
-        discs.push(((k % 100).to_f32() / 100.0 * fw, ((k >> 9) % 100).to_f32() / 100.0 * fh, (0.18 + ((k >> 17) % 40).to_f32() / 100.0) * std.num.min(fw, fh), inks[(k >> 25) % 8]))
+        let far = fw * 0.12
+        let way = turned * 6.2832 + i.to_f32()
+        discs.push(((k % 100).to_f32() / 100.0 * fw + far * (std.f32.cos(way) - std.f32.cos(i.to_f32())), ((k >> 9) % 100).to_f32() / 100.0 * fh + far * (std.f32.sin(way) - std.f32.sin(i.to_f32())), (0.18 + ((k >> 17) % 40).to_f32() / 100.0) * std.num.min(fw, fh), inks[(k >> 25) % 8]))
     }
     let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
     for y in 0..h {
@@ -330,7 +377,7 @@ pub fn demo_paint(url: str, w: u32, h: u32) -> Option<Film> {
             out.push((r * shade).to_u8()); out.push((g * shade).to_u8()); out.push((b * shade).to_u8()); out.push(255)
         }
     }
-    .Some(Film { frames: [Pixels { w, h, rgba: out }], waits: [0] })
+    Pixels { w, h, rgba: out }
 }
 
 /// Blood's banner, about as it is: a red drop on black, and the word, out of the title's first five letters; for its icon
@@ -390,7 +437,18 @@ priv fn demo_stock(what: Stock, now: i64) -> str {
         .Reacted { .. } => "[${person_json(u[3])},${person_json(u[5])},${person_json(u[7])}]"
         .Voters { .. } => "{\"users\":[${person_json(u[2])},${person_json(u[4])}]}"
         .Audit { .. } => "{\"users\":[${person_json(u[1])},${person_json(u[4])}],\"audit_log_entries\":[{\"id\":\"${id_at(now - 3_600_000)}\",\"user_id\":\"${u[1].id}\",\"target_id\":\"${u[4].id}\",\"action_type\":24,\"changes\":[{\"key\":\"nick\",\"new_value\":\"Speaker person\"}]},{\"id\":\"${id_at(now - DAY)}\",\"user_id\":\"${u[1].id}\",\"target_id\":\"$SHIP\",\"action_type\":11,\"changes\":[],\"reason\":\"spring cleaning\"}]}"
-        .Threads { channel, .. } => "{\"threads\":[{\"id\":\"8000030\",\"type\":11,\"name\":\"oscillator drift\",\"parent_id\":\"$channel\",\"message_count\":12}]}"
+        .Threads { channel, old } => {
+            let names: [(str, u64, u64, i64); 6] = [("Spring tank or plate?", 3, 34, 1), ("Knob layout, third try", 1, 8, 5), ("Who brings the iron on Saturday", 5, 21, 26), ("Photos from the last evening", 8, 47, 50), ("That one capacitor again", 4, 3, 75), ("Front panel fonts", 6, 16, 130)]
+            let all: Vec<str> = []
+            let firsts: Vec<str> = []
+            for i in 0..names.len() {
+                let (name, who, count, ago) = names[i]
+                let id = id_at(now - ago * 3_600_000 - if old { 40 * DAY } else { 0 })
+                all.push("{\"id\":\"$id\",\"guild_id\":\"$GARAGE\",\"type\":11,\"name\":${quoted(name)},\"parent_id\":\"$channel\",\"owner_id\":\"${u[who].id}\",\"message_count\":$count,\"thread_metadata\":{\"archived\":$old}${if i == 1 { ",\"member\":{}" } else { "" }}}")
+                firsts.push("{\"author\":${person_json(u[who])}}")
+            }
+            "{\"threads\":[${std.text.join(all, ",")}],\"first_messages\":[${std.text.join(firsts, ",")}]}"
+        }
         .Sounds { .. } => "[{\"sound_id\":\"1\",\"name\":\"quack\",\"emoji_name\":\"🦆\"},{\"sound_id\":\"2\",\"name\":\"airhorn\",\"emoji_name\":\"🔊\"}]"
         _ => "[]"
     }
@@ -407,6 +465,7 @@ pub fn demo_av(line: str, me: u64) -> Vec<AvNews> {
         "camera" => [.Sharing { id, what: "camera", is: jbool(n, "on"), why: "" }]
         "play" => [.Time { id, at: 7.4, of: 23.4, held: false }]
         "record" => [for_level(0.2), for_level(0.5), for_level(0.9), for_level(0.6), for_level(0.8), for_level(0.3), for_level(0.7), for_level(1.0), for_level(0.4), for_level(0.6)]
+        "try" => match jstr(n, "what") { "hear" => [for_level(k) for k in [0.2f32, 0.5, 0.9, 0.6, 0.8, 0.3, 0.7, 1.0, 0.4, 0.6]], "play" => [.Tried { over: false, heard: false }], _ => [] }
         "recorded" => { let _ = me; [.Recorded { path: "/tmp/none.ogg", secs: 3.2, wave: "AAoYKDxVbo2tyuDw+uvPsJB0WkQyJBgQ" }] }
         "devices" => [.Devices(Devices { inputs: [Choice { label: "Desk microphone", value: "a" }, Choice { label: "Headset", value: "b" }], outputs: [Choice { label: "Headphones", value: "c" }], cameras: [Choice { label: "Webcam", value: "d" }] })]
         _ => []

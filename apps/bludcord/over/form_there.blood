@@ -147,14 +147,14 @@ pub fn draw_form_there(a: App, s: Skin, mut v: ui.View<Msg>) {
     let h = head + room + a.form_foot()
     let left = z.form_pad
     let wide = z.field_w()
-    floating(mut v, s, "form", (a.w - z.form_w) * 0.5, a.form_top() - head, z.form_w, h, 12.0, { move ev => wheel(.Form, move ev) }) { mut v =>
-        draw_sheet(a, s, mut v, f.top, 0, false)
+    floating(mut v, s, "form", (a.w - z.form_w) * 0.5, a.form_top() - head, z.form_w, h, .Sheet, { move ev => wheel(.Form, move ev) }) { mut v =>
+        draw_sheet(a, s, mut v, f.top, 0, false, a.corner_at((a.w - z.form_w) * 0.5, a.form_top() - head))
         tap(mut v, "shut", 0, z.form_w - 45.0, 13.0, 32.0, 32.0, soft(s, 8.0), .Close) { mut v => icon(mut v, "i", 0, .Cross, 4.0, 4.0, 24.0, s.dim) }
         let hold = v.open_stack_at("rows", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: head } })
         let clip = v.style(ui.Style { clip_children: true })
         v.stack("in", ui.Box { w: .Fixed { pt: z.form_w }, h: .Fixed { pt: room }, style: clip }) { mut v =>
             roll(a, mut v, .Form, z.form_w, room) { mut v =>
-                draw_sheet(a, s, mut v, f.sheet, 0, false)
+                draw_sheet(a, s, mut v, f.sheet, 0, false, a.corner_at((a.w - z.form_w) * 0.5, a.form_top() - a.slides[Pane.Form.ix()]))
                 for (i, y, tall) in f.view { draw_entry_there(a, s, mut v, i, left, y, wide, tall) }
                 for k in 0..f.options.len() {
                     let o = f.options[k]
@@ -212,7 +212,7 @@ pub fn App.form_spot_there(a: App, name: str) -> Option<(f32, f32)> {
         if f.open == .Some(i) {
             let all = a.picks(e, f.query)
             let more: f32 = if a.picks(e, "").len() > MANY { 44.0 } else { 0.0 }
-            for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 60.0, up + y + h + 5.0 + more + k.to_f32() * PICK + 15.0)) } }
+            for k in 0..all.len() { if all[k].label.starts_with(name) { return .Some((left + 60.0, up + y + h + 5.0 + more + k.to_f32() * PICK + 15.0 - a.slides[Pane.Picks.ix()])) } }
         }
     }
     .None

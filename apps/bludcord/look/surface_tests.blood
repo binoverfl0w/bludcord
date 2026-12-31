@@ -1,0 +1,39 @@
+namespace bludcord
+
+test "corners go by the look and circles stay circles" {
+    assert corner(BLOODY, 12.0, 200.0, 80.0) == 0.0 && corner(BLOODY, 20.0, 40.0, 40.0) == 0.0
+    assert corner(OFFICE, 12.0, 200.0, 34.0) == 4.0 && corner(OFFICE, 12.0, 200.0, 80.0) == 8.0
+    assert corner(as_drawn(GLASS), 11.0, 36.0, 36.0) == 18.0 && corner(as_drawn(GLASS), 12.0, 200.0, 80.0) == 18.0
+    assert corner(CLEAR, 12.0, 200.0, 80.0) == 12.0
+    for look in LOOK_ROW { if look != BLOODY { assert corner(as_drawn(look), 20.0, 40.0, 40.0) == 20.0 && corner(as_drawn(look), 99.0, 60.0, 20.0) == 10.0 } }
+}
+
+test "whatever floats has the corners of its look and can be told from the page" {
+    let all: [Float; 5] = [.Tip, .Tools, .List, .Note, .Sheet]
+    for look in LOOK_ROW {
+        let s = skin_of(look, colours_of_look(look))
+        for what in all {
+            let st = cornered(as_drawn(look), s.afloat(what), 220.0, 80.0)
+            assert (st.radius > 0.0) == (look != BLOODY)
+            assert (st.radii is .Some(_)) == (look == VEIN)
+            // White on white has its edge.
+            assert st.bg is .Some(c) && c.a > 0.0 && (c != s.ground || st.border_w > 0.0)
+        }
+        let w = cornered(as_drawn(look), s.writer(true, true), 300.0, 80.0)
+        assert (w.radius > 0.0) == (look != BLOODY)
+    }
+}
+
+test "what lights up on a reaction has the corners of the reaction" {
+    for look in LOOK_ROW {
+        let at = as_drawn(look)
+        let pill = cornered(at, glow(at, 13.5, 46.0, 27.0, ui.Color.clear()), 46.0, 27.0)
+        assert pill.radii is .None
+        assert cornered(at, glow(at, 10.0, 200.0, 34.0, ui.Color.clear()), 200.0, 34.0).radii is .Some(_) == (look == VEIN)
+    }
+}
+
+test "a label goes above what it names where the list ends below" {
+    assert label_y(40.0, 27.0, 200.0) == 72.0
+    assert label_y(40.0, 27.0, 97.0) == 72.0 && label_y(40.0, 27.0, 96.0) == 10.0
+}

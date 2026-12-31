@@ -1,12 +1,16 @@
 // A made-up desktop portal with a made-up screen (left red, right blue), for a D-Bus and a PipeWire
-// of the test's own. portal yes|no; SIGUSR1 ends the sharing as the desktop would.
+// of the test's own. SIGUSR1 ends the sharing as the desktop would. portal yes|no|early|busy: no is a
+// person who shares nothing; with early they are asked, and say so, when the sources are chosen, as
+// some desktops do it; busy answers nobody while the person has yet to choose, as those do too.
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 
 #include <csignal>
+#include <fcntl.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
 #include <sys/socket.h>
@@ -15,7 +19,7 @@
 #include <unistd.h>
 
 static constexpr int W = 640, H = 360;
-static bool yes;
+static bool yes, early, busy;
 static std::atomic<bool> finish{false};
 static sd_bus* bus;
 static std::string session;
@@ -59,20 +63,52 @@ static std::map<std::string, std::string> options(sd_bus_message* m)
     return out;
 }
 
-static int create(sd_bus_message* m, void*, sd_bus_error*)
+// As the real one: who asks is looked up in /proc at their first question, and remembered.
+static bool known(sd_bus_message* m, sd_bus_error* error)
 {
+    static std::set<std::string> all;
+    std::string who = sd_bus_message_get_sender(m);
+    if (all.count(who)) return true;
+    sd_bus_creds* c = nullptr;
+    pid_t pid = 0;
+    sd_bus_get_name_creds(bus, who.c_str(), SD_BUS_CREDS_PID, &c);
+    sd_bus_creds_get_pid(c, &pid);
+    sd_bus_creds_unref(c);
+    std::string root = "/proc/" + std::to_string(pid) + "/root";
+    int fd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) {
+        sd_bus_error_setf(error, "org.freedesktop.portal.Error.NotAllowed", "Portal operation not allowed: Unable to open %s", root.c_str());
+        return false;
+    }
+    close(fd);
+    return all.insert(who).second;
+}
+
+static int create(sd_bus_message* m, void*, sd_bus_error* error)
+{
+    if (!known(m, error)) return -EACCES;
     auto o = options(m);
     session = "/org/freedesktop/portal/desktop/session/x/" + o["session_handle_token"];
     return respond(m, o["handle_token"].c_str(), 0, "session_handle", session.c_str(), 0);
 }
-static int select_sources(sd_bus_message* m, void*, sd_bus_error*)
+static int select_sources(sd_bus_message* m, void*, sd_bus_error* error)
 {
+    if (!known(m, error)) return -EACCES;
     const char* s;
     sd_bus_message_read(m, "o", &s);
-    return respond(m, options(m)["handle_token"].c_str(), session == s ? 0 : 2, nullptr, nullptr, 0);
+    if (busy) {
+        std::string who = sd_bus_message_get_sender(m) + 1;
+        for (char& c : who) if (c == '.') c = '_';
+        sd_bus_reply_method_return(m, "o", ("/org/freedesktop/portal/desktop/request/" + who + "/" + options(m)["handle_token"]).c_str());
+        sd_bus_flush(bus);
+        sleep(12);
+        return 1;
+    }
+    return respond(m, options(m)["handle_token"].c_str(), session != s ? 2 : early ? 1 : 0, nullptr, nullptr, 0);
 }
-static int start(sd_bus_message* m, void*, sd_bus_error*)
+static int start(sd_bus_message* m, void*, sd_bus_error* error)
 {
+    if (!known(m, error)) return -EACCES;
     const char *s, *parent;
     sd_bus_message_read(m, "os", &s, &parent);
     return respond(m, options(m)["handle_token"].c_str(), yes ? 0 : 1, nullptr, nullptr, yes ? pw_stream_get_node_id(stream) : 0);
@@ -132,7 +168,8 @@ static void param(void*, uint32_t id, const spa_pod* p)
 
 int main(int argc, char** argv)
 {
-    yes = argc > 1 && !strcmp(argv[1], "yes");
+    std::string how = argc > 1 ? argv[1] : "";
+    yes = how == "yes", early = how == "early", busy = how == "busy";
     signal(SIGUSR1, [](int) { finish = true; });
     pw_init(nullptr, nullptr);
     auto loop = pw_thread_loop_new("screen", nullptr);

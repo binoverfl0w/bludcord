@@ -5,11 +5,13 @@
 #include <cerrno>
 #include <cstring>
 #include <map>
+#include <optional>
 
 #include <fcntl.h>
 #include <pipewire/pipewire.h>
 #include <spa/debug/types.h>
 #include <spa/param/video/format-utils.h>
+#include <sys/prctl.h>
 #include <systemd/sd-bus.h>
 #include <unistd.h>
 
@@ -18,14 +20,23 @@ namespace {
 const char* const kPortal = "org.freedesktop.portal.Desktop";
 const char* const kPath = "/org/freedesktop/portal/desktop";
 const char* const kCast = "org.freedesktop.portal.ScreenCast";
+const char* const kNot = "The desktop did not share the screen.";
+
+// The portal looks up in /proc who asks it, and refuses those it cannot look up, as us: see sandbox().
+// It does so at the first question and remembers it for the connection, so /proc is open that long.
+struct Seen {
+    int was = prctl(PR_GET_DUMPABLE);
+    Seen() { prctl(PR_SET_DUMPABLE, 1, 0, 0, 0); }
+    ~Seen() { prctl(PR_SET_DUMPABLE, was, 0, 0, 0); }
+    Seen(const Seen&) = delete;
+};
 
 // One conversation with the portal. Everything on the thread that made it.
 class Portal {
   public:
     ~Portal()
     {
-        if (!session_.empty())
-            sd_bus_call_method(bus_, kPortal, session_.c_str(), "org.freedesktop.portal.Session", "Close", nullptr, nullptr, "");
+        if (!session_.empty()) close(session_, "org.freedesktop.portal.Session");
         sd_bus_slot_unref(closed_slot_);
         sd_bus_flush_close_unref(bus_);
     }
@@ -44,8 +55,10 @@ class Portal {
         std::string name = "bludcord" + std::to_string(getpid()) + "_" + std::to_string(now_us());
         sd_bus_message_append(m, "{sv}", "session_handle_token", "s", name.c_str());
         sd_bus_message_close_container(m);
-        if (!call(m)) return false;
-        if (session_.empty()) return false;
+        if (!call(m, true) || session_.empty()) {
+            if (refused_) why = kNot;
+            return false;
+        }
         sd_bus_match_signal(bus_, &closed_slot_, kPortal, session_.c_str(), "org.freedesktop.portal.Session", "Closed",
                             [](sd_bus_message*, void* self, sd_bus_error*) {
                                 static_cast<Portal*>(self)->closed_ = true;
@@ -63,7 +76,11 @@ class Portal {
         sd_bus_message_append(m, "{sv}", "multiple", "b", 0);
         if (cursors & 2) sd_bus_message_append(m, "{sv}", "cursor_mode", "u", 2u);
         sd_bus_message_close_container(m);
-        if (!call(m)) return false;
+        // Some desktops ask the person here already, others at the start.
+        if (!call(m)) {
+            why = answer_ == 1 ? "" : kNot;
+            return false;
+        }
 
         begin(&m, "Start");
         sd_bus_message_append(m, "os", session_.c_str(), "");
@@ -71,7 +88,7 @@ class Portal {
         token(m);
         sd_bus_message_close_container(m);
         if (!call(m) || !found_) {
-            why = answer_ == 1 ? "" : "The desktop did not share the screen.";
+            why = answer_ == 1 ? "" : kNot;
             return false;
         }
         node = node_;
@@ -81,7 +98,7 @@ class Portal {
         if (sd_bus_call_method(bus_, kPortal, kPath, kCast, "OpenPipeWireRemote", nullptr, &reply, "oa{sv}", session_.c_str(), 0) < 0
             || sd_bus_message_read(reply, "h", &got) < 0 || (fd = fcntl(got, F_DUPFD_CLOEXEC, 3)) < 0) {
             sd_bus_message_unref(reply);
-            why = "The desktop did not share the screen.";
+            why = kNot;
             return false;
         }
         sd_bus_message_unref(reply);
@@ -100,6 +117,16 @@ class Portal {
     {
         *m = nullptr;
         sd_bus_message_new_method_call(bus_, m, kPortal, kPath, kCast, method);
+    }
+
+    // Ends a request or the session. Not waited for: while it asks the person, a portal may answer nobody.
+    void close(const std::string& path, const char* interface)
+    {
+        sd_bus_message* m = nullptr;
+        if (sd_bus_message_new_method_call(bus_, &m, kPortal, path.c_str(), interface, "Close") < 0) return;
+        sd_bus_message_set_expect_reply(m, 0);
+        sd_bus_send(bus_, m, nullptr);
+        sd_bus_message_unref(m);
     }
 
     void token(sd_bus_message* m)
@@ -154,7 +181,7 @@ class Portal {
     }
 
     // Every request answers by a signal on an object named after us and the token.
-    bool call(sd_bus_message* m)
+    bool call(sd_bus_message* m, bool first = false)
     {
         const char* me = nullptr;
         sd_bus_get_unique_name(bus_, &me);
@@ -165,13 +192,18 @@ class Portal {
         answer_ = -1;
         sd_bus_match_signal(bus_, &slot, kPortal, path.c_str(), "org.freedesktop.portal.Request", "Response", answered, this);
         sd_bus_error error = SD_BUS_ERROR_NULL;
-        int r = sd_bus_call(bus_, m, 10000000, &error, nullptr);
+        int r;
+        {
+            std::optional<Seen> seen;
+            if (first) seen.emplace();
+            r = sd_bus_call(bus_, m, 10000000, &error, nullptr);
+        }
+        refused_ = sd_bus_error_has_name(&error, "org.freedesktop.portal.Error.NotAllowed");
         if (r < 0) say("portal: %s", error.message ? error.message : strerror(-r));
         sd_bus_error_free(&error);
         sd_bus_message_unref(m);
         while (r >= 0 && answer_ < 0 && !closed_ && !stopped_()) turn(200);
-        if (r >= 0 && answer_ < 0 && !closed_)
-            sd_bus_call_method(bus_, kPortal, path.c_str(), "org.freedesktop.portal.Request", "Close", nullptr, nullptr, "");
+        if (r >= 0 && answer_ < 0 && !closed_) close(path, "org.freedesktop.portal.Request");
         sd_bus_slot_unref(slot);
         return answer_ == 0;
     }
@@ -182,7 +214,7 @@ class Portal {
     std::string token_, session_;
     int answer_ = -1;
     uint32_t node_ = 0;
-    bool found_ = false, closed_ = false;
+    bool found_ = false, closed_ = false, refused_ = false;
 };
 
 const std::map<uint32_t, AVPixelFormat> kFormats{

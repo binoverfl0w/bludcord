@@ -7,7 +7,4 @@ Package {
         Dep { name: "ui", allow_ffi: true },
         Dep { name: "ui.tokens" },
     ]
-    batches: [
-        Batch { name: "ui.app", include: ["pkg/ui/app/*.blood"] }
-    ]
 }

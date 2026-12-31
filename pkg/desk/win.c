@@ -288,6 +288,79 @@ enum {
     TARGET_BRUSH = 8, TARGET_TEXT = 27, TARGET_CLEAR = 47, TARGET_BEGIN = 48, TARGET_END = 49,
 };
 
+// ---- fonts ----
+
+enum {
+    WRITE_ALL_FONTS = 3,
+    FONTS_COUNT = 3, FONTS_FAMILY = 4,
+    FAMILY_NAMES = 6, FAMILY_FONT = 7,
+    NAMES_FIND = 4, NAMES_TEXT = 8,
+    FONT_IS_SIGNS = 7, FONT_HAS = 12, FONT_FACE = 13,
+    FACE_METRICS = 10, FACE_GLYPHS = 11,
+};
+/// What DirectWrite tells of a glyph.
+typedef struct { INT32 left; UINT32 wide; INT32 right, top; UINT32 high; INT32 bottom, origin; } GlyphSize;
+
+/// Whether an `i` takes as much room as an `M`.
+static bool all_as_wide(void *font) {
+    void *face = NULL;
+    if (FAILED(CALL(font, FONT_FACE, HRESULT, void **)(font, &face)) || !face) return false;
+    static const UINT32 two[2] = { 'i', 'M' };
+    UINT16              glyphs[2] = { 0 };
+    GlyphSize           size[2] = { 0 };
+    const bool good = SUCCEEDED(CALL(face, FACE_GLYPHS, HRESULT, const UINT32 *, UINT32, UINT16 *)(face, two, 2, glyphs)) &&
+        SUCCEEDED(CALL(face, FACE_METRICS, HRESULT, const UINT16 *, UINT32, GlyphSize *, BOOL)(face, glyphs, 2, size, FALSE));
+    IUnknown_Release((IUnknown *)face);
+    return good && size[0].wide != 0 && size[0].wide == size[1].wide;
+}
+
+uint64_t desk_families(uint8_t *out, uint64_t cap) {
+    static const GUID write_id = { 0xb859ee5a, 0xd838, 0x4b5b, { 0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48 } };
+    IUnknown *write = NULL;
+    void     *all = NULL;
+    uint64_t  n = 0;
+    if (!out || FAILED(DWriteCreateFactory(0, &write_id, &write)) || !write) return 0;
+    if (FAILED(CALL(write, WRITE_ALL_FONTS, HRESULT, void **, BOOL)(write, &all, FALSE))) all = NULL;
+    const UINT32 count = all ? CALL0(all, FONTS_COUNT, UINT32)(all) : 0;
+    for (UINT32 i = 0; i < count; i++) {
+        void *family = NULL, *names = NULL, *font = NULL;
+        if (FAILED(CALL(all, FONTS_FAMILY, HRESULT, UINT32, void **)(all, i, &family)) || !family) continue;
+        wchar_t text[256] = { 0 };
+        UINT32  at = 0;
+        BOOL    there = FALSE, latin = FALSE;
+        if (SUCCEEDED(CALL(family, FAMILY_NAMES, HRESULT, void **)(family, &names)) && names) {
+            if (FAILED(CALL(names, NAMES_FIND, HRESULT, const wchar_t *, UINT32 *, BOOL *)(names, L"en-us", &at, &there)) || !there) at = 0;
+            if (FAILED(CALL(names, NAMES_TEXT, HRESULT, UINT32, wchar_t *, UINT32)(names, at, text, 256))) text[0] = 0;
+            IUnknown_Release((IUnknown *)names);
+        }
+        if (text[0] && SUCCEEDED(CALL(family, FAMILY_FONT, HRESULT, int, int, int, void **)(family, 400, 5, 0, &font)) && font) {
+            const bool signs = CALL0(font, FONT_IS_SIGNS, BOOL)(font);
+            if (FAILED(CALL(font, FONT_HAS, HRESULT, UINT32, BOOL *)(font, 'a', &latin))) latin = FALSE;
+            char      name[768];
+            const int len = WideCharToMultiByte(CP_UTF8, 0, text, -1, name, sizeof name, NULL, NULL) - 1;
+            if (!signs && latin && len > 0 && n + (uint64_t)len + 2 <= cap) {
+                out[n++] = all_as_wide(font) ? '=' : ' ';
+                memcpy(out + n, name, (size_t)len);
+                n += (uint64_t)len;
+                out[n++] = '\n';
+            }
+            IUnknown_Release((IUnknown *)font);
+        }
+        IUnknown_Release((IUnknown *)family);
+    }
+    if (all) IUnknown_Release((IUnknown *)all);
+    IUnknown_Release(write);
+    return n;
+}
+
+/// The windows here load a font by its family alone, which gives the upright one.
+uint64_t desk_slanted(const uint8_t *name, uint64_t len, uint64_t bold, uint8_t *out, uint64_t cap) {
+    (void)name; (void)len; (void)bold; (void)out; (void)cap;
+    return 0;
+}
+
+// ---- drawing an emoji ----
+
 enum { WIDE = 256 };
 /// What emoji are drawn with. It is made once: making it takes far longer than drawing with it.
 static struct {

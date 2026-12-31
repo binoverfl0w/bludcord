@@ -4,6 +4,8 @@ namespace bludcord
 /// What the window asks of the world. Collected during an update and carried out after it, so an
 /// update can be tested by looking at what it asked for.
 pub enum Wish {
+    /// The window fills the screen, or no longer.
+    Full
     /// What was kept of the last page is to go.
     NoPast
     Say(str)
@@ -25,6 +27,7 @@ pub enum Wish {
     PickFiles
     Notify { title: str, body: str }
     SeekRelease
+    SeekVersions
     Enter { token: str, keep: bool }
     /// Keeps the token Discord gave instead of the old one.
     Renew(str)
@@ -36,6 +39,9 @@ pub enum Wish {
     FocusBox
     /// Puts the caret into the search field that just opened.
     FocusField
+    /// Which fonts there are is to be looked up; and one of them goes to a place where a list shows its name.
+    SeekFonts
+    Sample { slot: u8, family: str }
     Title(str)
     /// A line for the helper program, which is started for it; or its end.
     Av(str)
@@ -54,10 +60,10 @@ pub enum Rung { Guild { id: u64, inside: bool }, Folder { id: u64, open: bool } 
 
 /// The lists that scroll by themselves, each with its place.
 @derive(Copy, Eq, Show)
-pub enum Pane { Rail, Side, Side2, Forum, Emoji, Friends, Quick, Settings, Form, Shelf, Log }
+pub enum Pane { Rail, Side, Side2, Forum, Emoji, Friends, Quick, Settings, Form, Shelf, Log, Picks }
 
-pub const PANES: u64 = 11
-pub fn Pane.ix(p: Pane) -> u64 { match p { .Rail => 0, .Side => 1, .Side2 => 2, .Forum => 3, .Emoji => 4, .Friends => 5, .Quick => 6, .Settings => 7, .Form => 8, .Shelf => 9, .Log => 10 } }
+pub const PANES: u64 = 12
+pub fn Pane.ix(p: Pane) -> u64 { match p { .Rail => 0, .Side => 1, .Side2 => 2, .Forum => 3, .Emoji => 4, .Friends => 5, .Quick => 6, .Settings => 7, .Form => 8, .Shelf => 9, .Log => 10, .Picks => 11 } }
 
 @derive(Copy, Eq, Show)
 pub enum Aim { Compose, React { channel: u64, message: u64 } }
@@ -102,6 +108,8 @@ pub enum Deed {
     /// A menu behind the menu.
     More(Vec<Item>)
     Fill(Duty)
+    /// Throws colours of one's own away.
+    DropColours { id: u8 }
     List(Stock)
     Copy(str)
     CopyPicture(Still)
@@ -114,7 +122,7 @@ pub enum Deed {
     Files
     Slash
     SendSticker(Sticker)
-    SendGif { channel: u64, url: str, q: str }
+    TakeGif { channel: u64, gif: Gif, q: str }
     FindGif(str)
     Tray(Tray)
     Sound { channel: u64, id: u64, guild: u64 }
@@ -139,6 +147,10 @@ pub enum Deed {
     InCall(CallDo)
     /// How loud someone is, in percent.
     Loud { user: u64, to: u64 }
+    /// Another microphone, or other speakers where `out` is true, and how loud they are.
+    Device { out: bool, id: str }
+    Gain { out: bool, to: u64 }
+    Treat(Treated)
     /// Starts a voice message.
     Record { channel: u64 }
 }
@@ -171,6 +183,8 @@ pub enum Over {
     Shelf
     /// The film of `App.reel`.
     Film
+    /// The picture of a call in `App.wide`.
+    Wide
 }
 
 pub enum Msg {
@@ -187,7 +201,7 @@ pub enum Msg {
     Log(ui.InputEvent)
     /// Everything the box for writing receives.
     Box(ui.InputEvent)
-    Slide { pane: Pane, by: f32 }
+    Slide { pane: Pane, by: f32, at_once: bool }
     Bar { pane: Pane, what: Pull, y: f32, h: f32 }
     /// A server or folder of the rail, held with the mouse.
     Carry(Lift)
@@ -217,13 +231,18 @@ pub enum Msg {
     Settings
     Fold
     Status(str)
-    Skin(u8)
+    Look(u8)
+    Wall { to: u64, what: Pull }
+    Colours(u8)
+    /// The mouse on the board of colours, or on the strip of hues under it.
+    Board { n: u64, strip: bool, ev: ui.InputEvent }
     Flag { n: u8 }
     Token(str)
     TokenGo
     Knock(Knock)
     Attach
     Detach { n: u64 }
+    Ungif
     Unreply
     TogglePing
     Send
@@ -239,6 +258,8 @@ pub enum Msg {
     Toastless { n: u64 }
     /// The word of a newer version is put away; `look` also opens its page.
     PassRelease { look: bool }
+    /// The list of Blood's versions, at this place.
+    Versions { x: f32, y: f32 }
     Stop
     All(Vec<Deed>)
     /// The menu of what else can be sent.
@@ -255,7 +276,8 @@ pub enum Msg {
     Unfold { n: u64 }
     Pick { n: u64, value: str }
     PickQuery(str)
-    PickFrom(u64)
+    /// Begins to try the microphone, plays back what was said, or ends that.
+    TryMic
     PickFile { n: u64 }
     Tall { n: u64, ev: ui.InputEvent }
     Submit
@@ -269,17 +291,20 @@ pub enum Msg {
     /// The same, with more to come.
     SlipMore { n: u64 }
     SlipMenu { n: u64, x: f32, y: f32 }
+    /// The mouse went to a point over the tiles, or off them.
+    TileOn { x: f32, y: f32 }
     TakeShelf
     /// Adds a word to the search that narrows it.
     Narrow(str)
     InCall(CallDo)
     Film(FilmDo)
+    Wide(WideDo)
     /// Ends a voice message, to send it or not.
     Spoken { send: bool }
 }
 
 @derive(Copy, Eq, Show)
-pub enum Target { Channel(u64), Guild(u64), User(u64), Folder(u64), Add }
+pub enum Target { Channel(u64), Guild(u64), User(u64), Folder(u64), Add, Gear { out: bool } }
 
 /// Where a channel's list stands: at the newest message, or with the top of one message at a
 /// height, so nothing jumps when others are loaded above or grow.
@@ -313,6 +338,8 @@ pub struct Slot {
     pub images: Vec<ui.ImageId> = []
     pub waits: Vec<u32> = []
     pub span: u64 = 0
+    /// The moment a moving one begins at.
+    pub from: u64 = 0
     pub w: u32 = 0
     pub h: u32 = 0
     /// When it was last on the screen, by the count of arrangements.
@@ -331,6 +358,10 @@ pub struct Slot {
 /// What was being written in a channel, and what the names in it stand for.
 pub struct Draft { pub text: str = "", pub stands: Vec<(str, str)> = [] }
 
+/// A GIF of the search that goes along with what is being written; `tall` for each point of its width.
+@derive(Eq, Show)
+pub struct Gif { pub url: str, pub name: str = "", pub pic: Option<Pic> = .None, pub tall: f32 = 1.0 }
+
 /// A message as it was sent, to send it again as it was if it does not arrive.
 pub struct Outgoing { channel: u64, wire: str, reply: Option<Quote> = .None, files: Vec<str> = [], ping: bool = true, veils: Vec<str> = [], sticker: Option<Sticker> = .None, spoken: Option<(str, f32, str)> = .None }
 
@@ -344,9 +375,13 @@ pub struct Toast { pub text: str, pub bad: bool, pub until: i64 }
 pub enum DoorState { Closed, Opening, Page(str), Code(str), Seen(str), Failed(str) }
 
 pub struct Prefs {
-    /// Which of `SKINS`, and whether the words are in the program's own letters.
-    pub skin: u8 = 0
-    pub letters: bool = true
+    /// Which of `LOOKS`, and which of `COLOURS` or, from `OWN_COLOURS` on, of `own`.
+    pub look: u8 = VEIN
+    pub colours: u8 = 8
+    pub own: Vec<Palette> = []
+    pub letters: Letters = Letters {}
+    /// How much of the picture behind Glass is seen, up to 100.
+    pub wall: u64 = 100
     pub people: bool = true
     pub notify: bool = true
     pub calm: bool = false
@@ -357,6 +392,8 @@ pub struct Prefs {
     pub asked: i64 = 0
     pub newest: str = ""
     pub passed: str = ""
+    /// The newest version of Blood the user has looked at.
+    pub blood: str = ""
     /// The list of channels folded away.
     pub folded: bool = false
     pub shut: Vec<u64> = []
@@ -369,6 +406,8 @@ pub struct Prefs {
     pub handy_stickers: Vec<Sticker> = []
     pub place: u64 = 0
     pub ears: Ears = Ears {}
+    /// Over a large picture of a call: who speaks.
+    pub faces: bool = true
 }
 
 pub enum Quest { Channel(u64), Guild(u64), User(u64) }
@@ -384,7 +423,21 @@ pub struct Plan { pub name: str = "", pub about: str = "", pub place: str = "", 
 @derive(Eq, Show)
 pub struct Formed { pub id: u64 = 0, pub code: str = "", pub guild: u64 = 0, pub channel: u64 = 0 }
 
-pub struct Post { pub channel: u64, pub first: str = "", pub who: u64 = 0 }
+pub struct Post { pub channel: u64, pub first: str = "", pub who: u64 = 0, pub old: bool = false, pub still: Option<Still> = .None }
+
+/// How far the posts of a forum are loaded: the open ones first, then those that are put away.
+@derive(Eq, Show)
+pub struct Reach { pub from: u64 = 0, pub old: bool = false, pub busy: bool = false, pub done: bool = false, pub wrong: str = "" }
+
+/// As many threads as Discord lists at once.
+pub const THREAD_PAGE: u64 = 25
+/// How much a post takes with the gap under it: in a list, and where posts stand beside each other.
+pub const POST_H: f32 = 84.0
+pub const TILE_H: f32 = 156.0
+/// Narrower than this they do not stand beside each other.
+const TILE_LEAST: f32 = 450.0
+pub const POST_GAP: f32 = 10.0
+pub const OLDER_H: f32 = 34.0
 
 pub struct App {
     pub store: Store = Store.new()
@@ -425,6 +478,8 @@ pub struct App {
     pub widths: Widths = Widths {}
     pub rows: Vec<Seen> = []
     pub log_h: f32 = 0.0
+    /// The bar for that is held.
+    pub fading: bool = false
     pub log_w: f32 = 0.0
     /// How far the list still has to glide.
     pub glide: f32 = 0.0
@@ -472,6 +527,7 @@ pub struct App {
     pub reply_ping: bool = true
     pub editing: u64 = 0
     pub files: Vec<str> = []
+    pub gif: Option<Gif> = .None
     /// What stands in the box for a mention or an emoji, and what is sent for it.
     pub stands: Vec<(str, str)> = []
     pub hints: Vec<Hint> = []
@@ -512,6 +568,13 @@ pub struct App {
     pub tune: Tune = Tune {}
     pub reel: Reel = Reel {}
     pub rec: Recorder = Recorder {}
+    pub trial: Trial = Trial {}
+    /// The fonts there are, once they were asked for, and whose names the open list shows in themselves.
+    pub fonts: Vec<desk.Family> = []
+    pub samples: Vec<str> = Vec.filled(SAMPLES, "")
+    pub board: Board = Board {}
+    /// By how much fields set the letters of the font lower that the user chose.
+    pub settle: f32 = 0.0
     pub canvases: Vec<Canvas> = []
     pub clips: Vec<Clip> = []
     /// When the window was left.
@@ -526,6 +589,9 @@ pub struct App {
     pub tiles: Vec<Tile> = []
     pub stage_h: f32 = 0.0
     pub stage_big: bool = false
+    /// One of them over the whole window, and whether the window fills the screen.
+    pub wide: Wide = Wide {}
+    pub full: bool = false
     /// The commands of bots, by server or conversation.
     pub commands: Map<u64, Vec<Command>> = Map.new()
     /// What was asked of bots and not answered yet.
@@ -585,17 +651,24 @@ pub struct App {
     pub emoji_locks: Vec<Lock> = []
     /// Where each group starts, its name, and whether it is locked.
     pub emoji_heads: Vec<(u64, str, bool)> = []
-    pub slides: [f32; 11] = [0.0; 11]
-    pub slide_most: [f32; 11] = [0.0; 11]
+    pub slides: [f32; 12] = [0.0; 12]
+    pub slide_most: [f32; 12] = [0.0; 12]
+    pub coast: Coast = Coast {}
     pub list: Vec<Line> = []
     pub tab: Tab = .Online
     pub friend_name: str = ""
     pub posts: Vec<Post> = []
     pub posts_of: u64 = 0
+    pub reach: Reach = Reach {}
+    /// What is written first in a thread that is still being made.
+    pub opening: Option<(u64, str)> = .None
     /// A new post is on its way; what was written stays until Discord has it.
     pub posting: bool = false
     pub profiles: Map<u64, Profile> = Map.new()
     pub roll_old: bool = true
+    /// Who is in the open thread.
+    pub crowd: Roll = Roll {}
+    pub crowd_of: u64 = 0
     roll_upto: u64 = 0
 
     pub pics: Map<str, Slot> = Map.new()
@@ -604,6 +677,9 @@ pub struct App {
     pub toasts: Vec<Toast> = []
     /// No looking for a newer version before then.
     pub fresh_due: i64 = 0
+    /// Blood's, newest first, and when to ask for them again.
+    pub versions: Vec<Version> = []
+    pub versions_due: i64 = 0
     pub token_text: str = ""
     pub door: DoorState = .Closed
     pub wishes: Vec<Wish> = []
@@ -622,22 +698,38 @@ pub fn App.say(mut a: App, text: str, bad: bool) {
     a.toasts.push(Toast { text: text.clone(), bad, until: a.now + if bad { 7_000 } else { 3_000 } })
 }
 
-pub fn App.scene(a: App) -> Scene { Scene { guild: a.place, now: a.now, zone: a.zone.clone(), scale: a.scale, bare: a.bare, cdn: a.site.cdn.clone(), z: a.sizes() } }
+pub fn App.scene(a: App) -> Scene {
+    let l = a.prefs.look
+    Scene { guild: a.place, now: a.now, zone: a.zone.clone(), scale: a.scale, bare: a.bare, cdn: a.site.cdn.clone(), clear: l == CLEAR || l == VEIN || l == GLASS, vein: l == VEIN, larger: a.larger(), z: a.sizes() }
+}
 
 /// How large things are in the look that is on.
 pub fn App.sizes(a: App) -> Sizes {
-    if !a.theirs() { return Sizes {} }
+    if !a.theirs() { return own_sizes(a.prefs.look, a.hand()) }
     let z = their_sizes()
     // On a phone a form is as wide as that.
     z.form_w = std.num.min(z.form_w, std.num.max(a.w - 16.0, 240.0))
     z
 }
 
+/// The open thread, or 0 when it is none.
+pub fn App.thread(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { if c.kind is .Thread { c.id } else { 0 } } else { 0 } }
+
+/// What stands behind the name of the open page: what someone is doing, the topic, or where a thread belongs.
+pub fn App.head_note(a: App) -> str {
+    let .Some(c) = a.store.channels.get_view(a.open) else { return "" }
+    if c.kind is .Thread { return if a.store.channels.contains(c.parent) { "in #${a.store.title(c.parent)}" } else { "" } }
+    if c.kind is .Dm && c.people.len() > 0 { a.store.presence(c.people[0]).doing.clone() } else { flat_text(a.store, a.zone, c.guild, c.topic) }
+}
+
+/// Who stands beside the messages: a thread has only its own people.
+pub fn App.seated(a: App) -> Vec<Seat> { if a.thread() != 0 { a.crowd.seats.clone() } else { a.store.roll.seats.clone() } }
+
 /// The server the open channel belongs to, 0 for private ones.
 pub fn App.guild(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { c.guild } else { 0 } }
 
 /// The height left for a forum's posts above the box for a new one.
-pub fn App.forum_h(a: App) -> f32 { if a.store.can_send(a.open) { a.log_h } else { a.h - HEAD - 8.0 } }
+pub fn App.forum_h(a: App) -> f32 { if a.store.can_send(a.open) { a.log_h - 8.0 } else { a.h - HEAD - 8.0 } }
 
 pub fn App.is_forum(a: App) -> bool { if a.store.channels.get_view(a.open) is .Some(c) { c.kind is .Forum } else { false } }
 
@@ -672,8 +764,15 @@ priv fn App.is_narrow(a: App) -> bool { a.main_w() < 660.0 }
 /// Whether there is room for the channel list beside the messages.
 pub fn App.main_w(a: App) -> f32 { std.num.max(a.w - a.main_x() - if a.office() || a.bare { 0.0 } else { 8.0 }, 260.0) }
 
+/// How wide the card of a person is, and with what it keeps from the window's edge.
+pub const CARD_W: f32 = 306.0
+pub const CARD_ROOM: f32 = 312.0
+
 /// Where the part for messages starts.
 pub fn App.main_x(a: App) -> f32 { if a.bare { 0.0 } else if a.prefs.folded { RAIL } else { RAIL + a.side_w() } }
+
+/// Where the card of someone goes who stands between `left` and `right`: beside them, where there is room.
+pub fn App.card_x(a: App, left: f32, right: f32) -> f32 { if right + 8.0 + CARD_ROOM <= a.w || left < CARD_ROOM + 8.0 { right + 8.0 } else { left - 8.0 - CARD_W } }
 
 /// How wide the list of channels is.
 pub fn App.side_w(a: App) -> f32 { if a.office() { std.num.min(std.num.max(std.f32.floor(a.w * 0.26), SIDE), 320.0) } else { SIDE } }
@@ -682,25 +781,25 @@ pub fn App.side_w(a: App) -> f32 { if a.office() { std.num.min(std.num.max(std.f
 /// How far down in the rail the first face is, and the first server.
 pub fn App.face_first(a: App) -> f32 { 66.0 }
 pub fn App.rail_first(a: App) -> f32 { (if a.office() { 66.0 } else { 78.0 }) + a.faces.len().to_f32() * RUNG }
-pub fn App.bar(a: App) -> f32 { if a.office() && a.signed && !a.bare { OFFICE_BAR } else { 0.0 } }
-
-pub const COMPOSE: f32 = 14.5
+pub fn App.bar(a: App) -> f32 { if a.office() && !a.bare && !(a.over is .Wide) { OFFICE_BAR } else { 0.0 } }
 
 pub fn App.box_w(a: App) -> f32 { a.log_w - a.box_x() * 2.0 - a.box_in() - a.tools_w() }
 
-/// What stands above the text in the box for writing: what is answered, and files.
-pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 { 34.0 } else { 0.0 }) + if a.files.len() > 0 { 50.0 } else { 0.0 } }
+/// What stands above the text in the box for writing: what is answered, files, and a GIF.
+pub fn App.compose_more(a: App) -> f32 { (if a.reply_to != 0 || a.editing != 0 { 34.0 } else { 0.0 }) + files_h(a.files) + if a.gif is .Some(_) { GIF_H } else { 0.0 } }
 
 // ---- arranging ----
 
 /// Works out what stands where. Runs after every change and before anything is drawn.
 pub fn App.arrange(mut a: App) needs { Meter } {
+    a.coast_on()
     a.turns += 1
+    a.mind_wide()
     let bar = a.bar()
     if a.barred != bar { a.h += a.barred - bar; a.barred = bar }
     a.log_w = if a.is_narrow() { a.main_w() } else { a.main_w() - a.panel_w() }
-    a.lines = rows_of(mut a.widths, shown_text(a.edit), COMPOSE, std.num.max(a.box_w(), 60.0))
-    a.box_h = std.num.min(a.lines.len(), 12).to_f32() * LINE + 25.0
+    a.lines = rows_of(mut a.widths, shown_text(a.edit), a.hand(), std.num.max(a.box_w(), 60.0))
+    a.box_h = std.num.min(a.lines.len(), 12).to_f32() * a.row() + 25.0
     let extra = a.compose_more()
     a.arrange_stage(a.h - 8.0 - HEAD - a.box_h - extra - FOOT - 8.0, a.h - 16.0 - HEAD)
     a.log_h = std.num.max(a.h - 8.0 - a.log_top() - a.box_h - extra - FOOT - 8.0, 40.0)
@@ -714,9 +813,10 @@ pub fn App.arrange(mut a: App) needs { Meter } {
         let row = row_at(a.lines, caret)
         let r = a.lines[row]
         let before = part(text, std.num.min(r.from, text.len()), std.num.min(std.num.max(caret, r.from), text.len()))
-        a.caret_spot = .Some((a.main_x() + a.box_x() + a.box_in() + a.widths.of(before, COMPOSE, 0), 8.0 + a.log_top() + a.log_h + extra + 12.0 + (row - std.num.min(a.first_line(), row)).to_f32() * LINE))
+        a.caret_spot = .Some((a.main_x() + a.box_x() + a.box_in() + a.widths.of(before, a.hand(), 0), 8.0 + a.log_top() + a.log_h + extra + 12.0 + (row - std.num.min(a.first_line(), row)).to_f32() * a.row()))
     }
     if a.side_caret() is .Some(at) { a.caret_spot = .Some(at) }
+    a.mind_trial()
     a.arrange_form()
     a.rail = a.rail_marks()
     a.faces = a.faces_now()
@@ -727,8 +827,10 @@ pub fn App.arrange(mut a: App) needs { Meter } {
     a.seek_names()
     // Until Discord hands out its list, and if it never does, the people known so far.
     if a.roll_old && (a.store.bot || a.store.roll.list == "") && a.place != 0 { a.store.roll = a.store.own_roll(a.place, 2_000) }
+    if a.roll_old { let t = a.thread(); a.crowd = if t != 0 { a.store.thread_roll(a.place, t, 2_000) } else { Roll {} } }
     a.roll_old = false
     a.arrange_slides()
+    a.mind_tile()
     a.want_around()
     a.run_clips()
 }
@@ -756,10 +858,9 @@ priv fn strip_of(s: Store, mut laid: Map<u64, Laid>, mut widths: Widths, channel
     let day = day_of(g0.now, g0.zone).number
     // One width for all of them, so it has to be known before any is laid.
     let most = CAST_MOST
-    let none = g0.cast < 0.0 || g0.z.theirs
-    let need = if none { g0.cast } else { std.num.min(std.num.max(g0.cast, CAST_LEAST), most) }
+    let need = if g0.cast < 0.0 { g0.cast } else if g0.clear || g0.z.theirs { 0.0 } else { std.num.min(std.num.max(g0.cast, CAST_LEAST), most) }
     for i in 0..n {
-        if need >= most || none { break }
+        if need >= most || need <= 0.0 { break }
         if !tops[i].first { continue }
         if laid.get_view(l.msgs[i].id) is .Some(k) { if k.rev == l.msgs[i].rev && k.epoch == s.epoch && k.top == tops[i] { continue } }
         need = std.num.min(std.num.max(need, cast_need(s, g0, mut widths, l.msgs[i])), most)
@@ -818,8 +919,8 @@ priv fn counts_time(m: Message) -> bool {
 priv fn App.arrange_log(mut a: App) needs { Meter } {
     a.rows.clear()
     a.moving = false
-    a.store.relabel()
-    let g = Scene { guild: a.guild(), cast: if a.office() { BUBBLES } else if a.theirs() { 0.0 } else { std.num.max(a.cast, 0.0) }, ..a.scene() }
+    if a.store.relabel() { a.hit_sheets.clear() }
+    let g = Scene { guild: a.guild(), cast: if a.bubbles() { BUBBLES } else { std.num.max(a.cast, 0.0) }, ..a.scene() }
     let l = strip_of(a.store, mut a.laid, mut a.widths, a.open, g, a.log_w, a.mark)
     let n = l.ids.len()
     a.slide_most[Pane.Log.ix()] = 0.0
@@ -855,9 +956,11 @@ priv fn App.arrange_log(mut a: App) needs { Meter } {
     a.pull = 0.0
     let floor = a.log_h - all
     let stick = false
-    if start <= floor + 0.5 { start = floor; stick = l.tail || a.cold; a.glide = std.num.max(a.glide, 0.0) }
+    // What is written before the page is here stands alone at first, and that is its end too.
+    let ends = l.tail || a.cold || hold.stick && l.newest == 0
+    if start <= floor + 0.5 { start = floor; stick = ends; a.glide = std.num.max(a.glide, 0.0) }
     if all > a.log_h && start > 0.0 { start = 0.0; a.glide = std.num.min(a.glide, 0.0) }
-    if all <= a.log_h { start = floor; stick = l.tail || a.cold; a.glide = 0.0 }
+    if all <= a.log_h { start = floor; stick = ends; a.glide = 0.0 }
     a.slide_most[Pane.Log.ix()] = std.num.max(all - a.log_h, 0.0)
     a.slides[Pane.Log.ix()] = 0.0 - std.num.min(start, 0.0)
     let y = start
@@ -866,7 +969,7 @@ priv fn App.arrange_log(mut a: App) needs { Meter } {
     for i in 0..hs.len() {
         // Who speaks may still be in sight when their first words no longer are. What comes after them goes along, seen or
         // not: the rows are drawn one under the other, and a missing one would move all the others up.
-        if (a.rows.len() > 0 || y + std.num.max(hs[i], l.deep[i]) > 0.0) && y < a.log_h { a.rows.push(Seen { ix: i, y, h: hs[i], over: l.over[i], foot: l.foot[i], on: l.on[i] }) }
+        if (a.rows.len() > 0 || y + std.num.max(hs[i], l.deep[i]) > 0.0 - a.under_head()) && y < a.log_h + a.under_box() { a.rows.push(Seen { ix: i, y, h: hs[i], over: l.over[i], foot: l.foot[i], on: l.on[i] }) }
         if i > 0 && !anchored && y + hs[i] > 0.0 { anchor = Hold { stick, id: l.ids[i - 1], y }; anchored = true }
         y += hs[i]
     }
@@ -1010,7 +1113,7 @@ priv fn App.arrange_slides(mut a: App) {
     a.limit(.Side, side, a.side_room())
     let right: f32 = 24.0
     match a.panel_now() {
-        .People => { for s in a.store.roll.seats { right += seat_h(s) }; if a.place == 0 { right = 600.0 } }
+        .People => { for s in a.seated() { right += seat_h(s) }; if a.place == 0 { right = 600.0 } }
         .Pins | .Find => for s in a.hit_sheets { right += s.h + 12.0 }
         .Chain => { right = 8.0 + a.chain_more(); for s in a.hit_sheets { right += s.h } }
         .None => {}
@@ -1024,7 +1127,7 @@ priv fn App.arrange_slides(mut a: App) {
         a.limit(.Side2, right, a.chain_room())
         if a.chain.stick { a.slides[i] = a.slide_most[i] }
     } else { a.limit(.Side2, right, a.h - 8.0 - HEAD - if a.panel is .Find { FIND_TOP } else { 0.0 }) }
-    a.limit(.Forum, a.posts.len().to_f32() * 84.0 + 40.0, a.forum_h())
+    a.limit(.Forum, a.posts_h(), a.forum_h())
     a.limit(.Friends, a.friends().len().to_f32() * 60.0 + 30.0, a.h - HEAD - 132.0)
     a.limit(.Quick, a.leads.len().to_f32() * 44.0, 396.0)
     a.limit(.Emoji, emoji_height(a), a.emoji_room())
@@ -1126,6 +1229,7 @@ pub fn App.enter(mut a: App, channel: u64) {
         a.shown.clear()
         a.reply_to = 0
         a.files.clear()
+        a.gif = .None
         a.veils.clear()
         a.hints.clear()
     }
@@ -1146,7 +1250,7 @@ pub fn App.enter(mut a: App, channel: u64) {
     a.wish(.Save)
     a.wish(.FocusBox)
     a.wish(.Title("${if c.guild != 0 { "#" } else { "" }}${a.store.title(channel)} — bludcord"))
-    if c.kind is .Forum { a.posts.clear(); a.posts_of = channel; a.slides[Pane.Forum.ix()] = 0.0; a.load_posts(channel); return }
+    if c.kind is .Forum { a.posts.clear(); a.posts_of = channel; a.slides[Pane.Forum.ix()] = 0.0; a.reach = Reach {}; a.load_posts(); return }
     if a.store.unread(channel) { if a.store.reads.get_view(channel) is .Some(r) { a.mark = r.last } }
     let ready = if a.store.logs.get_view(channel) is .Some(l) { l.tail && l.msgs.len() > 0 } else { false }
     a.holds.insert(channel, Hold {})
@@ -1169,12 +1273,108 @@ pub fn App.take_draft(mut a: App) {
     a.stands = d.stands.clone()
 }
 
-priv fn App.load_posts(mut a: App, channel: u64) {
-    let path = if a.store.bot { "/channels/$channel/threads/archived/public?limit=50" } else { "/channels/$channel/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=25&tag_setting=match_some&offset=0" }
-    // A bot is told the open threads by the gateway; only the older ones have to be asked for.
-    if a.store.bot { a.store.channels.for_each { id, c => if c.kind is .Thread && c.parent == channel { a.posts.push(Post { channel: id, who: c.owner }) } } }
-    a.wish(.Ask(Job { tag: .Threads { channel }, path }))
+/// Asks for the next of the open forum's posts, if there are more.
+pub fn App.load_posts(mut a: App) {
+    let channel = a.posts_of
+    if a.reach.busy || a.reach.done || channel == 0 { return }
+    if a.store.bot && !a.reach.old {
+        // A bot is told the open threads by the gateway; only the older ones have to be asked for.
+        a.store.channels.for_each { id, c => if c.kind is .Thread && c.parent == channel && !c.archived { a.posts.push(Post { channel: id, who: c.owner }) } }
+        a.reach.old = true
+    }
+    a.reach.busy = true
+    let path = if a.store.bot { "/channels/$channel/threads/archived/public?limit=50" } else { threads_path(channel, a.reach.old, "", a.reach.from) }
+    a.wish(.Ask(Job { tag: .Threads { channel, from: a.reach.from, old: a.reach.old }, path }))
 }
+
+/// Where Discord lists a channel's threads. With a name to look for it goes through all of them.
+pub fn threads_path(channel: u64, old: bool, name: str, from: u64) -> str {
+    "/channels/$channel/threads/search?${if name == "" { "archived=$old" } else { "name=${encoded(part(name, 0, back(std.bytes.of_str(name), 100)))}" }}&sort_by=last_message_time&sort_order=desc&limit=$THREAD_PAGE&tag_setting=match_some&offset=$from"
+}
+
+/// Takes in a page of posts.
+pub fn App.posts_came(mut a: App, channel: u64, from: u64, old: bool, threads: Vec<Channel>, firsts: Vec<Message>) {
+    if channel != a.posts_of || from != a.reach.from || old != a.reach.old { return }
+    a.reach.busy = false
+    let _ = a.store.apply(.Threads { threads: [t.clone() for t in threads] }, a.now)
+    let come = [t.id for t in threads]
+    a.posts.retain { p => !come.contains(p.channel) }
+    let had = a.posts.len()
+    for t in threads {
+        let first = ""
+        let who = t.owner
+        let still: Option<Still> = .None
+        for m in firsts { if m.channel == t.id {
+            first = flat_text(a.store, a.zone, t.guild, m.text)
+            who = m.author.id
+            for p in stills(m) { if still is .None && !p.name.starts_with("SPOILER_") { still = .Some(p.clone()) } }
+            a.store.meet(m.author)
+        } }
+        a.posts.push(Post { channel: t.id, first, who, old: t.archived, still })
+    }
+    a.sort_posts(if a.slides[Pane.Forum.ix()] > 0.0 { had } else { 0 })
+    if threads.len() >= THREAD_PAGE && !a.store.bot {
+        a.reach.from += threads.len()
+        // On a large window a page may not reach the end of it.
+        if a.posts_h() < a.forum_h() + 200.0 { a.load_posts() }
+        return
+    }
+    if a.reach.old { a.reach.done = true; return }
+    // Those that are put away come after the open ones.
+    a.reach = Reach { old: true }
+    if a.posts_h() < a.forum_h() + 200.0 { a.load_posts() }
+}
+
+/// Puts the posts in order, those written in last before the others. Discord does so as well, but is behind with it.
+/// The ones before `from` stay where they are, as someone is reading there.
+priv fn App.sort_posts(mut a: App, from: u64) {
+    let keyed: Vec<((u8, u8, u64), Post)> = []
+    let kept: Vec<Post> = []
+    for p in a.posts {
+        if kept.len() < from { kept.push(p.clone()); continue }
+        let (pinned, last) = if a.store.channels.get_view(p.channel) is .Some(c) { (c.pinned, std.num.max(c.last, c.id)) } else { (false, p.channel) }
+        keyed.push(((if p.old { 1 } else { 0 }, if pinned { 0 } else { 1 }, 0xffff_ffff_ffff_ffff - last), p.clone()))
+    }
+    keyed.sort_by_key { k => k.0 }
+    for (_, p) in keyed { kept.push(p.clone()) }
+    a.posts = kept
+}
+
+/// How many posts stand beside each other, and how wide each of them is.
+pub fn App.post_cols(a: App) -> (u64, f32) {
+    let w = a.main_w() - 32.0
+    let n = std.num.min(std.num.max(((w + POST_GAP) / (TILE_LEAST + POST_GAP)).to_u64(), 1), 5)
+    (n, (w - (n - 1).to_f32() * POST_GAP) / n.to_f32())
+}
+
+/// Where each of the forum's posts stands, where the line above the older ones is, and where all of it ends.
+pub fn App.posts_laid(a: App) -> (Vec<(f32, f32)>, Option<f32>, f32) {
+    let (n, k) = a.post_cols()
+    let step = if n > 1 { TILE_H } else { POST_H }
+    let at: Vec<(f32, f32)> = []
+    let older: Option<f32> = .None
+    let y: f32 = 16.0
+    let col: u64 = 0
+    for p in a.posts {
+        if p.old && older is .None {
+            if col > 0 { col = 0; y += step }
+            older = .Some(y)
+            y += OLDER_H
+        }
+        at.push((16.0 + col.to_f32() * (k + POST_GAP), y))
+        col += 1
+        if col == n { col = 0; y += step }
+    }
+    (at, older, if col > 0 { y + step } else { y })
+}
+
+/// How tall a forum's posts are together, with the line above the older ones and the one that says more are coming.
+pub fn App.posts_h(a: App) -> f32 {
+    a.posts_laid().2 + 24.0 + if a.reach.busy && a.posts.len() > 0 { 30.0 } else { 0.0 }
+}
+
+/// The channel whose list of people is asked for: a thread has it from the one it belongs to.
+pub fn App.list_channel(a: App) -> u64 { if a.thread() != 0 { if a.store.channels.get_view(a.open) is .Some(c) { return c.parent } }; a.open }
 
 /// Asks Discord for the open server's member list and typing.
 pub fn App.watch(mut a: App) {
@@ -1182,10 +1382,15 @@ pub fn App.watch(mut a: App) {
     if guild == 0 { return }
     if a.store.roll.guild != guild { a.store.roll = Roll { guild }; a.slides[Pane.Side2.ix()] = 0.0; a.roll_old = true }
     a.roll_upto = 0
+    let thread = a.thread()
+    // It is made up here from what is known, at once and whenever that changes.
+    if thread != a.crowd_of { a.crowd_of = thread; a.slides[Pane.Side2.ix()] = 0.0 }
+    if thread != 0 { a.roll_old = true }
     if a.store.bot {
         let known = if a.store.members.get_view(guild) is .Some(m) { m.len() } else { 0 }
+        if thread != 0 { a.wish(.Ask(Job { tag: .Crowd { guild, thread }, path: "/channels/$thread/thread-members?with_member=true&limit=100" })) }
         if known < 3 || known < std.num.min(a.store.roll.total, 50) { a.wish(.Say(members_json(guild, "", 0))) }
-    } else { a.wish(.Say(subscribe_json(guild, a.open, 0))) }
+    } else { a.wish(.Say(subscribe_json(guild, a.list_channel(), 0, thread))) }
 }
 
 /// Messages that are loaded do not say what their people are called in the server, nor their roles. Discord is asked about those

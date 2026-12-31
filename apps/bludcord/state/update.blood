@@ -37,7 +37,14 @@ pub fn App.hear(mut a: App, move n: News) {
         .Event(e) => {
             let what = a.store.apply(e, a.now)
             a.notice(e)
-            if e is .Members { .. } | .Seen { .. } | .MemberSet { .. } | .MemberGone { .. } | .Arrive(_) { a.roll_old = true }
+            if e is .Members { .. } | .Seen { .. } | .MemberSet { .. } | .MemberGone { .. } | .Arrive(_) | .Crowd { .. } | .CrowdMoved { .. } | .InThread { .. } { a.roll_old = true }
+            // A post that someone just made.
+            if e is .ChannelSet { channel: c, .. } { if a.posts_of != 0 && c.parent == a.posts_of && c.kind is .Thread && !c.archived && made_at(c.id) > a.now - 60_000 {
+                let known = false
+                for p in a.posts { if p.channel == c.id { known = true } }
+                if !known { a.posts.insert(0, Post { channel: c.id, who: c.owner }) catch { _ => {} } }
+            } }
+            if e is .Said { .. } && a.thread() != 0 { a.roll_old = true }
             let named = e is .Members { .. }
             for x in move what { a.effect(move x) }
             if a.at_bottom() { a.store.shorten(a.open) } else {
@@ -66,6 +73,8 @@ pub fn App.hear(mut a: App, move n: News) {
         .Note { text, bad } => a.say(text, bad)
         .StageDark => a.game_over()
         .Release(version) => a.heard_release(version)
+        .Fonts(all) => { a.fonts = move all; a.name_fonts() }
+        .Versions(all) => a.heard_versions(all)
         .Av(x) => { let _ = a.heard_av(x) }
         .Dropped { paths } => {
             a.dragging = false
@@ -104,6 +113,8 @@ pub fn App.sign_in(mut a: App, token: str, keep: bool) {
     a.token_text = ""
     a.trouble = ""
     a.signed = true
+    // The page for signing in has letters of its own.
+    a.measure_anew()
     a.link = .Joining
     a.cold = false
     a.store = Store.new()
@@ -112,7 +123,7 @@ pub fn App.sign_in(mut a: App, token: str, keep: bool) {
 }
 
 /// Other letters are as wide as they are: nothing that was measured holds.
-priv fn App.measure_anew(mut a: App) {
+pub fn App.measure_anew(mut a: App) {
     a.widths = Widths {}
     a.laid.clear()
     a.hit_sheets.clear()
@@ -143,6 +154,7 @@ pub fn App.sign_out(mut a: App, forget: bool) {
     a.emoji_locks.clear()
     a.posts.clear()
     a.files.clear()
+    a.gif = .None
     a.veils.clear()
     a.form = Form {}
     a.shelf = Shelf {}
@@ -236,6 +248,7 @@ priv fn App.answer(mut a: App, move r: Reply) {
             if a.next_page(channel, page) { return }
             a.store.fill(channel, page, messages, asked)
             if channel != a.open { return }
+            if a.thread() != 0 { a.roll_old = true }
             let near = a.near()
             match page {
                 .Latest => a.read_here()
@@ -259,17 +272,8 @@ priv fn App.answer(mut a: App, move r: Reply) {
             if a.hits_from == 0 { a.hits.clear(); a.hit_sheets.clear() }
             for m in messages { a.hits.push(m.clone()) }
             a.hits_from += FIND_PAGE; a.hits_all = total; a.find_done = true; a.hits_busy = false }
-        .Threads { channel, threads, firsts } => {
-            if channel != a.posts_of { return }
-            for t in threads {
-                let _ = a.store.apply(.ChannelSet { channel: t.clone(), people: [] }, a.now)
-                let first = ""
-                let who = t.owner
-                for m in firsts { if m.channel == t.id { first = flat_text(a.store, a.zone, t.guild, m.text); who = m.author.id; a.store.meet(m.author) } }
-                a.posts.retain { p => p.channel != t.id }
-                a.posts.push(Post { channel: t.id, first, who })
-            }
-        }
+        .Threads { channel, from, old, threads, firsts } => a.posts_came(channel, from, old, threads, firsts)
+        .Crowd(e) => { let _ = a.store.apply(e, a.now); a.roll_old = true }
         .Talk { channel, people } => {
             let _ = a.store.apply(.ChannelSet { channel: channel.clone(), people: people.clone() }, a.now)
             if a.posting && channel.parent != 0 {
@@ -306,6 +310,9 @@ priv fn App.answer(mut a: App, move r: Reply) {
             }
             .Send { channel, id } => { a.store.unsent(channel, id, why); a.chain_touch(id) { mut m => m.delivery = .Failed(why.clone()) } }
             .Chain { from, .. } => if from == a.chain.from { a.chain.busy = false; a.fail(why) }
+            .Threads { channel, .. } => { if channel == a.posts_of { a.reach.busy = false; a.reach.done = true; a.reach.wrong = why.clone() }; a.fail(why) }
+            // Those who wrote in it are shown then.
+            .Crowd { .. } => {}
             .Do(what) => a.fail("$what: $why")
             // What is not there any more need not be put back.
             .Fix { what, fix } => if status != 404 || !(fix is .Keep { .. }) { a.mend(fix); a.fail("$what: $why") }
@@ -372,7 +379,7 @@ pub fn App.took(mut a: App, key: str, move images: Vec<ui.ImageId>, waits: Vec<u
     }
     if failed { tries += 1 } else { tries = 0 }
     let wait = if failed { patience(tries) } else { 0 }
-    a.pics.insert(key.clone(), Slot { failed, images: move images, waits: waits.clone(), span, w, h, used: turn, bytes, seen, tries, again: if wait > 0 { a.now + wait } else { 0 } })
+    a.pics.insert(key.clone(), Slot { failed, images: move images, waits: waits.clone(), span, from: a.tick, w, h, used: turn, bytes, seen, tries, again: if wait > 0 { a.now + wait } else { 0 } })
     a.shed()
 }
 
@@ -400,6 +407,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             a.call_tick()
             a.game_tick()
             a.seek_release()
+            a.seek_versions()
             a.toasts.retain { t => t.until > now }; a.shed(); a.store.tidy(a.open)
         }
         .Pet(what) => a.pet.touch(what)
@@ -411,15 +419,14 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Log(ev) => a.log_input(ev)
         .Box(ev) => { if ev.kind is .Focus { a.chain.last = false }; if a.hint_side { a.hints.clear(); a.hint_side = false }; quit = a.box_input(ev) }
         .Side(what) => quit = a.side_do(move what)
-        .Slide { pane, by } => {
-            a.slide_by(pane, by)
-        }
+        .Slide { pane, by, at_once } => a.turn_by(pane, by, at_once)
         .Bar { pane, what, y, h } => a.pull_bar(pane, what, y, h)
         .Act { id, act } => a.act(id, act)
         .ReactBar { id } => a.open_emoji(.React { channel: a.open, message: id }, "")
         .More { id, x, y, link } => a.menu_message(id, x, y, .None, link)
         .InCall(what) => a.call_do(what)
         .Film(what) => a.film_do(what)
+        .Wide(what) => a.wide_do(what)
         .Spoken { send } => { a.end_record(send); a.wish(.FocusBox) }
         .Do(d) => {
             // The picture is looked at again after what was done with it.
@@ -435,16 +442,16 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Carry(what) => a.carry_on(what)
         .Veil { n } => if n < a.files.len() { let f = a.files[n].clone(); if a.veils.contains(f) { a.veils.retain { x => x != f } } else { a.veils.push(f) } }
         .Field { n, text } => a.write_field(n, text)
-        .FieldOn { n } => if n < a.form.entries.len() { a.form.entries[n].on = !a.form.entries[n].on }
-        .Unfold { n } => { a.unfold(n); if a.form.open is .Some(_) { a.wish(.FocusField) } }
-        .Pick { n, value } => a.choose(n, value)
+        .FieldOn { n } => if n < a.form.entries.len() { a.form.entries[n].on = !a.form.entries[n].on; a.gear_tried() }
+        .Unfold { n } => { a.unfold(n); if a.form.open is .Some(_) && a.form.entries[n].kind is .Pick { a.wish(.FocusField) } }
+        .Pick { n, value } => { a.choose(n, value); a.gear_tried() }
         .PickQuery(t) => {
             a.form.query = t.clone()
-            a.form.from = 0
             a.form.at = 0
+            a.slides[Pane.Picks.ix()] = 0.0
             if a.form.open is .Some(n) { if a.form.entries[n].from is .People | .Both { a.seek_people(t) } }
         }
-        .PickFrom(n) => a.form.from = n
+        .TryMic => a.try_mic()
         .PickFile { n } => { a.form.picking = n; a.wish(.PickFiles) }
         .Tall { n, ev } => a.tall_input(n, ev)
         .Submit => a.submit()
@@ -456,6 +463,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Slip { n } => a.take_slip(n)
         .SlipMore { n } => a.take_more(n)
         .SlipMenu { n, x, y } => if n < a.shelf.rows.len() { a.menu(x, y, a.shelf.rows[n].more.clone()); a.under = true }
+        .TileOn { x, y } => { a.shelf.mouse_x = x; a.shelf.mouse_y = y; a.mind_tile() }
         .TakeShelf => a.take_shelf()
         .Narrow(word) => { a.find = "${std.text.trim(a.find)}${if std.text.trim(a.find) == "" { "" } else { " " }}$word"; a.find_done = false; a.suggest_find(); a.wish(.FocusField) }
         .Close => if a.over is .None && a.carry is .None && a.find_hints.len() > 0 { a.find_hints.clear(); a.find_at = .None } else { a.close_top(); if a.open != 0 { a.wish(.FocusBox) } }
@@ -493,9 +501,17 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             // A person's own status is a setting of the account; over the gateway alone it may not count.
             if !a.store.bot { a.wish(.Ask(Job { tag: .Hush, verb: .Patch, path: "/users/@me/settings", body: "{\"status\":${quoted(s)}}" })) }
         }
-        .Skin(n) => { a.prefs.skin = n; a.measure_anew(); a.wish(.Save) }
+        .Wall { to, what } => {
+            a.prefs.wall = std.num.min(to, 100)
+            a.fading = !(what is .Up)
+            if what is .Up { a.wish(.Save) }
+        }
+        .Look(n) => { a.prefs.look = n; a.measure_anew(); a.wish(.Save) }
+        // Those of one's own, clicked once more, are to be changed.
+        .Colours(n) => if n >= OWN_COLOURS && n == a.prefs.colours { a.open_form(.Colours { id: n }) } else { a.prefs.colours = n; a.wish(.Save) }
+        .Board { n, strip, ev } => a.board_input(n, strip, ev)
         .Flag { n } => {
-            match n { 0 => a.prefs.notify = !a.prefs.notify, 1 => a.prefs.people = !a.prefs.people, 3 => { a.prefs.letters = !a.prefs.letters; a.measure_anew() }, 4 => { a.prefs.past = !a.prefs.past; if !a.prefs.past { a.wish(.NoPast) } }, 5 => a.prefs.fresh = !a.prefs.fresh, _ => a.prefs.calm = !a.prefs.calm }
+            match n { 0 => a.prefs.notify = !a.prefs.notify, 1 => a.prefs.people = !a.prefs.people, 4 => { a.prefs.past = !a.prefs.past; if !a.prefs.past { a.wish(.NoPast) } }, 5 => a.prefs.fresh = !a.prefs.fresh, _ => a.prefs.calm = !a.prefs.calm }
             a.wish(.Save)
         }
         .Token(t) => a.token_text = t.clone()
@@ -503,6 +519,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Knock(on) => { a.door = match on { .Phone => DoorState.Opening, .Page => DoorState.Page(""), .Leave => DoorState.Closed }; a.wish(.Knock(on)) }
         .Attach => a.wish(.PickFiles)
         .Detach { n } => { let _ = (try a.files.remove(n)).ok() }
+        .Ungif => { a.gif = .None; a.wish(.FocusBox) }
         .Unreply => { a.chain.last = false; if a.editing != 0 { a.stop_edit() }; a.reply_to = 0; a.wish(.FocusBox) }
         .TogglePing => a.reply_ping = !a.reply_ping
         .Send => { a.chain.last = false; if a.tray_now() is .Some(_) { a.over = .None }; a.send(); a.wish(.FocusBox) }
@@ -527,6 +544,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Accept { user } => a.wish(.Ask(Job { tag: .Do("The request could not be accepted"), verb: .Put, path: "/users/@me/relationships/$user" }))
         .Browse(url) => a.browse(url)
         .PassRelease { look } => a.pass_release(look)
+        .Versions { x, y } => a.show_versions(x, y)
         .Toastless { n } => { let _ = (try a.toasts.remove(n)).ok() }
         .Stop => quit = true
     }
@@ -538,6 +556,7 @@ pub fn App.browse(mut a: App, url: str) { if is_web(url) { a.wish(.Browse(url.cl
 
 priv fn App.close_top(mut a: App) {
     if a.carry is .Some(_) { a.carry = .None; return }
+    if a.wide_back() { return }
     if a.under && a.over is .Menu { .. } | .Ask { .. } | .Form { a.over = .Shelf; a.wish(.FocusField); return }
     if a.over is .Menu { .. } && a.behind is .Some(p) { a.over = .View { shots: p.0.clone(), at: p.1 }; a.behind = .None; return }
     // What was ticked in a menu there is sent once it shuts.
@@ -547,6 +566,7 @@ priv fn App.close_top(mut a: App) {
     if a.hints.len() > 0 { if a.edit.hint() is .Some(h) { a.hint_off = "${h.1}" }; a.hints.clear(); return }
     if a.grab is .Some(_) { a.grab = .None; return }
     if a.editing != 0 { a.stop_edit(); return }
+    if a.gif is .Some(_) { a.gif = .None; return }
     if a.reply_to != 0 { a.reply_to = 0; return }
     if a.panel is .Pins | .Find { a.panel = .People; a.wish(.FocusBox); return }
     if a.panel is .Chain { a.close_from_keys(); return }
@@ -767,7 +787,7 @@ pub fn App.act(mut a: App, id: u64, act: Act) {
             a.chain_drop(id)
             a.chain.apart = apart
             a.veils = was.veils.clone()
-            if was.sticker is .Some(k) { a.post_sticker(k) } else if was.spoken is .Some(x) { a.post_voice(was.channel, x.0, x.1, x.2) } else { a.post(was.wire, was.reply, was.files, was.ping) }
+            if was.sticker is .Some(k) { a.post_sticker(k, was.reply, was.ping) } else if was.spoken is .Some(x) { a.post_voice(was.channel, x.0, x.1, x.2) } else { a.post(was.wire, was.reply, was.files, was.ping) }
             a.veils.clear()
             a.chain.apart = false
         }
@@ -980,12 +1000,12 @@ pub fn App.box_input(mut a: App, ev: ui.InputEvent) -> bool needs { Meter } {
 
 priv fn App.box_offset(a: App, x: f32, y: f32) -> u64 needs { Meter } {
     let first = a.first_line()
-    let n = first + (std.num.max(y - 12.0, 0.0) / LINE).to_u64()
+    let n = first + (std.num.max(y - 12.0, 0.0) / a.row()).to_u64()
     let r = a.lines[std.num.min(n, a.lines.len() - 1)]
     // The lines may be those of a text that something is being composed into, so their ends need not
     // fall between two characters of this one.
     let b = std.bytes.of_str(a.edit.text)
-    back(b, offset_at(a.edit.text, Row { from: back(b, r.from), to: back(b, r.to) }, x, COMPOSE, 0))
+    back(b, offset_at(a.edit.text, Row { from: back(b, r.from), to: back(b, r.to) }, x, a.hand(), 0))
 }
 
 /// The first line of the box in view, when it holds more than it can show.
@@ -1024,14 +1044,15 @@ pub fn App.box_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool needs { Meter } 
         }
     }
     if a.global_key(k, m) { return false }
+    let size = a.hand()
     match k {
         .Enter => if m.shift || m.opt { a.typed("\n") } else { a.send() }
         .Backspace => { a.edit.erase(false, m.cmd); a.suggest() }
         .Delete => { a.edit.erase(true, m.cmd); a.suggest() }
         .Left => { a.edit.left(m.cmd, m.shift); a.suggest() }
         .Right => { a.edit.right(m.cmd, m.shift); a.suggest() }
-        .Up => if a.edit.text == "" && !m.shift { if !a.side { a.edit_last() } } else if !a.edit.climb(mut a.widths, a.lines, -1, COMPOSE, m.shift) { a.edit.at = 0; if !m.shift { a.edit.mark = 0 } }
-        .Down => if !a.edit.climb(mut a.widths, a.lines, 1, COMPOSE, m.shift) { a.edit.at = a.edit.text.len(); if !m.shift { a.edit.mark = a.edit.at } }
+        .Up => if a.edit.text == "" && !m.shift { if !a.side { a.edit_last() } } else if !a.edit.climb(mut a.widths, a.lines, -1, size, m.shift) { a.edit.at = 0; if !m.shift { a.edit.mark = 0 } }
+        .Down => if !a.edit.climb(mut a.widths, a.lines, 1, size, m.shift) { a.edit.at = a.edit.text.len(); if !m.shift { a.edit.mark = a.edit.at } }
         .Home => a.edit.edge(a.lines, false, m.shift)
         .End => a.edit.edge(a.lines, true, m.shift)
         .Char { ch } if m.cmd => match ch {
@@ -1086,7 +1107,7 @@ pub fn App.send(mut a: App) {
     if a.side { a.send_beside(text); return }
     // A command on its own that matches one is run, not written.
     let w = a.written()
-    if w is .Some(_) && a.editing == 0 && a.files.len() == 0 && a.hint_commands(w) {
+    if w is .Some(_) && a.editing == 0 && !a.laden() && a.hint_commands(w) {
         let h = a.hints[a.hint_at].clone()
         // With words after it that it could not take, it is something to say.
         let takes = if a.find_command(h.run, h.path) is .Some(c) { c.options.len() > 0 } else { false }
@@ -1105,23 +1126,40 @@ pub fn App.send(mut a: App) {
         let _ = a.store.touch(a.open, id) { mut m => m.text = wire.clone(); m.edited = true }
         return
     }
-    if text == "" && a.files.len() == 0 { return }
+    if text == "" && !a.laden() { return }
     if !a.store.can_send(a.open) { a.fail("Writing here is not allowed"); return }
-    let wire = a.wired(text)
+    let wire = with_gif(a.wired(text), a.gif)
     if wire.len() > 2_000 && char_count(wire) > 2_000 { a.fail("Too long by ${char_count(wire) - 2_000} characters: Discord takes 2000"); return }
     if a.is_forum() { a.start_post(wire); return }
-    let reply: Option<Quote> = if a.reply_to != 0 { let m = a.find_message(a.reply_to); .Some(Quote { id: m.id, author: m.author.clone(), text: m.text.clone() }) } else { .None }
+    let (reply, ping) = a.take_answer()
     let files = a.files.clone()
     a.files.clear()
+    a.gif = .None
     a.empty_box()
-    a.reply_to = 0
     let _ = a.drafts.remove(a.open)
     a.mark = 0
-    let ping = a.reply_ping
-    a.reply_ping = true
     a.post(wire, reply, files, ping)
     a.veils.clear()
     a.to_bottom()
+}
+
+/// Whether something goes along with the words, or without any.
+pub fn App.laden(a: App) -> bool { a.files.len() > 0 || a.gif is .Some(_) }
+
+/// A GIF is sent as its page's address, on a line of its own under the words.
+pub fn with_gif(wire: str, gif: Option<Gif>) -> str {
+    let .Some(g) = gif else { return wire.clone() }
+    if wire == "" { g.url.clone() } else if wire == "@silent" { "@silent ${g.url}" } else { "$wire\n${g.url}" }
+}
+
+/// What the next message answers and whether that rings, for the box that is written in. It is answered once.
+pub fn App.take_answer(mut a: App) -> (Option<Quote>, bool) {
+    let to = if a.side { a.chain_target() } else { a.reply_to }
+    let ping = if a.side { a.chain.ping } else { a.reply_ping }
+    if a.side { a.chain.answer = 0; a.chain.kept = false; a.chain.stick = true } else { a.reply_to = 0; a.reply_ping = true }
+    if to == 0 { return (.None, ping) }
+    let m = a.find_message(to)
+    (.Some(Quote { id: m.id, author: m.author.clone(), text: m.text.clone() }), ping)
 }
 
 /// A forum's post: the first line names it, the rest is its first message.
@@ -1171,14 +1209,26 @@ pub fn App.send_off(mut a: App, move note: Message, move body: str, move out: Ou
     a.unsent.insert(id, move out)
 }
 
-/// Sends a sticker by itself.
-pub fn App.post_sticker(mut a: App, k: Sticker) {
+/// Sends a sticker by itself, as an answer if something is being answered.
+priv fn App.send_sticker(mut a: App, k: Sticker) {
+    let aside = a.go_beside()
+    let (reply, ping) = a.take_answer()
+    if aside && reply is .None { a.fail("There is nothing left here to answer") } else { a.post_sticker(k, reply, ping) }
+    if aside { a.leave_side() } else { a.to_bottom() }
+}
+
+/// How Discord wants to be told what a message answers.
+priv fn answer_json(reply: Option<Quote>, ping: bool) -> str {
+    let to = if reply is .Some(q) { ",\"message_reference\":{\"message_id\":\"${q.id}\"}" } else { "" }
+    ",\"allowed_mentions\":{\"parse\":[\"users\",\"roles\",\"everyone\"],\"replied_user\":$ping}$to"
+}
+
+pub fn App.post_sticker(mut a: App, k: Sticker, reply: Option<Quote>, ping: bool) {
     if a.open == 0 || !a.store.can_send(a.open) { return }
     a.used_sticker(k)
     let id = a.nonce()
-    a.send_off(Message { id, channel: a.open, guild: a.guild(), author: a.store.me.clone(), at: a.now, stickers: [k.clone()], nonce: "$id", delivery: .Sending },
-        "{\"content\":\"\",\"nonce\":\"$id\",\"tts\":false,\"sticker_ids\":[\"${k.id}\"]}", Outgoing { channel: a.open, wire: "", sticker: .Some(k.clone()) })
-    a.to_bottom()
+    a.send_off(Message { id, channel: a.open, guild: a.guild(), author: a.store.me.clone(), at: a.now, kind: if reply is .Some(_) { 19 } else { 0 }, reply: reply.clone(), stickers: [k.clone()], nonce: "$id", delivery: .Sending },
+        "{\"content\":\"\",\"nonce\":\"$id\",\"tts\":false,\"sticker_ids\":[\"${k.id}\"]${answer_json(reply, ping)}}", Outgoing { channel: a.open, wire: "", reply: reply.clone(), ping, sticker: .Some(k.clone()) })
 }
 
 pub fn char_count(s: str) -> u64 {
@@ -1197,9 +1247,8 @@ pub fn App.post(mut a: App, wire: str, reply: Option<Quote>, files: Vec<str>, pi
     if said == "" && files.len() == 0 { return }
     let shown = if files.len() == 0 { said.clone() } else { "$said${if said != "" { "\n" } else { "" }}-# ${std.text.join([unmarked(file_name(f)) for f in files], ", ")}" }
     let note = Message { id, channel: a.open, guild, author: a.store.me.clone(), text: shown, at: a.now, kind: if reply is .Some(_) { 19 } else { 0 }, reply: reply.clone(), nonce: "$id", delivery: .Sending }
-    let ref_to = if reply is .Some(q) { ",\"message_reference\":{\"message_id\":\"${q.id}\"}" } else { "" }
     let names = files_json(files, a.veils)
-    let body = "{\"content\":${quoted(said)},\"nonce\":\"$id\",\"tts\":false,\"flags\":${if still { FLAG_SILENT } else { 0 }},\"allowed_mentions\":{\"parse\":[\"users\",\"roles\",\"everyone\"],\"replied_user\":$ping}$ref_to$names}"
+    let body = "{\"content\":${quoted(said)},\"nonce\":\"$id\",\"tts\":false,\"flags\":${if still { FLAG_SILENT } else { 0 }}${answer_json(reply, ping)}$names}"
     a.send_off(move note, move body, Outgoing { channel: a.open, wire: wire.clone(), reply: reply.clone(), files: files.clone(), ping, veils: a.veils.clone() })
 }
 
@@ -1325,7 +1374,7 @@ priv fn App.menu_plus(mut a: App) {
         if !tools.contains(.Voice) { for x in a.voice_items() { all.push(x.clone()) } }
         if !a.store.bot { all.push(Item { label: "Command of a bot", icon: .Slash, deed: .Slash }) }
         let thread = if a.store.channels.get_view(here) is .Some(c) { c.kind is .Thread } else { false }
-        if g != 0 && !thread && a.store.can(here, PUBLIC_THREADS) { all.push(Item { label: "Thread", icon: .Thread, deed: .Fill(.Thread { channel: here, message: 0 }) }) }
+        if g != 0 && !thread && a.store.may_thread(here) { all.push(Item { label: "Thread", icon: .Thread, deed: .Fill(.Thread { channel: here, message: 0 }) }) }
         if g == 0 || a.store.can(here, POLLS) || a.store.bot { all.push(Item { label: "Poll", icon: .Poll, deed: .Fill(.Poll { channel: here }) }) }
     }
     // Nearest to the mouse, as it is wanted most.
@@ -1372,6 +1421,7 @@ pub fn App.folder_name(a: App, f: Folder) -> str { if f.name != "" { f.name.clon
 priv fn App.menu_for(mut a: App, what: Target, x: f32, y: f32) {
     let all: Vec<Item> = []
     match what {
+        .Gear { out } => { a.open_gear(out, x, y); return }
         .Folder(id) => {
             for f in a.store.folders { if f.id == id && f.guilds.len() > 0 {
                 all.push(Item { label: "Mark as read", icon: .Check, deed: .Each([.ReadGuild { guild: g } for g in f.guilds]) })
@@ -1385,6 +1435,7 @@ priv fn App.menu_for(mut a: App, what: Target, x: f32, y: f32) {
             all.push(Item { label: "Mark as read", icon: .Check, deed: .ReadAll { channel: id } })
             for q in a.quiet_items(c.guild, id) { all.push(q.clone()) }
             if c.kind is .Text | .News | .Forum { all.push(Item { label: "Threads", icon: .Thread, deed: .List(.Threads { channel: id, old: false }) }) }
+            if a.store.may_thread(id) { all.push(Item { label: "New thread", icon: .Plus, deed: .Fill(.Thread { channel: id, message: 0 }) }) }
             for i in if c.kind is .Thread { a.thread_items(id) } else { a.room_items(id) } { all.push(i.clone()) }
             if c.kind is .Group {
                 all.push(Item { label: "Rename", icon: .Edit, deed: .Fill(.Name { channel: id }) })
@@ -1444,10 +1495,11 @@ priv fn App.front_room(a: App, g: u64) -> u64 {
     0
 }
 
+/// `y` is where the card would begin; it is drawn higher if it is too tall for that.
 pub fn App.show_card(mut a: App, user: u64, x: f32, y: f32) {
     if user == 0 { return }
     a.under = false
-    a.over = .Card { user, x: std.num.max(std.num.min(x, a.w - 312.0), 6.0), y: std.num.max(std.num.min(y, a.h - 400.0), 6.0) }
+    a.over = .Card { user, x: std.num.max(std.num.min(x, a.w - CARD_ROOM), 6.0), y }
     if !a.profiles.contains(user) { a.ask_profile(user) }
     if !a.notes.contains(user) && !a.store.bot && user != a.store.me.id { a.notes.insert(user, ""); a.wish(.Ask(Job { tag: .Note { user }, path: "/users/@me/notes/$user" })) }
 }
@@ -1547,23 +1599,26 @@ pub fn App.deed(mut a: App, d: Deed) {
             a.under = under
         }
         .Fill(duty) => a.open_form(duty)
+        .DropColours { id } => { a.prefs.drop_palette(id); a.over = .None; a.wish(.Save) }
         .List(stock) => { a.under = true; a.open_shelf(stock) }
-        .Copy(text) => { a.wish(.Clip(text.clone())); a.say("Copied", false); if a.under { a.over = .Shelf } }
+        .Copy(text) => { a.wish(.Clip(text.clone())); a.say("Copied", false); if was is .Form { a.over = .Form } else if a.under { a.over = .Shelf } }
         .CopyPicture(k) => a.copy_picture(k)
         .SavePicture(k) => a.save_picture(k)
         .Web(url) => a.browse(url)
-        .Card { user } => a.show_card(user, a.w * 0.5 - 150.0, a.h * 0.2)
+        .Card { user } => if was is .Menu { x, y, .. } { a.show_card(user, x, y) } else { a.show_card(user, a.w * 0.5 - 150.0, a.h * 0.2) }
         .Go { guild: g } => a.go(g)
         .Enter { channel } => a.enter(channel)
         .Files => a.wish(.PickFiles)
         .Slash => { a.edit = Edit.of("/"); a.suggest(); a.wish(.FocusBox) }
-        .SendSticker(k) => a.post_sticker(k)
-        .SendGif { channel, url, q } => {
-            if channel != a.open || url == "" { return }
-            a.post(url, .None, [], true)
-            a.to_bottom()
+        .SendSticker(k) => a.send_sticker(k)
+        .TakeGif { channel, gif, q } => {
+            if channel != a.open || gif.url == "" { return }
+            let aside = a.go_beside()
+            a.gif = .Some(gif.clone())
+            if aside { a.leave_side(); a.settle_answer(true) }
+            a.wish(.FocusBox)
             // As Discord's own clients do, so that its search gets better.
-            a.wish(.Ask(Job { tag: .Hush, verb: .Post, path: "/gifs/select", body: "{\"id\":${quoted(last_word(url))},\"q\":${quoted(q)}}" }))
+            a.wish(.Ask(Job { tag: .Hush, verb: .Post, path: "/gifs/select", body: "{\"id\":${quoted(last_word(gif.url))},\"q\":${quoted(q)}}" }))
         }
         .Tray(t) => a.open_tray(t)
         .FindGif(q) => { a.over = .Shelf; a.shelf.query = q.clone(); a.slides[Pane.Shelf.ix()] = 0.0; a.ask_stock(); a.wish(.FocusField) }
@@ -1601,6 +1656,7 @@ pub fn App.deed(mut a: App, d: Deed) {
         .Dismiss { id } => a.store.forget(here, [id])
         .InCall(what) => a.call_do(what)
         .Loud { user, to } => a.set_loud(user, to)
+        .Device { .. } | .Gain { .. } | .Treat(_) => a.take_gear(d)
         .Record { channel } => a.start_record(channel)
         .SignOut => a.sign_out(true)
     }
@@ -1672,7 +1728,7 @@ priv fn App.read_channel(mut a: App, channel: u64) {
 /// Asks for more of the member list as it is scrolled.
 pub fn App.reach_people(mut a: App) {
     let upto = ((a.slides[Pane.Side2.ix()] + a.h) / 44.0).to_u64()
-    if a.store.bot || upto / 100 <= a.roll_upto / 100 || a.place == 0 { return }
+    if a.store.bot || a.thread() != 0 || upto / 100 <= a.roll_upto / 100 || a.place == 0 { return }
     a.roll_upto = upto
-    a.wish(.Say(subscribe_json(a.place, a.open, upto)))
+    a.wish(.Say(subscribe_json(a.place, a.open, upto, 0)))
 }

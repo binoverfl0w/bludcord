@@ -3,6 +3,7 @@
 // keep their own table.
 #pragma once
 #include <fontconfig/fontconfig.h>
+#include <hb.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -72,4 +73,15 @@ static uint32_t ui_alt_for(UiAlts *a, uint32_t cp) {
     if (pat) FcPatternDestroy(pat);
     if (cs) FcCharSetDestroy(cs);
     return h->face == 255u ? UINT32_MAX : h->face - 1u;
+}
+
+// The first character of a shaped run that its face lacks, or 0. Tabs and line ends are never drawn.
+static uint32_t ui_first_missing(hb_buffer_t *buf, const uint8_t *s, uint32_t len) {
+    unsigned int n = 0;
+    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buf, &n);
+    for (unsigned int i = 0; i < n; i++) {
+        uint32_t cp = info[i].codepoint == 0u ? ui_utf8_scalar_at(s, len, info[i].cluster) : 0u;
+        if (cp > 0x20u) return cp;
+    }
+    return 0u;
 }

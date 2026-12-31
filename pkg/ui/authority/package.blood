@@ -2,7 +2,4 @@
 Package {
     name: "ui.authority"
     caps: []
-    batches: [
-        Batch { name: "ui.authority", include: ["pkg/ui/authority/*.blood"] }
-    ]
 }

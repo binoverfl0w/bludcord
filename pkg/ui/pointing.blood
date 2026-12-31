@@ -1,0 +1,31 @@
+/// What a program needs to know of the pointer to give it a shape and to act on what is under it.
+namespace ui
+
+/// The shape the pointer should have now: what the node under it asks for (`Style.cursor`), else the
+/// text cursor over a field, the hand over what can be clicked, and the arrow.
+@budget(max_heap_allocs: 0)
+pub fn Scene.pointer_shape<Msg>(w: ui.Scene<Msg>) -> ui.PointerCursor {
+    let id = w.eph.hover
+    if id.is_none() { return .Default }
+    for i in 0u64..w.slab.v.fields.len() { if w.slab.v.fields[i].id == id { return .Text } }
+    let .Some(k) = w.slab.v.decl.find(id) else { return .Default }
+    let slot = w.slab.v.decl.style[k.to_u64()].to_u64()
+    if slot < w.slab.v.decl.styles.len() { if w.slab.v.decl.styles[slot].cursor is .Some(c) { return c } }
+    if w.slab.v.decl.msg[k.to_u64()] is .Some(_) { .Pointer } else { .Default }
+}
+
+/// Where the pointer was last, in logical points; below zero when it is not in the window.
+@budget(max_heap_allocs: 0)
+pub fn Scene.pointer_at<Msg>(w: ui.Scene<Msg>) -> (f32, f32) { (w.eph.pointer_x, w.eph.pointer_y) }
+
+/// Whether what the pointer is on is the node `id` or inside of it.
+@budget(max_heap_allocs: 0)
+pub fn Scene.hovers_within<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    let .Some(k) = w.slab.v.decl.find(w.eph.hover) else { return false }
+    loop (cur: u64 = k.to_u64()) {
+        if w.slab.v.decl.id[cur] == id { break true }
+        let p = w.slab.v.decl.parent[cur]
+        if p == ui.NO_NODE || p.to_u64() >= cur { break false }
+        continue(p.to_u64())
+    }
+}
