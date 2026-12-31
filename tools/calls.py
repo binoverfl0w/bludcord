@@ -81,6 +81,8 @@ class Run:
         self.port, self.log = free_port(), os.path.join(work.name, f"{name}.log")
         self.home = os.path.join(work.name, name)
         self.window = TestWindow() if WINDOWS and name in ("screens", "share") else None
+        if WINDOWS and name == "wide":
+            self.window = TestWindow(width=640, height=360)    # as wide as a screen, to fill bludcord's window
         self.other = TestWindow(left=W_BLUE, right=W_RED, x=520) if WINDOWS and name == "share" else None
         os.makedirs(os.path.join(self.home, "config", "bludcord"), exist_ok=True)
         self.voice, self.web = Server(dave=dave), Web(media) if media else None
@@ -395,7 +397,7 @@ def wide():
         r.place(ANA, self_stream=True)
         a = r.ana()
         r.ana("900", group="899", kind="stream", id="mine", own=True, who=a)
-        a.do("screen", id="mine", on=True, w=1280, h=720, fps=30, sound=False)
+        a.do("screen", id="mine", on=True, source=r.shown(), w=1280, h=720, fps=30, sound=False)
         until(lambda: os.path.exists(shot(6)), 25)
         r.event("STREAM_DELETE", stream_key=f"guild:{HALL}:{ROOM}:{ANA}", reason="stream_ended")
         r.place(ANA)

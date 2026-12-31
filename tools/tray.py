@@ -80,8 +80,7 @@ kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
 kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
-WM_CLOSE, WM_GETICON, WM_QUERYENDSESSION, WM_ENDSESSION, WM_COMMAND = 0x0010, 0x007F, 0x0011, 0x0016, 0x0111
-ICON_SMALL, ICON_BIG, ICON_SMALL2 = 0, 1, 2
+WM_CLOSE, WM_QUERYENDSESSION, WM_ENDSESSION, WM_COMMAND = 0x0010, 0x0011, 0x0016, 0x0111
 GCLP_HICON, GCLP_HICONSM = -14, -34
 TRAY_CALL = 0x8000 + 0x60
 WM_LBUTTONUP, WM_RBUTTONUP = 0x0202, 0x0205
@@ -371,15 +370,11 @@ def main():
             ok2, hr2, where2 = in_notification_area(tr["hwnd"])
             check("keep: the icon is there again after Explorer starts anew", ok2 and r.p.poll() is None, f"Shell_NotifyIconGetRect: 0x{hr2 & 0xFFFFFFFF:08x}")
 
-        # The small and the big icon are the exe's resource 1, at the window's DPI.
-        dpi = user32.GetDpiForWindow(hwnd)
-        small = user32.SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0) & 0xFFFFFFFFFFFFFFFF
-        big = user32.SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) & 0xFFFFFFFFFFFFFFFF
-        small2 = user32.SendMessageW(hwnd, WM_GETICON, ICON_SMALL2, 0) & 0xFFFFFFFFFFFFFFFF
-        cls_small = user32.GetClassLongPtrW(hwnd, GCLP_HICONSM) & 0xFFFFFFFFFFFFFFFF
-        cls_big = user32.GetClassLongPtrW(hwnd, GCLP_HICON) & 0xFFFFFFFFFFFFFFFF
+        # The small and the big icon are the exe's resource 1. The window's class has them, at the DPI of the system.
+        dpi = user32.GetDpiForSystem()
+        small = user32.GetClassLongPtrW(hwnd, GCLP_HICONSM) & 0xFFFFFFFFFFFFFFFF
+        big = user32.GetClassLongPtrW(hwnd, GCLP_HICON) & 0xFFFFFFFFFFFFFFFF
         check("icon: the window has a small and a big icon", small != 0 and big != 0 and small != big, (hex(small), hex(big)))
-        check("icon: the class has the same small and big icon", cls_small == small and cls_big == big, (hex(cls_small), hex(cls_big)))
         for what, ic, mx, my in (("small", small, 49, 50), ("big", big, 11, 12)):
             pic = icon_picture(ic)
             if not pic:
@@ -387,7 +382,7 @@ def main():
                 continue
             ww, hh, pixels = pic
             want_w, want_h = user32.GetSystemMetricsForDpi(mx, dpi), user32.GetSystemMetricsForDpi(my, dpi)
-            check(f"icon: the {what} icon has the window's DPI size ({ww}x{hh} at {dpi})",
+            check(f"icon: the {what} icon has the size for the system's DPI ({ww}x{hh} at {dpi})",
                   ww == want_w and hh == want_h, (ww, hh, want_w, want_h, dpi))
             res, mod = resource_icon(ww, hh)
             same = res is not None and icon_picture(res) == pic

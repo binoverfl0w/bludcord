@@ -10,6 +10,8 @@ import base64, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, 
 
 here = os.path.dirname(os.path.abspath(__file__))
 WINDOWS = os.name == "nt"
+# On Windows a file belongs to its user by the folder it lies in, and has no such mode.
+for_one = lambda mode: WINDOWS or mode == 0o600
 app = os.path.abspath(sys.argv[1])
 shots = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="bludcord-shots-")
 os.makedirs(shots, exist_ok=True)
@@ -783,6 +785,8 @@ def main():
 
     def names():
         # Rests on a reaction, adds one's own, lists everyone; a second start without Discord shows the page as it was, and signing out leaves nothing.
+        # On Windows the settings have a row more, so this stands lower.
+        out_at = 575 if WINDOWS else 547
         out["names"] = Run("names", """
             wait 1500
             click 40 105
@@ -795,12 +799,12 @@ def main():
             shot 2.png
             key esc
             wait 1800
-        """, token="test-token", controls=[(2.4, {"say": "<@1000001> look at this", "with": {"reactions": [{"count": 2, "me": False, "emoji": {"id": None, "name": "\U0001f44d"}}]}})], again="""
+        """, token="test-token", controls=[(2.4, {"say": "<@1000001> look at this", "with": {"reactions": [{"count": 2, "me": False, "emoji": {"id": None, "name": "\U0001f44d"}}]}})], again=f"""
             wait 300
             shot 3.png
             key ctrl+,
             wait 400
-            click 858 547
+            click 858 {out_at}
             wait 700
             shot 4.png
         """)
@@ -976,12 +980,14 @@ def main():
             os.makedirs(f"{home}/config/bludcord")
             open(f"{home}/config/bludcord/prefs.json", "w").write('{"look": 2, "colours": 5, "font": {"words": "No Such Font", "code": "Nor This"}}')
 
-        out["dress"] = Run("dress", """
+        # On Windows the settings have a row more, so they begin higher up.
+        plus = 269 if WINDOWS else 297
+        out["dress"] = Run("dress", f"""
             wait 2000
             shot 1.png
             key ctrl+,
             wait 500
-            click 890 297
+            click 890 {plus}
             wait 600
             wheel 990 550 900
             wait 400
@@ -1058,8 +1064,9 @@ def main():
 
     if "acts" in out:
         c = out["acts"]
-        inks = subprocess.run(["magick", f"{shots}/acts-photo.png", "-crop", "1x1+400+650", "-format", "%[fx:u.r>.8&&u.g<.4&&u.b<.3]", "info:"], capture_output=True, text=True).stdout
-        check("shows a picture before it is sent", inks == "1", inks)
+        if not WINDOWS:                        # there the dialog is the system's own
+            inks = subprocess.run(["magick", f"{shots}/acts-photo.png", "-crop", "1x1+400+650", "-format", "%[fx:u.r>.8&&u.g<.4&&u.b<.3]", "info:"], capture_output=True, text=True).stdout
+            check("shows a picture before it is sent", inks == "1", inks)
         sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages")]
         check("answers a message", len(sent) > 1 and "message_reference" in sent[1], sent[1:2])
         check("edits from the menu", [l["body"] for l in c.lines if l.get("rest") == "PATCH"] == [{"content": "an answer of mine"}])
@@ -1159,7 +1166,7 @@ def main():
             print("skip  phone: zbarimg is not here to scan the code")
         check("phone: signs in with the token", any(l.get("gateway") == 2 and l["d"]["token"] == "test-token" for l in p.lines))
         kept = f"{p.home}/config/bludcord/token"
-        check("phone: keeps the token where only the user can read it", os.path.exists(kept) and open(kept).read() == "test-token-2" and os.stat(kept).st_mode & 0o777 == 0o600,
+        check("phone: keeps the token where only the user can read it", os.path.exists(kept) and open(kept).read() == "test-token-2" and for_one(os.stat(kept).st_mode & 0o777),
               [os.path.join(a, x) for a, _, c in os.walk(p.home) for x in c] + [open(kept).read() if os.path.exists(kept) else ""])
 
     if "page" in out and "left" in out and CHROME:
@@ -1212,7 +1219,7 @@ def main():
         n = out["names"]
         asked = [l for l in n.lines if l.get("rest") == "GET" and "/reactions/" in l["path"]]
         check("asks who reacted once the mouse rests there, and for the full list", len(asked) == 2 and asked[0]["query"] == "limit=12&type=0" and asked[0]["path"].endswith("/reactions/%F0%9F%91%8D"), asked)
-        check("keeps the last page for its owner alone", n.kept[1] == 0o600 and "look at this" in n.kept[0] and "test-token" not in n.kept[0], (n.kept[0][:300], oct(n.kept[1])))
+        check("keeps the last page for its owner alone", for_one(n.kept[1]) and "look at this" in n.kept[0] and "test-token" not in n.kept[0], (n.kept[0][:300], oct(n.kept[1])))
         check("and shows it before Discord answers", dark_share(f"{shots}/names-3.png") < 0.97, dark_share(f"{shots}/names-3.png") if os.path.exists(f"{shots}/names-3.png") else "no picture")
         check("signing out takes it away", not os.path.exists(n.past), n.past)
 
@@ -1228,7 +1235,8 @@ def main():
 
     if "files" in out:
         f = out["files"]
-        saved = {n: os.path.getsize(f"{f.home}/saved/{n}") for n in (os.listdir(f"{f.home}/saved") if os.path.isdir(f"{f.home}/saved") else [])}
+        where = f"{f.home}/home/Downloads" if WINDOWS else f"{f.home}/saved"
+        saved = {n: os.path.getsize(f"{where}/{n}") for n in (os.listdir(where) if os.path.isdir(where) else [])}
         check("saves a file whole, and never over another", saved == {"paper.txt": 2_700_000, "1-paper.txt": 2_700_000}, saved)
         kept = [n for n in ("0" * 32, "1" * 32, "notes.txt", "pasted/picture-1.png", "pasted/picture-2.png") if os.path.exists(f"{f.home}/cache/bludcord/{n}")]
         check("clears out old pictures and nothing else", kept == ["1" * 32, "notes.txt", "pasted/picture-2.png"], kept)
