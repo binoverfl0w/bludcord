@@ -21,6 +21,12 @@ What people who use bludcord will notice, newest first.
   bludcord running beside the clock: click the icon to bring the window back, right-click it to open the window, mute or
   unmute, leave a call or quit. **Keep running when closed** in the settings turns that off, and starting `bludcord.exe`
   again brings the running window to the front instead of opening a second one.
+- Windows: calls use the devices that Windows keeps for calls, and a headset that was unplugged is taken again when it
+  comes back. A shared window no longer stands still for the others, and the sound of a shared screen leaves out other
+  Discord programs such as Vesktop.
+- Windows: bludcord can be started again at once after quitting, and a slow computer has a minute for the browser window
+  of the sign-in.
+- Windows: there is a setup file, for the person who runs it and without an administrator.
 
 ## 0.3.2
 
