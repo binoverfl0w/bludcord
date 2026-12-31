@@ -6,16 +6,69 @@
 Its settings, cache and saved files go to a temporary folder. SLOW=2 gives it twice the time for everything, for
 machines without a graphics card.
 """
-import base64, json, os, random, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.request
+import base64, json, os, random, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.request
 
 here = os.path.dirname(os.path.abspath(__file__))
+WINDOWS = os.name == "nt"
+# On Windows a file belongs to its user by the folder it lies in, and has no such mode.
+for_one = lambda mode: WINDOWS or mode == 0o600
 app = os.path.abspath(sys.argv[1])
 shots = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="bludcord-shots-")
 os.makedirs(shots, exist_ok=True)
+
+
+def commands():
+    """What runs on this Windows, as numbers and command lines; none at all when Windows does not tell."""
+    ps = ("$ProgressPreference='SilentlyContinue';"
+          "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+          "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | ForEach-Object {"
+          " $s = $_.CommandLine -replace \"`r\",\" \" -replace \"`n\",\" \";"
+          " Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $s) }")
+    enc = base64.b64encode(ps.encode("utf-16-le")).decode()
+    out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+    lines = [line.partition("\t") for line in out.splitlines()]
+    return [(int(pid), cmd.replace("\\", "/").lower()) for pid, _, cmd in lines if pid.isdigit()]
+
+
+def sweep(top, running, now):
+    """Removes what a run of this test left in `top` when it was stopped: over an hour old, and named by nothing that runs."""
+    gone = []
+    for name in os.listdir(top):
+        path = os.path.join(top, name)
+        if not name.startswith("bludcord-test-") or os.path.islink(path) or not os.path.isdir(path):
+            continue
+        if now - os.path.getmtime(path) < 3600 or any(name.lower() in cmd for _, cmd in running):
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        gone.append(name)
+    return gone
+
+
+if WINDOWS and (running := commands()):
+    sweep(tempfile.gettempdir(), running, time.time())
 work = tempfile.TemporaryDirectory(prefix="bludcord-test-")
-failed = []
+failed, skipped = [], []
 SLOW = float(os.environ.get("SLOW", "1"))
-CHROME = next(filter(None, map(shutil.which, ("google-chrome-stable", "chromium", "google-chrome", "brave"))), None)
+if WINDOWS:
+    def find_browser():
+        # The same places desk.browsers looks, in the order it takes them.
+        for exe in ("Google\\Chrome\\Application\\chrome.exe", "Chromium\\Application\\chrome.exe",
+                    "BraveSoftware\\Brave-Browser\\Application\\brave.exe", "Vivaldi\\Application\\vivaldi.exe",
+                    "Microsoft\\Edge\\Application\\msedge.exe"):
+            for top in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+                base = os.environ.get(top)
+                if base:
+                    path = os.path.join(base, exe)
+                    if os.path.exists(path):
+                        return path
+        return None
+    CHROME = find_browser()
+else:
+    CHROME = next(filter(None, map(shutil.which, ("google-chrome-stable", "chromium", "google-chrome", "brave"))), None)
+if WINDOWS and os.environ.get("BLUDCORD_TEST_BROWSER"):
+    CHROME = os.environ["BLUDCORD_TEST_BROWSER"]
+helper = os.path.join(os.path.dirname(app), "bludcord-av.exe" if WINDOWS else "bludcord-av")
 DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 
@@ -23,6 +76,26 @@ def check(what, good, more=""):
     print(("ok    " if good else "WRONG ") + what + ("" if good else f"   {more}"))
     if not good:
         failed.append(what)
+
+
+def skip(what, why):
+    print(f"skip  {what}   {why}")
+    skipped.append(what)
+
+
+def moved(a, b, where):
+    """ImageMagick's normalized RMSE between two crops, or Pillow on Windows."""
+    one, two = os.path.join(shots, f"pictures-{a}.png"), os.path.join(shots, f"pictures-{b}.png")
+    if WINDOWS:
+        from PIL import Image, ImageChops, ImageStat    # pip install pillow
+        m = re.fullmatch(r"(\d+)x(\d+)\+(\d+)\+(\d+)", where)
+        width, height, x, y = map(int, m.groups())
+        box = (x, y, x + width, y + height)
+        first, second = Image.open(one).convert("RGB").crop(box), Image.open(two).convert("RGB").crop(box)
+        parts = ImageStat.Stat(ImageChops.difference(first, second)).rms
+        return (sum(v * v for v in parts) / len(parts)) ** 0.5 / 255.0
+    out = subprocess.run(["magick", "compare", "-metric", "RMSE", "-extract", where, one, two, "null:"], capture_output=True, text=True).stderr
+    return float(out.split("(")[-1].rstrip(") \n") or 0)
 
 
 # Below the numbers that the system hands out by itself, so that nothing takes one before its server does; each only once.
@@ -50,6 +123,9 @@ def dark_share(path):
 def browsers(name):
     """The processes of the browser that a run opened."""
     found = []
+    if WINDOWS:
+        want = f"--user-data-dir={work.name}/{name}/".replace("\\", "/").lower()
+        return [pid for pid, cmd in commands() if want in cmd]
     for p in filter(str.isdigit, os.listdir("/proc")):
         try:
             if f"--user-data-dir={work.name}/{name}/" in open(f"/proc/{p}/cmdline").read():
@@ -88,12 +164,13 @@ class Run:
     def __init__(self, name, play, token=None, controls=(), before=None, again=None, slow=SLOW):
         """`controls` has what the server does (or a function) and when, in seconds from the start of `play`; `again` is played in
         a second start, when Discord is out of reach."""
-        self.port, self.log = free_port(), f"{work.name}/{name}.log"
-        self.home = f"{work.name}/{name}"
+        self.port, self.log = free_port(), os.path.join(work.name, f"{name}.log")
+        self.home = os.path.join(work.name, name)
         os.makedirs(self.home)
         if before:
             before(self.home)
-        server = subprocess.Popen([sys.executable, f"{here}/fake_discord.py", str(self.port), self.log] + {"page": ["lose-script"], "bot": ["bot"], "keeper": ["keeper"], "fresh": ["newer"], "asks": ["asks"]}.get(name, []))
+        extra = {"page": ["lose-script"], "bot": ["bot"], "keeper": ["keeper"], "voice": ["voice-messages"], "fresh": ["newer"], "asks": ["asks"]}.get(name, [])
+        server = subprocess.Popen([sys.executable, os.path.join(here, "fake_discord.py"), str(self.port), self.log] + extra)
         try:
             for _ in range(100):
                 try:
@@ -101,37 +178,82 @@ class Run:
                     break
                 except OSError:
                     time.sleep(0.05)
-            open(f"{self.home}/play", "w").write(script(play, name, slow, controls))
-            env = {k: v for k, v in os.environ.items() if k not in ("BLUDCORD_TOKEN", "DBUS_SESSION_BUS_ADDRESS")}
-            # What would show up on the desktop only writes down that it was called.
-            tools = f"{self.home}/tools"
-            os.makedirs(tools)
-            self.photo = f"{self.home}/a photo.png"
-            open(self.photo, "wb").write(base64.b64decode(DOT))
-            if name == "acts":
-                subprocess.run(["magick", "-size", "300x200", "gradient:#ff2020-#ffe020", self.photo], check=True)
-            for name_, more in (("notify-send", ""), ("xdg-open", ""), ("zenity", f"echo '{self.photo}'"), ("wl-paste", "exit 1"), ("wl-copy", f"cat > '{self.home}/clipboard'; sleep 20 &"), ("secret-tool", "exit 1"),
-                                ("google-chrome-stable", f"'{CHROME}' --headless=new \"$@\" 4>&1 | tee -a '{self.home}/heard' >&4" if CHROME else "exit 1")):
-                open(f"{tools}/{name_}", "w").write(f"#!/bin/sh\nfor x in {name_} \"$@\"; do printf '%s|' \"$x\"; done >> '{self.home}/called'\necho >> '{self.home}/called'\n{more}\n")
-                os.chmod(f"{tools}/{name_}", 0o755)
-            env.pop("XDG_RUNTIME_DIR", None)
-            if name == "pictures":
-                # The helper plays from this machine only when told that it is a test.
-                os.makedirs(f"{self.home}/run", 0o700)
-                env.update(XDG_RUNTIME_DIR=f"{self.home}/run", BLUDCORD_AV_TEST="1")
-            env.update(PATH=f"{tools}:{env['PATH']}", BLUDCORD_TEST_SERVER=f"127.0.0.1:{self.port}", XDG_CONFIG_HOME=f"{self.home}/config", XDG_CACHE_HOME=f"{self.home}/cache", XDG_DOWNLOAD_DIR=f"{self.home}/saved", TZ="Asia/Kolkata")
+            open(os.path.join(self.home, "play"), "w").write(script(play, name, slow, controls))
+            drop = {"BLUDCORD_TOKEN", "BLUDCORD_AV", "BLUDCORD_AV_TEST", "BLUDCORD_AV_LOG", "BLUDCORD_AV_TEST_WINDOW", "BLUDCORD_TEST_SERVER", "DBUS_SESSION_BUS_ADDRESS"}
+            if WINDOWS:
+                config, cache, user = os.path.join(self.home, "config"), os.path.join(self.home, "cache"), os.path.join(self.home, "home")
+                run_dir = os.path.join(self.home, "run")
+                for folder in (config, cache, user, run_dir):
+                    os.makedirs(folder, exist_ok=True)
+                # Edge looks up the local app data folder under the user profile; without these it
+                # sometimes refuses remote debugging as if this were the default data directory.
+                for folder in ("AppData/Local", "AppData/Roaming"):
+                    os.makedirs(os.path.join(user, folder), exist_ok=True)
+                drop |= {"DISPLAY", "WAYLAND_DISPLAY", "PULSE_SERVER", "PIPEWIRE_REMOTE", "BLUDCORD_AV_TEST_PORTAL", "BLUDCORD_AV_TEST_SINK",
+                         "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "TEMP", "TMP", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DOWNLOAD_DIR"}
+                # Only the page runs need a browser; the others are shown that there is none.
+                page = name in ("page", "left", "quits")
+                if not page:
+                    drop |= {"PROGRAMFILES", "PROGRAMFILES(X86)"}
+                env = {k: v for k, v in os.environ.items() if k.upper() not in drop}
+                env.update(APPDATA=config, LOCALAPPDATA=cache, USERPROFILE=user, HOME=user, TEMP=run_dir, TMP=run_dir)
+                if not page:
+                    env.update(PROGRAMFILES=os.path.join(self.home, "no-browser"), **{"PROGRAMFILES(X86)": os.path.join(self.home, "no-browser")})
+                env.update(BLUDCORD_AV=helper, BLUDCORD_AV_TEST="1", BLUDCORD_AV_LOG="1")
+                if page:
+                    env["BLUDCORD_TEST_OFFSCREEN"] = "1"
+                if name == "quits" and CHROME:
+                    # A program that leaves at once, as a browser does that starts itself anew.
+                    env["BLUDCORD_TEST_BROWSER"] = os.path.join(os.environ["SystemRoot"], "System32", "whoami.exe") + "|" + CHROME
+            else:
+                env = {k: v for k, v in os.environ.items() if k.upper() not in drop}
+                # What would show up on the desktop only writes down that it was called.
+                tools = os.path.join(self.home, "tools")
+                os.makedirs(tools)
+                self.photo = os.path.join(self.home, "a photo.png")
+                open(self.photo, "wb").write(base64.b64decode(DOT))
+                if name == "acts":
+                    subprocess.run(["magick", "-size", "300x200", "gradient:#ff2020-#ffe020", self.photo], check=True)
+                for name_, more in (("notify-send", ""), ("xdg-open", ""), ("zenity", f"echo '{self.photo}'"), ("wl-paste", "exit 1"), ("wl-copy", f"cat > '{self.home}/clipboard'; sleep 20 &"), ("secret-tool", "exit 1"),
+                                    ("google-chrome-stable", f"'{CHROME}' --headless=new \"$@\" 4>&1 | tee -a '{self.home}/heard' >&4" if CHROME else "exit 1")):
+                    open(f"{tools}/{name_}", "w").write(f"#!/bin/sh\nfor x in {name_} \"$@\"; do printf '%s|' \"$x\"; done >> '{self.home}/called'\necho >> '{self.home}/called'\n{more}\n")
+                    os.chmod(f"{tools}/{name_}", 0o755)
+                if name == "quits" and CHROME:
+                    # The first time it leaves at once, as a browser does that has an update waiting.
+                    at = f"{tools}/google-chrome-stable"
+                    real = open(at).read().replace("#!/bin/sh\n", f"#!/bin/sh\nif [ ! -e '{self.home}/left once' ]; then touch '{self.home}/left once'; exit 0; fi\n", 1)
+                    open(at, "w").write(real)
+                env.pop("XDG_RUNTIME_DIR", None)
+                run_dir = os.path.join(self.home, "run")
+                if name in ("pictures", "voice"):
+                    # The helper takes made-up devices and plays from this machine only when told that it is a test.
+                    os.makedirs(run_dir, mode=0o700, exist_ok=True)
+                    env.update(XDG_RUNTIME_DIR=run_dir, BLUDCORD_AV_TEST="1")
+                env.update(PATH=f"{tools}:{env['PATH']}", XDG_CONFIG_HOME=os.path.join(self.home, "config"), XDG_CACHE_HOME=os.path.join(self.home, "cache"), XDG_DOWNLOAD_DIR=os.path.join(self.home, "saved"))
+            env.update(BLUDCORD_TEST_SERVER=f"127.0.0.1:{self.port}", TZ="Asia/Kolkata")
             if token:
                 env["BLUDCORD_TOKEN"] = token
+            self.profile = {"saw": False, "account": False, "sizes": {"Login Data": -1, "Bookmarks": -1, "History": -1}}
+            watch_stop = threading.Event()
+            watcher = None
+            if name == "page":
+                watcher = threading.Thread(target=self.watch_profile, args=(watch_stop,), daemon=True)
+                watcher.start()
             start = time.time()
-            p = subprocess.Popen([app, "--play", f"{self.home}/play"], env=env, stdout=subprocess.PIPE, stderr=open(f"{self.home}/said", "wb"), text=True)
-            late = threading.Timer(60 * SLOW, p.kill)
-            late.start()
-            for line in p.stdout:
-                if line.strip().isdigit():
-                    order = controls[int(line)][1]
-                    order() if callable(order) else self.control(order)
-            p.wait()
-            late.cancel()
+            try:
+                p = subprocess.Popen([app, "--play", os.path.join(self.home, "play")], env=env, stdout=subprocess.PIPE, stderr=open(os.path.join(self.home, "said"), "wb"), text=True)
+                late = threading.Timer(60 * SLOW, p.kill)
+                late.start()
+                for line in p.stdout:
+                    if line.strip().isdigit():
+                        order = controls[int(line)][1]
+                        order() if callable(order) else self.control(order)
+                p.wait()
+                late.cancel()
+            finally:
+                watch_stop.set()
+                if watcher:
+                    watcher.join(timeout=1)
             check(f"{name}: ends well after {time.time() - start:.1f} s", p.returncode == 0, open(f"{self.home}/said").read()[-1500:])
             if again:
                 self.past = f"{self.home}/cache/bludcord/past.json"
@@ -147,6 +269,29 @@ class Run:
             server.wait()
         self.lines = [json.loads(l) for l in open(self.log)]
         self.called = open(f"{self.home}/called").read().split("\n")[:-1] if os.path.exists(f"{self.home}/called") else []
+
+    def watch_profile(self, stop):
+        """Looks only at whether the browser's temporary profile has an account, and at sizes of its files."""
+        base = os.path.join(self.home, "cache", "bludcord", "sign-in")
+        while not stop.is_set():
+            prefs = os.path.join(base, "Default", "Preferences")
+            if os.path.exists(prefs):
+                try:
+                    data = json.load(open(prefs, encoding="utf-8"))
+                    self.profile["saw"] = True
+                    value = data.get("account_info")
+                    if (isinstance(value, (list, dict)) and len(value) > 0) or (not isinstance(value, (list, dict)) and value):
+                        self.profile["account"] = True
+                except (ValueError, OSError):
+                    pass
+            for name in ("Login Data", "Bookmarks", "History"):
+                p = os.path.join(base, "Default", name)
+                try:
+                    if os.path.exists(p):
+                        self.profile["sizes"][name] = max(self.profile["sizes"][name], os.path.getsize(p))
+                except OSError:
+                    pass
+            stop.wait(0.05)
 
     def control(self, order):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/control", json.dumps(order).replace("BASE", f"http://127.0.0.1:{self.port}").encode())
@@ -213,7 +358,7 @@ def main():
 
     def acts():
         # Everything that is done to a message, a file, and the places besides servers.
-        out["acts"] = Run("acts", """
+        play = """
             wait 1500
             click 40 105
             wait 1000
@@ -290,7 +435,11 @@ def main():
             key enter
             wait 900
             shot 11.png
-        """, token="test-token", controls=[(7.6, {"say": "a word in private", "in": "3001"})])
+        """
+        # There it would be the system's own dialog and notification, on the desktop of whoever runs this.
+        if WINDOWS:
+            play = play.replace("            pick File\n", "")
+        out["acts"] = Run("acts", play, token="test-token", controls=[] if WINDOWS else [(7.6, {"say": "a word in private", "in": "3001"})])
 
     def files():
         # Saves a file that is no picture, twice; what was kept on disk long ago is cleared out meanwhile.
@@ -339,12 +488,20 @@ def main():
             shot 4.png
         """)
 
+    def quits():
+        out["quits"] = Run("quits", """
+            wait 800
+            click 620 379
+            wait 14000
+            shot 1.png
+        """)
+
     def left():
         # Goes back while the page is open; then the window is closed from outside.
         def shut():
             for p in browsers("left"):
-                try: os.kill(p, signal.SIGKILL)
-                except ProcessLookupError: pass
+                try: os.kill(p, signal.SIGTERM if WINDOWS else signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError): pass
         out["left"] = Run("left", """
             wait 800
             click 620 379
@@ -467,12 +624,33 @@ def main():
             shot 6.png
         """, token="test-token")
 
+    def voice():
+        # A voice message is recorded from the made-up microphone, sent, and its temporary file removed.
+        def before(home):
+            os.makedirs(os.path.join(home, "config", "bludcord"), exist_ok=True)
+            heard = os.path.join(home, "heard.f32")
+            open(heard, "wb").close()
+            json.dump({"notify": False, "ears": {"input": "tone:440", "output": "raw:" + heard, "gate": 1, "clean": False, "echo": False}},
+                      open(os.path.join(home, "config", "bludcord", "prefs.json"), "w"))
+        out["voice"] = Run("voice", """
+            wait 1500
+            click 40 105
+            wait 2000
+            shot 1.png
+            click 814 748
+            wait 1900
+            shot 2.png
+            click 976 748
+            wait 1900
+            shot 3.png
+        """, token="test-token", before=before)
+
     def pictures():
         # A GIF of the search, one sent as a file, and a picture: they play, open, and can be copied and saved.
         cat = {"type": "gifv", "url": "https://tenor.com/view/a-cat-1", "provider": {"name": "Tenor"}, "thumbnail": {"url": "BASE/cdn/attachments/cat.png", "proxy_url": "BASE/cdn/attachments/cat.png", "width": 320, "height": 200},
                "video": {"url": "BASE/cdn/clips/cat.mp4", "proxy_url": "BASE/cdn/clips/cat.mp4", "width": 320, "height": 200}}
         gif = {"id": "78", "filename": "long.gif", "size": 1234, "width": 320, "height": 200, "content_type": "image/gif", "url": "BASE/cdn/attachments/1/78/long.gif?ex=1", "proxy_url": "BASE/cdn/attachments/1/78/long.gif?ex=1"}
-        out["pictures"] = Run("pictures", """
+        play = """
             wait 1500
             click 40 105
             wait 1000
@@ -507,7 +685,11 @@ def main():
             key esc
             wait 300
             shot 8.png
-        """, token="test-token", controls=[(1.8, {"say": "https://tenor.com/view/a-cat-1", "in": "2002", "with": {"embeds": [cat]}}), (2.1, {"say": "", "in": "2002", "with": {"attachments": [gif]}})])
+        """
+        if WINDOWS:
+            # Leave the owner's clipboard alone: close the menus instead of copying.
+            play = play.replace("pick Copy image", "key esc")
+        out["pictures"] = Run("pictures", play, token="test-token", controls=[(1.8, {"say": "https://tenor.com/view/a-cat-1", "in": "2002", "with": {"embeds": [cat]}}), (2.1, {"say": "", "in": "2002", "with": {"attachments": [gif]}})])
 
     def bots():
         # A bot's command, told what with a suggestion of its own; its button, form and list.
@@ -679,6 +861,8 @@ def main():
 
     def names():
         # Rests on a reaction, adds one's own, lists everyone; a second start without Discord shows the page as it was, and signing out leaves nothing.
+        # On Windows the settings have a row more, so this stands lower.
+        out_at = 575 if WINDOWS else 547
         out["names"] = Run("names", """
             wait 1500
             click 40 105
@@ -691,12 +875,12 @@ def main():
             shot 2.png
             key esc
             wait 1800
-        """, token="test-token", controls=[(2.4, {"say": "<@1000001> look at this", "with": {"reactions": [{"count": 2, "me": False, "emoji": {"id": None, "name": "\U0001f44d"}}]}})], again="""
+        """, token="test-token", controls=[(2.4, {"say": "<@1000001> look at this", "with": {"reactions": [{"count": 2, "me": False, "emoji": {"id": None, "name": "\U0001f44d"}}]}})], again=f"""
             wait 300
             shot 3.png
             key ctrl+,
             wait 400
-            click 858 547
+            click 858 {out_at}
             wait 700
             shot 4.png
         """)
@@ -706,7 +890,10 @@ def main():
         out["shaky"] = Run("shaky", "wait 14000", token="test-token", controls=[(1.5 + i / 2, {"do": "drop"}) for i in range(24)], slow=1)
 
     def wrong():
-        out["wrong"] = Run("wrong", "wait 2000\nshot 1.png", token="not-a-token")
+        def stale(home):
+            os.makedirs(f"{home}/cache/bludcord/sign-in/Default", exist_ok=True)
+            open(f"{home}/cache/bludcord/sign-in/Default/Preferences", "w").write("{}")
+        out["wrong"] = Run("wrong", "wait 2000\nshot 1.png", token="not-a-token", before=stale)
 
     only = sys.argv[3:]
     def stickers():
@@ -835,6 +1022,8 @@ def main():
 
     def fresh():
         # A newer bludcord is out: the word of it stands over the messages until its page is opened, and the settings keep it.
+        if WINDOWS:
+            return skip("fresh", "the page would open in the browser of whoever runs this")
         out["fresh"] = Run("fresh", """
             wait 2000
             shot 1.png
@@ -887,12 +1076,14 @@ def main():
             os.makedirs(f"{home}/config/bludcord")
             open(f"{home}/config/bludcord/prefs.json", "w").write('{"look": 2, "colours": 5, "font": {"words": "No Such Font", "code": "Nor This"}}')
 
-        out["dress"] = Run("dress", """
+        # On Windows the settings have a row more, so they begin higher up.
+        plus = 269 if WINDOWS else 297
+        out["dress"] = Run("dress", f"""
             wait 2000
             shot 1.png
             key ctrl+,
             wait 500
-            click 890 297
+            click 890 {plus}
             wait 600
             wheel 990 550 900
             wait 400
@@ -938,7 +1129,7 @@ def main():
             shot 5.png
         """, token="test-token", controls=[(1.2, {"say": "please answer", "in": "3101", "with": {"author": {"id": "1000003", "username": "ben"}}})])
 
-    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, shift, fresh, dress, preview, asks)]
+    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, shift, fresh, dress, preview, asks)]
     if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
     # A slow machine is not given everything at once.
     few = len(all_) if SLOW == 1 else 2
@@ -1000,18 +1191,23 @@ def main():
 
     if "acts" in out:
         c = out["acts"]
-        inks = subprocess.run(["magick", f"{shots}/acts-photo.png", "-crop", "1x1+400+650", "-format", "%[fx:u.r>.8&&u.g<.4&&u.b<.3]", "info:"], capture_output=True, text=True).stdout
-        check("shows a picture before it is sent", inks == "1", inks)
+        if not WINDOWS:                        # there the dialog is the system's own
+            inks = subprocess.run(["magick", f"{shots}/acts-photo.png", "-crop", "1x1+400+650", "-format", "%[fx:u.r>.8&&u.g<.4&&u.b<.3]", "info:"], capture_output=True, text=True).stdout
+            check("shows a picture before it is sent", inks == "1", inks)
         sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages")]
         check("answers a message", len(sent) > 1 and "message_reference" in sent[1], sent[1:2])
         check("edits from the menu", [l["body"] for l in c.lines if l.get("rest") == "PATCH"] == [{"content": "an answer of mine"}])
         check("deletes, once asked", len([l for l in c.lines if l.get("rest") == "DELETE"]) == 1)
         whole = [x for x in sent if isinstance(x, str)]
-        check("sends a file", len(whole) == 1 and 'filename="a photo.png"' in whole[0] and '"attachments":[{"id":0,"filename":"a photo.png"}]' in whole[0] and "PNG" in whole[0], whole)
+        if WINDOWS:
+            skip("sends a file; tells of a private message elsewhere", "the dialog and the notification are the system's own here")
+        else:
+            check("sends a file", len(whole) == 1 and 'filename="a photo.png"' in whole[0] and '"attachments":[{"id":0,"filename":"a photo.png"}]' in whole[0] and "PNG" in whole[0], whole)
         check("writes in private", [l["body"]["content"] for l in c.rest("POST", "/channels/3001/messages")] == ["psst"])
-        check("tells of a private message elsewhere", any(x.startswith("notify-send|") and "a word in private" in x for x in c.called), c.called)
-        icon = os.path.join(os.path.dirname(os.path.realpath(app)), "bludcord.png")
-        check("and with its own icon", os.path.exists(icon) and any(x.startswith("notify-send|") and f"|--icon={icon}|" in x for x in c.called), c.called)
+        if not WINDOWS:
+            check("tells of a private message elsewhere", any(x.startswith("notify-send|") and "a word in private" in x for x in c.called), c.called)
+            icon = os.path.join(os.path.dirname(os.path.realpath(app)), "bludcord.png")
+            check("and with its own icon", os.path.exists(icon) and any(x.startswith("notify-send|") and f"|--icon={icon}|" in x for x in c.called), c.called)
         posts = [l["body"] for l in c.rest("POST", "/channels/2003/threads")]
         check("starts a forum's post", len(posts) == 1 and posts[0]["name"] == "A new *post*" and posts[0]["message"]["content"] == "with more to it", posts)
 
@@ -1038,10 +1234,30 @@ def main():
         # Once each for where it stands, and once more for the viewer; none is asked for over and over.
         asked = [l["cdn"] for l in c.lines if l.get("cdn", "").endswith(".mp4")]
         check("pictures: the film is fetched as often as it is shown anew", 2 <= len(asked) <= 3, asked)
-        check("pictures: goes to the clipboard as a PNG, both times", len([x for x in c.called if x == "wl-copy|--type|image/png|"]) == 2 and open(f"{c.home}/clipboard", "rb").read(8) == b"\x89PNG\r\n\x1a\n", c.called)
-        saved = f"{c.home}/saved/cat.mp4"
+        if WINDOWS:
+            skip("pictures: goes to the clipboard as a PNG, both times", "Windows uses the system clipboard, not wl-copy or xclip; not checked here")
+        else:
+            check("pictures: goes to the clipboard as a PNG, both times", len([x for x in c.called if x == "wl-copy|--type|image/png|"]) == 2 and open(f"{c.home}/clipboard", "rb").read(8) == b"\x89PNG\r\n\x1a\n", c.called)
+        saved = os.path.join(c.home, "home", "Downloads", "cat.mp4") if WINDOWS else os.path.join(c.home, "saved", "cat.mp4")
         check("pictures: is saved", os.path.exists(saved) and b"ftyp" in open(saved, "rb").read(12), os.listdir(c.home))
         check("pictures: escape goes from the menu to the picture, and then to the messages", moved("pictures", 7, 8, "200x60+330+710") > 0.02, moved("pictures", 7, 8, "200x60+330+710"))
+
+    if "voice" in out:
+        c = out["voice"]
+        sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages") if isinstance(l["body"], str)]
+        body = sent[0] if len(sent) == 1 else ""
+        wave = re.search(r'"waveform":"([^"]*)"', body)
+        length = re.search(r'"duration_secs":([0-9.]+)', body)
+        try:
+            wave_bytes = len(base64.b64decode(wave.group(1))) if wave else 0
+        except Exception:
+            wave_bytes = 0
+        check("voice: records one voice message", len(sent) == 1, [b[:300] for b in sent])
+        check("voice: as an Ogg Opus file with its waveform and length",
+              '"flags":8192' in body and ".ogg" in body and "OggS" in body and "OpusHead" in body and 8 <= wave_bytes <= 256 and length is not None and float(length.group(1)) >= 0.3,
+              body[:1500])
+        left = [x for x in os.listdir(os.path.join(c.home, "run")) if x.lower().startswith("voice-message")]
+        check("voice: leaves no temporary file behind", not left, left)
 
     if "bots" in out:
         c = out["bots"]
@@ -1113,28 +1329,45 @@ def main():
             print("skip  phone: zbarimg is not here to scan the code")
         check("phone: signs in with the token", any(l.get("gateway") == 2 and l["d"]["token"] == "test-token" for l in p.lines))
         kept = f"{p.home}/config/bludcord/token"
-        check("phone: keeps the token where only the user can read it", os.path.exists(kept) and open(kept).read() == "test-token-2" and os.stat(kept).st_mode & 0o777 == 0o600,
+        check("phone: keeps the token where only the user can read it", os.path.exists(kept) and open(kept).read() == "test-token-2" and for_one(os.stat(kept).st_mode & 0o777),
               [os.path.join(a, x) for a, _, c in os.walk(p.home) for x in c] + [open(kept).read() if os.path.exists(kept) else ""])
 
     if "page" in out and "left" in out and CHROME:
         p = out["page"]
+        check("page: the sign-in profile had no account", p.profile["saw"] and not p.profile["account"], p.profile)
         ids = [l["d"]["token"] for l in p.lines if l.get("gateway") == 2]
         check("page: signs in with the token the page uses for Discord", ids == ["test-token"], ids)
         # What the page asks for itself comes first; bludcord's own requests follow its sign-in.
         signed = next((i for i, l in enumerate(p.lines) if l.get("gateway") == 2), len(p.lines))
         took = [l["props"] for l in p.lines[signed:] if "rest" in l]
         first = next((l["d"] for l in p.lines if l.get("gateway") == 2), {})
+        kept_private = os.path.exists(f"{p.home}/config/bludcord/guise.json") and (WINDOWS or os.stat(f"{p.home}/config/bludcord/guise.json").st_mode & 0o777 == 0o600)
         check("page: then looks like the browser it signed in with", took and all(t and t.get("client_build_number") == 123456 and t.get("system_locale") == "en-GB" and t.get("client_launch_id") != "11111111-1111-4111-8111-111111111111" for t in took)
-              and first.get("properties", {}).get("client_build_number") == 123456 and os.stat(f"{p.home}/config/bludcord/guise.json").st_mode & 0o777 == 0o600, took[:1])
+              and first.get("properties", {}).get("client_build_number") == 123456 and kept_private, took[:1])
         check("page: leaves no browser and no profile behind", not browsers("page") and not os.path.exists(f"{p.home}/cache/bludcord/sign-in"), browsers("page"))
-        check("page: loads it again when a script was lost", len([l for l in p.lines if "page" in l]) == 2, [l for l in p.lines if "page" in l or "script" in l])
+        pages = len([l for l in p.lines if "page" in l])
+        scripts = len([l for l in p.lines if "script" in l])
+        check("page: loads it again when a script was lost", pages == 2 and scripts >= 2, [l for l in p.lines if "page" in l or "script" in l])
         notes = open(f"{p.home}/cache/bludcord/sign-in.txt").read()
         check("page: writes down what Discord answered, and no secret", [l.split()[-1] for l in notes.split("\n") if "/auth/login" in l] == ["400", "400", "200"] and "(invalid-response)" in notes and "test-token" not in notes and "secret" not in notes, notes)
-        heard = open(f"{p.home}/heard", "rb").read()
-        check("page: the browser tells the token, but not the password", b"test-token" in heard and b"/auth/login" in heard and b"a-secret-word" not in heard and base64.b64encode(b'{"password":"a-secret-word"}') not in heard)
+        if WINDOWS:
+            skip("page: the browser tells the token, but not the password", "Windows starts the browser directly, so its pipe is not copied to a file")
+        else:
+            heard = open(f"{p.home}/heard", "rb").read()
+            check("page: the browser tells the token, but not the password", b"test-token" in heard and b"/auth/login" in heard and b"a-secret-word" not in heard and base64.b64encode(b'{"password":"a-secret-word"}') not in heard)
         q = out["left"]
         check("left: opened the page twice, signed in never", len([l for l in q.lines if "page" in l]) == 2 and not [l for l in q.lines if "gateway" in l], q.lines)
+        qnotes = open(f"{q.home}/cache/bludcord/sign-in.txt").read() if os.path.exists(f"{q.home}/cache/bludcord/sign-in.txt") else ""
+        check("left: says the browser window was closed", "browser window was closed before anyone signed in" in qnotes.lower(), qnotes)
         check("left: leaves no browser and no profile behind", not browsers("left") and not os.path.exists(f"{q.home}/cache/bludcord/sign-in"), browsers("left"))
+
+    if "quits" in out and CHROME:
+        p = out["quits"]
+        ids = [l["d"]["token"] for l in p.lines if l.get("gateway") == 2]
+        qnotes = open(f"{p.home}/cache/bludcord/sign-in.txt").read() if os.path.exists(f"{p.home}/cache/bludcord/sign-in.txt") else ""
+        check("quits: signs in although the browser left at first", ids == ["test-token"], (ids, qnotes))
+        check("quits: writes down which one left", qnotes.count("showed no page") == (2 if WINDOWS else 1) and "test-token" not in qnotes, qnotes)
+        check("quits: leaves no browser and no profile behind", not browsers("quits") and not os.path.exists(f"{p.home}/cache/bludcord/sign-in"), browsers("quits"))
 
     if "bot" in out:
         b = out["bot"]
@@ -1149,7 +1382,7 @@ def main():
         n = out["names"]
         asked = [l for l in n.lines if l.get("rest") == "GET" and "/reactions/" in l["path"]]
         check("asks who reacted once the mouse rests there, and for the full list", len(asked) == 2 and asked[0]["query"] == "limit=12&type=0" and asked[0]["path"].endswith("/reactions/%F0%9F%91%8D"), asked)
-        check("keeps the last page for its owner alone", n.kept[1] == 0o600 and "look at this" in n.kept[0] and "test-token" not in n.kept[0], (n.kept[0][:300], oct(n.kept[1])))
+        check("keeps the last page for its owner alone", for_one(n.kept[1]) and "look at this" in n.kept[0] and "test-token" not in n.kept[0], (n.kept[0][:300], oct(n.kept[1])))
         check("and shows it before Discord answers", dark_share(f"{shots}/names-3.png") < 0.97, dark_share(f"{shots}/names-3.png") if os.path.exists(f"{shots}/names-3.png") else "no picture")
         check("signing out takes it away", not os.path.exists(n.past), n.past)
 
@@ -1165,7 +1398,8 @@ def main():
 
     if "files" in out:
         f = out["files"]
-        saved = {n: os.path.getsize(f"{f.home}/saved/{n}") for n in (os.listdir(f"{f.home}/saved") if os.path.isdir(f"{f.home}/saved") else [])}
+        where = f"{f.home}/home/Downloads" if WINDOWS else f"{f.home}/saved"
+        saved = {n: os.path.getsize(f"{where}/{n}") for n in (os.listdir(where) if os.path.isdir(where) else [])}
         check("saves a file whole, and never over another", saved == {"paper.txt": 2_700_000, "1-paper.txt": 2_700_000}, saved)
         kept = [n for n in ("0" * 32, "1" * 32, "notes.txt", "pasted/picture-1.png", "pasted/picture-2.png") if os.path.exists(f"{f.home}/cache/bludcord/{n}")]
         check("clears out old pictures and nothing else", kept == ["1" * 32, "notes.txt", "pasted/picture-2.png"], kept)
@@ -1250,9 +1484,15 @@ def main():
     if "wrong" in out:
         w = out["wrong"]
         check("a wrong token is tried once", [l["gateway"] for l in w.lines if "gateway" in l] == [2], w.lines[:5])
+        check("removes a browser profile left by a crash at the next start", not os.path.exists(f"{w.home}/cache/bludcord/sign-in"), os.path.exists(f"{w.home}/cache/bludcord/sign-in"))
 
-    print(f"\n{'all well' if not failed else str(len(failed)) + ' wrong'}; pictures in {shots}")
+    print(f"\n{'all well' if not failed else str(len(failed)) + ' wrong'}" + (f"; {len(skipped)} skipped" if skipped else "") + f"; pictures in {shots}")
     return 1 if failed else 0
 
 
-sys.exit(main())
+code = 1
+try:
+    code = main()
+finally:
+    work.cleanup()
+sys.exit(code)

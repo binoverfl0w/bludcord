@@ -15,7 +15,6 @@ extern "C" {
 #include <libavutil/display.h>
 #include <libswresample/swresample.h>
 }
-#include <unistd.h>
 
 #include "film.hpp"
 #include "json.hpp"
@@ -287,7 +286,7 @@ void Player::decode_audio(AVPacket* p)
         if (at >= 0 && at < from_) {
             size_t cut = size_t((from_ - at) * kRate) * 2;
             if (cut >= more.size()) continue;
-            more.erase(more.begin(), more.begin() + long(cut));
+            more.erase(more.begin(), more.begin() + ptrdiff_t(cut));
             at = from_;
         }
         std::lock_guard lock(m_);
@@ -299,7 +298,7 @@ void Player::decode_audio(AVPacket* p)
             sounding_ = true;
         }
         else if (pcm_at_ > kRate) {
-            pcm_.erase(pcm_.begin(), pcm_.begin() + long(pcm_at_));
+            pcm_.erase(pcm_.begin(), pcm_.begin() + ptrdiff_t(pcm_at_));
             pcm_at_ = 0;
         }
         pcm_.insert(pcm_.end(), more.begin(), more.end());
@@ -554,7 +553,7 @@ void stop(const std::string& id)
     all.erase(it);
     p->stop();
     // A new one of the same name must not start while the old one still has something to say.
-    for (int i = 0; i < 400 && !p->ended(); ++i) usleep(5000);
+    for (int i = 0; i < 400 && !p->ended(); ++i) sleep_us(5000);
 }
 
 void stop_all()
@@ -562,7 +561,7 @@ void stop_all()
     for (auto& [id, p] : all) p->stop();
     int64_t until = now_ms() + 1000;
     for (auto& [id, p] : all)
-        while (!p->ended() && now_ms() < until) usleep(5000);
+        while (!p->ended() && now_ms() < until) sleep_us(5000);
     all.clear();
 }
 

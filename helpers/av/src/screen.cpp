@@ -397,7 +397,8 @@ class Cast : public Camera {
 
 } // namespace
 
-std::unique_ptr<Camera> open_screen(int fps, Camera::Got got, Camera::Gone gone, std::string& why, std::function<bool()> stopped)
+std::unique_ptr<Camera> open_screen(const std::string&, int fps, Camera::Got got, Camera::Gone gone, std::string& why,
+                                    std::function<bool()> stopped)
 {
     // Tests get a made-up screen and never the person's; only a portal on a bus of their own is asked.
     if (testing() && !getenv("BLUDCORD_AV_TEST_PORTAL")) return open_pattern(1280, 720, fps, std::move(got), std::move(gone));
@@ -410,3 +411,10 @@ std::unique_ptr<Camera> open_screen(int fps, Camera::Got got, Camera::Gone gone,
     cast->watch(std::move(portal));
     return cast;
 }
+
+// The desktop's portal asks by itself: there is nothing to list or to picture here.
+bool screen_asks() { return true; }
+std::vector<ScreenItem> screen_items() { return {}; }
+void screen_used(const std::string&) {}
+bool screen_size(const std::string&, int&, int&) { return false; }
+AVFrame* screen_picture(const ScreenItem&, int, int) { return nullptr; }

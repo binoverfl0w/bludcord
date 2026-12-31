@@ -122,11 +122,14 @@ test "a helper that dies takes the call along, not the program" {
     a.shares.push(Share { key: "call:300:2", user: 2 })
     assert a.heard_av(.Gone)
     assert a.call.state is .Off && a.shares.len() == 0 && a.helper is .Off
-    // One that never spoke is missing.
+    // One that never spoke is missing, and is not started again after that.
     let b = caller()
     b.av("devices", "")
     let _ = b.heard_av(.Gone)
     assert b.helper is .Missing
+    let before = b.wishes.len()
+    b.av("chime", "\"what\":\"ring\"")
+    assert b.helper is .Missing && b.wishes.len() == before
 }
 
 test "a screen is watched under the number of its own server" {
@@ -140,6 +143,40 @@ test "a screen is watched under the number of its own server" {
     assert l.len() == 2 && l[1].contains("\"id\":\"s2\"") && l[1].contains("\"server\":\"900\"") && l[1].contains("\"group\":\"899\"") && l[1].contains("\"own\":false")
     a.hang_up(true)
     assert a.shares.len() == 0 && av_lines(a, "hang").len() == 2
+}
+
+test "a voice message in a temp folder with other letters is sent and then removed" {
+    let a = caller()
+    a.scratch = "C:\\Users\\Jöhn\\AppData\\Local\\Temp"
+    a.helper = .Up
+    a.start_record(300)
+    let path = a.rec.path.clone()
+    assert a.rec.on && path.starts_with("C:\\Users\\Jöhn\\AppData\\Local\\Temp") && path.ends_with(".ogg")
+    let rec = av_lines(a, "record")
+    assert rec.len() == 1 && rec[0].contains(quoted(path))
+    a.end_record(true)
+    assert av_lines(a, "recorded")[0].contains("\"keep\":true")
+    a.wishes.clear()
+    let _ = a.heard_av(.Recorded { path: path.clone(), secs: 1.2, wave: "AAoY" })
+    let sent: Option<Job> = .None
+    for w in a.wishes { if w is .Mail(j) { if j.tag is .Send { .. } { sent = .Some(j.clone()) } } }
+    let .Some(j) = sent else { assert false; return }
+    assert j.files == [path.clone()] && j.body.contains("voice-message") && j.body.contains("duration_secs")
+    let .Send { id, .. } = j.tag else { assert false; return }
+    a.hear(.Reply(.Sent { channel: 300, id, message: Message { id: 999_999, channel: 300, author: a.store.me.clone(), text: "" } }))
+    let trashed = false
+    for w in a.wishes { if w is .Trash(p) { if p == path { trashed = true } } }
+    assert trashed
+    // Thrown away instead: the helper and this program both let it go.
+    let b = caller()
+    b.helper = .Up
+    b.start_record(300)
+    let gone = b.rec.path.clone()
+    b.end_record(false)
+    assert av_lines(b, "recorded")[0].contains("\"keep\":false")
+    let dropped = false
+    for w in b.wishes { if w is .Trash(p) { if p == gone { dropped = true } } }
+    assert dropped
 }
 
 test "a sound someone plays is heard as loud as they are set" {

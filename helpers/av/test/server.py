@@ -1,7 +1,19 @@
 """A stand-in for Discord's voice servers: gateway, media relay and MLS delivery, on this machine."""
-import asyncio, base64, hashlib, json, os, random, struct, threading, time, traceback
+import asyncio, base64, hashlib, json, os, random, socket, struct, threading, time, traceback
 from crypt import Cipher
 from mls import ExternalSender, split_commit
+
+def deaf_to_resets(s):
+    """On Windows a packet to somebody who has just hung up makes the next read fail, and asyncio then never reads again:
+    nobody who comes later would find the media line."""
+    if os.name != "nt": return
+    import ctypes
+    from ctypes import wintypes
+    ws = ctypes.WinDLL("ws2_32", use_last_error=True)
+    off, done = wintypes.DWORD(0), wintypes.DWORD(0)
+    if ws.WSAIoctl(ctypes.c_size_t(s.fileno()), wintypes.DWORD(0x9800000C), ctypes.byref(off), 4, None, 0, ctypes.byref(done), None, None):
+        raise OSError("SIO_UDP_CONNRESET: %d" % ctypes.get_last_error())
+
 
 MODES = ["aead_aes256_gcm_rtpsize", "aead_xchacha20_poly1305_rtpsize"]
 
@@ -225,7 +237,9 @@ class Server(asyncio.DatagramProtocol):
     async def _start(self):
         s = await asyncio.start_server(self._client, "127.0.0.1", 0)
         self.endpoint = "ws://127.0.0.1:%d" % s.sockets[0].getsockname()[1]
-        self.udp, _ = await self.loop.create_datagram_endpoint(lambda: self, local_addr=("127.0.0.1", 0))
+        line = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        line.setblocking(False); line.bind(("127.0.0.1", 0)); deaf_to_resets(line)
+        self.udp, _ = await self.loop.create_datagram_endpoint(lambda: self, sock=line)
         self.port = self.udp.get_extra_info("sockname")[1]
         self.loop.create_task(self._reports())
 
@@ -395,8 +409,9 @@ class Server(asyncio.DatagramProtocol):
                 c.repaired = getattr(c, "repaired", 0) + 1
             c.cache[seq] = (p[:clear], body, ext)
             if len(c.cache) > 3000: del c.cache[next(iter(c.cache))]
-        s = c.stats.setdefault(ssrc, {"first": seq, "last": seq, "got": 0, "before": (0, 0), "have": set()})
+        s = c.stats.setdefault(ssrc, {"first": seq, "last": seq, "got": 0, "frames": 0, "before": (0, 0), "have": set()})
         s["got"] += 1
+        if kind != 120 and p[1] & 128: s["frames"] += 1
         s["have"].add(seq)
         if kind != 120 and (seq - s["last"]) & 0xFFFF in range(2, 200):
             gone = [(s["last"] + 1 + i) & 0xFFFF for i in range(((seq - s["last"]) & 0xFFFF) - 1)]

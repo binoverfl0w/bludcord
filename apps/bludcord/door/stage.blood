@@ -13,6 +13,8 @@ pub enum Bill { Open { app: u64, guild: u64, channel: u64, name: str }, Shut }
 
 /// The number of the question whether the page is signed in.
 const IS_IN: u64 = 600_000
+/// What its folder and its notes are called.
+const ACTIVITY: str = "activity"
 const STAGE_PATIENCE: u64 = 30_000_000_000
 /// How long the game may take to show up in the page.
 const GAME_WAIT: u64 = 30_000_000_000
@@ -24,6 +26,8 @@ const GAME_GONE: u64 = 4
 pub fn stage_worker(site: Site, home: Home, key: std.sync.Shared<std.sync.Mutex<Pass>>, shows: std.sync.Channel<Bill>, dark: std.sync.Channel<bool>, news: std.sync.Channel<News>) needs {
     std.sys.Fs, std.sys.Clock, desk.Desk, desk.Native,
 } {
+    // What a run that ended badly has left behind.
+    if home.cache != "" { let _ = clear_profiles(home.cache, 1, ACTIVITY) }
     let next: Option<Bill> = .None
     loop {
         let want: Bill = .Shut
@@ -32,18 +36,19 @@ pub fn stage_worker(site: Site, home: Home, key: std.sync.Shared<std.sync.Mutex<
         let .Open { app, guild, channel, name } = want else { continue }
         let token = key.with_mutex { mut p => p.token.clone() }
         if token == "" || is_bot(token) { continue }
-        let dir = "${home.cache}/activity"
         let end: Curtain = .Failed
         let to = room_page(site, guild, channel)
-        let steps = Steps { file: "$dir.txt", born: std.sys.Clock.now() }
-        if bare_dir(home.cache, dir) {
-            if open_browser(home, dir, "1280,800", "${site.web}/robots.txt") is .Some(b) {
+        let steps = Steps { file: "${home.cache}/$ACTIVITY.txt", born: std.sys.Clock.now() }
+        if fresh_profile(home.cache, ACTIVITY) is .Some(dir) {
+            for browser in home.browsers {
+                let .Some(b) = open_browser(browser, dir, home.offscreen, "1280,800", "${site.web}/robots.txt") else { continue }
                 steps.say("the browser is started")
                 let there = move b
                 end = stage(mut there, site, token, app, name, to, key, shows, news, mut steps)
                 there.end()
+                break
             }
-            drop_dir(dir)
+            let _ = clear_profiles(home.cache, 30, ACTIVITY)
         }
         steps.say(match end { .Closed => "closed", .Next(_) => "another took its place", .Failed => "it did not work" })
         if !(end is .Next(_)) { tell(news, .StageDark) }
@@ -74,6 +79,8 @@ pub fn way_in(site: Site, token: str, to: str) -> str {
 
 /// Stays with the window until it is closed, or something else is to be shown.
 priv fn stage(mut b: Browser, site: Site, held: str, app: u64, name: str, to: str, key: std.sync.Shared<std.sync.Mutex<Pass>>, shows: std.sync.Channel<Bill>, news: std.sync.Channel<News>, mut steps: Steps) -> Curtain needs { std.sys.Fs, std.sys.Clock, desk.Native } {
+    if !b.attach() { return .Failed }
+    b.came_at = b.born
     let token = held.clone()
     let inside = false
     let asked: u64 = 0

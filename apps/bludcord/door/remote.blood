@@ -6,6 +6,8 @@ namespace bludcord
 pub fn door_worker(site: Site, home: Home, knocks: std.sync.Channel<Knock>, news: std.sync.Channel<News>) needs {
     std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, http.Client, std.sys.Fs, desk.Native,
 } {
+    // The browser profiles that a run which ended badly has left behind; removed at every start.
+    if home.cache != "" { let _ = clear_profiles(home.cache, 1) }
     loop {
         let want = knocks.recv() catch { _ => return }
         let open = !(want is .Leave)

@@ -188,6 +188,8 @@ pub enum Over {
     Film
     /// The picture of a call in `App.wide`.
     Wide
+    /// What to show the others in the call (`App.show`).
+    Screens
 }
 
 pub enum Msg {
@@ -266,6 +268,8 @@ pub enum Msg {
     /// The list of Blood's versions, at this place.
     Versions { x: f32, y: f32 }
     Stop
+    /// Ends the program now, whatever closing the window would do.
+    Quit
     All(Vec<Deed>)
     /// The menu of what else can be sent.
     Plus
@@ -304,6 +308,7 @@ pub enum Msg {
     InCall(CallDo)
     Film(FilmDo)
     Wide(WideDo)
+    Showing(ShowDo)
     /// Ends a voice message, to send it or not.
     Spoken { send: bool }
 }
@@ -399,6 +404,10 @@ pub struct Prefs {
     pub passed: str = ""
     /// The newest version of Blood the user has looked at.
     pub blood: str = ""
+    /// On Windows, closing the window leaves the program running beside the clock.
+    pub keep: bool = true
+    /// The word about that was said once already.
+    pub keep_told: bool = false
     /// The list of channels folded away.
     pub folded: bool = false
     pub shut: Vec<u64> = []
@@ -457,6 +466,10 @@ pub struct App {
     /// Only the messages are shown, as `preview/read.blood` wants it, and how tall they are together.
     pub bare: bool = false
     pub tall: f32 = 0.0
+    /// There is an icon beside the clock for this run.
+    pub tray: bool = false
+    /// Closing the window left it hidden beside the clock.
+    pub hidden: bool = false
     pub link: Link = .Joining
     pub trouble: str = ""
     pub now: i64 = 0
@@ -565,6 +578,7 @@ pub struct App {
     pub scratch: str = "/tmp"
     pub call: Call = Call {}
     pub shares: Vec<Share> = []
+    pub show: Showing = Showing {}
     /// Calls that ring here, and since when.
     pub ringing: Vec<(u64, i64)> = []
     /// Whose picture the helper was asked for, of which call, and how large.
@@ -827,6 +841,7 @@ pub fn App.arrange(mut a: App) needs { Meter } {
     if a.side_caret() is .Some(at) { a.caret_spot = .Some(at) }
     a.mind_trial()
     a.arrange_form()
+    a.arrange_screens()
     a.rail = a.rail_marks()
     a.faces = a.faces_now()
     a.list = if a.place == 0 { [] } else { a.store.lines(a.place, a.prefs.shut, a.open) }
@@ -1140,7 +1155,6 @@ priv fn App.arrange_slides(mut a: App) {
     a.limit(.Friends, a.friends().len().to_f32() * 60.0 + 30.0, a.h - HEAD - 132.0)
     a.limit(.Quick, a.leads.len().to_f32() * 44.0, 396.0)
     a.limit(.Emoji, emoji_height(a), a.emoji_room())
-    a.limit(.Settings, 620.0, 520.0)
 }
 
 priv fn App.limit(mut a: App, p: Pane, all: f32, room: f32) {

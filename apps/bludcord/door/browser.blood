@@ -3,7 +3,7 @@
 ///
 /// It is spoken to through a pipe that only it and this program hold, not a port that others on this
 /// computer could reach. It runs as a private window with a profile of its own, which is thrown away
-/// afterwards.
+/// afterwards and never signs in or syncs.
 namespace bludcord
 
 /// Soon after its first start with a new profile the browser takes up new certificate lists, and drops
@@ -14,12 +14,21 @@ const SETTLED: u64 = 700_000_000
 pub const EARLY: u64 = 20_000_000_000
 const RELOADS: u64 = 4
 
+/// How many folders are tried for the browser.
+const PROFILES: u64 = 9
+
+/// A profile that forbids signing in and sync before the browser reads it for the first time.
+const PROFILE_JSON: str = "{\"signin\":{\"allowed\":false,\"allowed_on_next_startup\":false,\"allowed_on_device\":false,\"with_credential_provider\":false},\"sync\":{\"requested\":false,\"has_setup_completed\":false,\"keep_everything_synced\":false},\"account_info\":[],\"credentials_enable_service\":false,\"credentials_enable_autosignin\":false,\"autofill\":{\"enabled\":false,\"profile_enabled\":false,\"credit_card_enabled\":false},\"profile\":{\"exit_type\":\"Normal\",\"exited_cleanly\":true},\"browser\":{\"has_seen_welcome_page\":true,\"check_default_browser\":false}}\n"
+
 pub struct Browser {
     c: desk.Child
     pub born: u64
     /// The browser's name for the page in the window, once it has told it.
     pub page: str = ""
-    count: u64 = 0
+    /// The number of the last question.
+    pub count: u64 = 0
+    /// When what is to be seen came, or 0 while it has not: only soon after is it loaded again.
+    pub came_at: u64 = 0
     /// When a script last did not arrive, and how often the page was loaded again for that.
     lost: Option<u64> = .None
     reloads: u64 = 0
@@ -28,37 +37,91 @@ pub struct Browser {
     room: Vec<u8>
 }
 
-/// An empty folder that only the user can read, for the browser to keep its things in.
+/// Settings of the browser's profile that keep it from signing in with the Windows account,
+/// from syncing anything, and from asking to be the default browser.
+priv fn quiet_profile(dir: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.create_dir_mode("$dir/Default", 0o700)?
+        std.sys.Fs.write_atomic("$dir/Default/Preferences", std.bytes.of_str(PROFILE_JSON))?
+        std.sys.Fs.write_atomic("$dir/initial_preferences", std.bytes.of_str(PROFILE_JSON))?
+        std.sys.Fs.write_atomic("$dir/First Run", std.bytes.of_str(""))?
+        true
+    } catch { _ => false }
+}
+
+/// An empty profile for a browser, also after one that left or a run that ended badly. Windows keeps a folder for as
+/// long as a browser that is leaving has a file of it open, so the next name is taken then. `kind` is what the window is for.
+pub fn fresh_profile(cache: str, kind: str = "sign-in") -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    for n in 1..PROFILES + 1 {
+        let dir = profile_at(cache, kind, n)
+        let _ = drop_dir(dir, if n == 1 { 30 } else { 1 })
+        if bare_dir(cache, dir) && quiet_profile(dir) { return .Some(dir) }
+    }
+    .None
+}
+
+priv fn profile_at(cache: str, kind: str, n: u64) -> str { if n == 1 { "$cache/$kind" } else { "$cache/$kind-$n" } }
+
+/// Removes every folder a browser was given. Says whether none is left.
+pub fn clear_profiles(cache: str, tries: u64, kind: str = "sign-in") -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let clean = true
+    for n in 1..PROFILES + 1 { if !drop_dir(profile_at(cache, kind, n), tries) { clean = false } }
+    clean
+}
+
+/// An empty folder that only the user can read.
 pub fn bare_dir(cache: str, dir: str) -> bool needs { std.sys.Fs } {
     // Also what a run that ended badly has left.
     std.sys.Fs.remove_tree(dir) catch { _ => {} }
     try { std.sys.Fs.make_dir_all(cache.clone())?; std.sys.Fs.create_dir_mode(dir, 0o700)?; true } catch { _ => false }
 }
 
-pub fn drop_dir(dir: str) needs { std.sys.Fs, std.sys.Clock } {
-    // Its last helpers may still be writing.
-    for _ in 0..20 {
+/// Removes a folder, though the last helpers of a browser may still be writing after it is gone. Says whether it is.
+pub fn drop_dir(dir: str, tries: u64 = 20) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..tries {
         let gone = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => !(std.sys.Fs.exists(dir) catch { _ => false }) }
-        if gone { break }
+        if gone { return true }
         std.sys.Clock.sleep(std.time.millis(100))
     }
+    false
 }
 
-/// Opens a private window without tabs, which will tell of the pages in it.
-pub fn open_browser(home: Home, dir: str, size: str, page: str) -> Option<Browser> needs { std.sys.Clock, desk.Native } {
-    for browser in home.browsers {
-        let c = desk.Child.start([
-            browser.clone(), "--remote-debugging-pipe", "--user-data-dir=$dir", "--incognito", "--no-first-run", "--no-default-browser-check",
-            // The profile lasts as long as the window; it has no business in the keyring.
-            "--password-store=basic", "--window-size=$size", "--app=$page",
-        ], .Pipes)
-        if c is .Some(x) {
-            let b = Browser { c: x, born: std.sys.Clock.now(), room: Vec.filled(65_536, 0) }
-            let _ = b.ask("Target.setAutoAttach", "\"autoAttach\":true,\"waitForDebuggerOnStart\":false,\"flatten\":true")
-            return .Some(move b)
-        }
-    }
-    .None
+/// The words a browser is started with: its own throwaway private profile that never signs in or
+/// syncs, and the pipe that steers it. The window opens `page` and has no tabs; without a page it is an
+/// empty one, on Windows with an address bar, so that a person can see whose page comes.
+priv fn browser_words(browser: str, dir: str, offscreen: bool, size: str, page: str) -> Vec<str> {
+    let low = std.text.ascii_lower_str(browser)
+    let edge = low.contains("msedge") || low.contains("microsoft-edge")
+    let words: Vec<str> = [
+        browser.clone(), "--remote-debugging-pipe", "--user-data-dir=$dir",
+        if edge { "--inprivate" } else { "--incognito" },
+        "--no-first-run", "--no-default-browser-check",
+        // Private is not enough for Edge, which otherwise signs itself in with the Windows account.
+        "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
+        "--disable-default-apps", "--disable-background-mode", "--disable-client-side-phishing-detection",
+        "--disable-features=msImplicitSignin,msEdgeSignin,msEdgeSync,msEdgeImplicitSignin,msEdgeAccountConsistency,msEdgeIdentity",
+        // The profile lasts as long as the window; it has no business in the keyring.
+        "--password-store=basic", "--window-size=$size",
+        // Started by a program with the administrator's rights, Chrome and Edge would start themselves anew without them,
+        // out of reach of this program, and leave.
+        "--do-not-de-elevate",
+    ]
+    if offscreen { words.push("--window-position=-32000,-32000") }
+    if page != "" { words.push("--app=$page") }
+    else if std.os.target() is .Windows { words.push("about:blank") }
+    else { words.push("--app=about:blank") }
+    words
+}
+
+/// Opens a private window. None when there is no such browser.
+pub fn open_browser(browser: str, dir: str, offscreen: bool, size: str, page: str = "") -> Option<Browser> needs { std.sys.Clock, desk.Native } {
+    let c = desk.Child.start(browser_words(browser, dir, offscreen, size, page), .Pipes)?
+    .Some(Browser { c, born: std.sys.Clock.now(), room: Vec.filled(65_536, 0) })
+}
+
+/// Has it tell of the pages in its window. False when it is gone.
+pub fn Browser.attach(mut b: Browser) -> bool needs { desk.Native } {
+    b.ask("Target.setAutoAttach", "\"autoAttach\":true,\"waitForDebuggerOnStart\":false,\"flatten\":true")
 }
 
 /// Asked to close, it leaves in order; otherwise it is made to.
@@ -94,10 +157,13 @@ pub fn Browser.hear(mut b: Browser) -> Option<Vec<str>> needs { desk.Native } {
     .Some(out)
 }
 
+/// Whether the page has only just come, so that loading it again loses nothing. It has not come yet while `came_at` is 0.
+fn early(came_at: u64, now: u64) -> bool { came_at == 0 || now < came_at + EARLY }
+
 /// One of the page's scripts did not arrive.
 pub fn Browser.missed(mut b: Browser) needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
-    if b.reloads < RELOADS && now < b.born + EARLY { b.lost = .Some(now) }
+    if b.reloads < RELOADS && early(b.came_at, now) { b.lost = .Some(now) }
 }
 
 /// Loads the page again if that is due. False when the browser is gone.
@@ -105,6 +171,7 @@ pub fn Browser.mend(mut b: Browser) -> bool needs { std.sys.Clock, desk.Native }
     let .Some(at) = b.lost else { return true }
     if std.sys.Clock.now() <= at + SETTLED { return true }
     b.lost = .None
+    b.came_at = 0
     b.reloads += 1
     b.ask("Page.reload", "")
 }

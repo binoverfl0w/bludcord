@@ -1,0 +1,55 @@
+namespace bludcord
+
+test "the words for no browser name the other ways in" {
+    assert no_browser_message("") == "No Chrome, Edge, Brave, Vivaldi or Chromium was found. Use the QR code or a token instead."
+    assert no_browser_message("C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe") == "No Chrome, Edge, Brave, Vivaldi or Chromium was found. Use the QR code or a token instead."
+    let firefox = no_browser_message("C:\\Program Files\\Mozilla Firefox\\firefox.exe")
+    assert firefox == "Firefox cannot be steered and no other browser was found. Use the QR code or a token instead."
+    assert firefox.contains("QR code") && firefox.contains("token")
+}
+
+test "the words for browsers that left name them" {
+    assert no_page_message(["Opera", "Microsoft Edge"]) == "Discord's page could not be shown. Tried: Opera, Microsoft Edge. Use the QR code or a token instead."
+}
+
+test "a script that was lost counts from when the page came, not from when the browser was started" {
+    let second: u64 = 1_000_000_000
+    assert early(0, 90 * second)
+    assert early(90 * second, 109 * second) && !early(90 * second, 110 * second)
+}
+
+priv fn came(url: str, kind: str) -> bool {
+    let doc = std.json.Doc.parse("{\"method\":\"Network.responseReceived\",\"params\":{\"type\":\"$kind\",\"response\":{\"url\":\"$url\"}}}") catch { _ => return false }
+    page_came(doc.root(), "https://discord.com")
+}
+
+test "the page has come when Discord's own has, not one within it" {
+    assert came("https://discord.com/login", "Document") && came("https://discord.com/login?x=1", "Document")
+    assert !came("https://newassets.hcaptcha.com/captcha", "Document") && !came("https://discord.com/login", "Script") && !came("about:blank", "Document")
+}
+
+layer Halted: std.sys.Clock {
+    fn now() -> u64 { 1 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_: std.time.Duration) {}
+}
+
+test "what a browser left behind is cleared for the next one, and the notes stay" {
+    provide { std.sys.Fs = std.sys.MemFs(), std.sys.Clock = Halted } {
+        std.sys.Fs.make_dir_all("/cache") catch { _ => {} }
+        assert fresh_profile("/cache") == .Some("/cache/sign-in")
+        std.sys.Fs.write_atomic("/cache/sign-in/old", std.bytes.of_str("x")) catch { _ => {} }
+        assert fresh_profile("/cache") == .Some("/cache/sign-in") && !(std.sys.Fs.exists("/cache/sign-in/old") catch { _ => true })
+        std.sys.Fs.make_dir_all("/cache/sign-in-3") catch { _ => {} }
+        std.sys.Fs.write_atomic("/cache/sign-in.txt", std.bytes.of_str("notes")) catch { _ => {} }
+        assert clear_profiles("/cache", 1) && !(std.sys.Fs.exists("/cache/sign-in-3") catch { _ => true }) && (std.sys.Fs.exists("/cache/sign-in.txt") catch { _ => false })
+    }
+}
+
+test "a window for an activity and one for signing in keep out of each other's folders" {
+    provide { std.sys.Fs = std.sys.MemFs(), std.sys.Clock = Halted } {
+        assert fresh_profile("/cache") == .Some("/cache/sign-in") && fresh_profile("/cache", "activity") == .Some("/cache/activity")
+        assert clear_profiles("/cache", 1, "activity") && !(std.sys.Fs.exists("/cache/activity") catch { _ => true }) && (std.sys.Fs.exists("/cache/sign-in") catch { _ => false })
+    }
+}
