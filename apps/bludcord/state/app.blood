@@ -1310,6 +1310,11 @@ fn first_posts(posts: Vec<Post>) -> Vec<Post> {
     open
 }
 
+/// Whether an open post was never looked at. Of those put away Discord does not say so for long.
+pub fn App.unopened(a: App, p: Post, c: Channel) -> bool {
+    !a.store.bot && !p.old && c.last != 0 && p.who != a.store.me.id && !a.store.reads.contains(c.id)
+}
+
 /// Asks for the next of the open forum's posts, if there are more.
 pub fn App.load_posts(mut a: App) {
     let channel = a.posts_of

@@ -297,7 +297,10 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
                 threads.push(Channel { id, guild: GARAGE, kind: .Thread, name: name.clone(), parent: channel, owner: who.id, count: 3 + i * 7 % 40, last, tagged: if mark == 0 { [] } else { [8_000_100 + mark] }, pinned: i == 0, locked: i == 0 })
                 firsts.push(Message { id, channel: id, guild: GARAGE, author: who, text: text.clone(), at: made_at(id), files: if art == "" { [] } else { [File { id: 1, name: "$art.png", w: 400, h: 400, mime: "image/png", url: "demo:$art" }] } })
             }
-            [.Reply(.Threads { channel, from, old, threads, firsts })]
+            // Some of them were opened before.
+            let out: Vec<News> = [.Event(.ReadTo { channel: threads[i].id, message: threads[i].last, pings: 0 }) for i in [0u64, 2, 3, 6, 9]]
+            out.push(.Reply(.Threads { channel, from, old, threads, firsts }))
+            out
         }
         .Profile { user } => {
             let u = demo_people()

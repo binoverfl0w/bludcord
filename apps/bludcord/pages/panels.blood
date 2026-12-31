@@ -255,7 +255,12 @@ pub fn App.post_pic(a: App, p: Post) -> Option<Pic> {
 const TILE_PIC: f32 = 92.0
 const ROW_PIC: f32 = 50.0
 
-priv fn lit_card(s: Skin, radius: f32) -> ui.Style { ui.Style { radius, bg: .Some(s.card), hover_bg: .Some(mix(s.card, s.text, 0.06)) } }
+/// A post nobody here has opened yet has some of the accent in its ground.
+priv fn post_card(s: Skin, radius: f32, fresh: bool) -> ui.Style {
+    // On glass that would close the pane; there it is a veil of its own.
+    let bg = if !fresh { s.card } else if s.glass { fade(s.iris, 0.12) } else { mix(s.card, s.iris, 0.14) }
+    ui.Style { radius, bg: .Some(bg), hover_bg: .Some(mix(bg, s.text, 0.06)) }
+}
 
 /// What a post is marked with, from `x` on as far as there is room.
 priv fn post_tags(a: App, s: Skin, mut v: ui.View<Msg>, c: Channel, x: f32, y: f32, to: f32) {
@@ -301,7 +306,7 @@ priv fn two_lines(mut v: ui.View<Msg>, text: str, size: f32, room: f32) -> (str,
 /// A post where several stand beside each other.
 priv fn post_tile(a: App, s: Skin, mut v: ui.View<Msg>, p: Post, c: Channel, at: (f32, f32), k: f32) {
     let h = TILE_H - POST_GAP
-    tap(mut v, "post", p.channel, at.0, at.1, k, h, lit_card(s, 14.0), .Open { id: p.channel }) { mut v =>
+    tap(mut v, "post", p.channel, at.0, at.1, k, h, post_card(s, 14.0, a.unopened(p, c)), .Open { id: p.channel }) { mut v =>
         let end = k - 16.0
         if a.post_pic(p) is .Some(pic) { if picture(mut v, a, "pic", 0, pic, end - TILE_PIC, 14.0, TILE_PIC, TILE_PIC, 9.0) { end -= TILE_PIC + 14.0 } }
         let w = end - 16.0
@@ -328,7 +333,7 @@ priv fn post_tile(a: App, s: Skin, mut v: ui.View<Msg>, p: Post, c: Channel, at:
 /// A post in a list, where the page is too narrow for more.
 priv fn post(a: App, s: Skin, mut v: ui.View<Msg>, p: Post, c: Channel, y: f32, k: f32) {
     let h = POST_H - POST_GAP
-    tap(mut v, "post", p.channel, 16.0, y, k, h, lit_card(s, 13.0), .Open { id: p.channel }) { mut v =>
+    tap(mut v, "post", p.channel, 16.0, y, k, h, post_card(s, 13.0, a.unopened(p, c)), .Open { id: p.channel }) { mut v =>
         face(mut v, a, s, "f", 0, a.store.user(p.who), 16.0, 18.0, AVATAR, AVATAR)
         let end = k - 116.0
         if a.post_pic(p) is .Some(pic) { if picture(mut v, a, "pic", 0, pic, end - ROW_PIC, 12.0, ROW_PIC, ROW_PIC, 8.0) { end -= ROW_PIC + 14.0 } }

@@ -199,6 +199,23 @@ test "a forum shows at once what is known of it" {
     }
 }
 
+test "a post that was never opened is told apart" {
+    provide { Meter.Fixed } {
+        let a = signed_in()
+        let _ = a.store.apply(ev("CHANNEL_CREATE", "{\"id\":\"250\",\"guild_id\":\"100\",\"type\":15,\"name\":\"help\"}", 1), 0)
+        a.enter(250)
+        let all = posts_from(9000, 3, false)
+        for i in 0..3 { all[i].last = 9900 + i }
+        all[2].owner = a.store.me.id
+        a.hear(.Reply(.Threads { channel: 250, from: 0, old: false, threads: all, firsts: [] }))
+        assert unopened_of(a) == [9001, 9000]
+        let _ = a.store.mark_read(9000)
+        assert unopened_of(a) == [9001]
+    }
+}
+
+priv fn unopened_of(a: App) -> Vec<u64> { [p.channel for p in a.posts if a.unopened(p, a.store.channels.get_cloned(p.channel) ?? Channel { id: 0 })] }
+
 test "what Discord is still sorting is asked for again soon" {
     assert [sorting_wait(i, 0) / 1_000_000 for i in 0u64..4] == [400, 800, 1600, 3200]
     assert sorting_wait(0, 2_000_000_000) == 2_000_000_000 && sorting_wait(3, 60_000_000_000) == 5_000_000_000

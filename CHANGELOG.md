@@ -36,6 +36,7 @@ What people who use bludcord will notice, newest first.
   that you type, such as when an event starts. Dates in quotes and lists are those of your place.
 - A forum shows its posts at once: those Discord has already told of, or those that were there the last time. What each begins
   with follows when Discord answers, and where Discord asks for a moment's patience, bludcord no longer waits longer than told.
+- Posts in a forum that you have not opened yet stand on a ground with some of the look's accent.
 
 ## 0.3.2
 
