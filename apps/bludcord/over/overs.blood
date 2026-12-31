@@ -6,7 +6,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
     if a.over is .None { return }
     // Everything behind goes darker for what wants all attention, and a click beside it closes it.
     let seen = a.looking()
-    let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .Wide | .View { .. } | .Settings | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
+    let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .Wide | .View { .. } | .Settings | .Screens | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
     // Colours and letters are seen where they will be.
     if a.over is .Form && a.form.duty is .Colours { .. } | .Letters { heavy = false }
     let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else if s.glass { if a.fading { 0.0 } else { 0.3 } } else { 0.55 }
@@ -28,6 +28,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
             .Film => draw_film(a, s, mut v)
             .Wide => draw_wide(a, s, mut v)
             .Settings => draw_settings(a, s, mut v)
+            .Screens => draw_screens(a, s, mut v)
             .Ask { title, text, yes, then } => draw_ask(a, s, mut v, title, text, yes, then)
             .Form => draw_form(a, s, mut v)
             .Shelf => draw_shelf(a, s, mut v)
@@ -345,34 +346,42 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = std.num.min(640.0, a.w - 40.0)
     // Glass has a bar of its own under the looks.
     let more: f32 = if s.glass { 44.0 } else { 0.0 }
-    let h = std.num.min(470.0 + more, a.h - if s.office { 2.0 } else { 40.0 })
+    // On Windows there is one switch more, and with it one more row.
+    let windows = std.os.target() is .Windows
+    let lines: f32 = if windows { 4.0 } else { 3.0 }
+    let h = std.num.min(302.0 + more + lines * 56.0, a.h - if s.office { 2.0 } else { 40.0 })
     floating(mut v, s, "settings", (a.w - w) * 0.5, (a.h - h) * 0.5, w, h, .Sheet, { move ev => still(move ev) }) { mut v =>
         say(mut v, s.head("Settings"), 24.0, 14.0, 200.0, 36.0, Pen { size: s.head_size(28.0), face: FACE_TALL, color: s.text })
         knob(mut v, s, "shut", .Cross, w - 50.0, 13.0, 36.0, false, "", .Close)
         draw_looks(a, s, mut v, w - 48.0)
         if s.glass { draw_wall_bar(a, s, mut v, 24.0, 162.0, w - 48.0) }
-        let rows: [(Icon, str, str, bool, u8); 6] = [
+        let rows: [(Icon, str, str, bool, u8); 7] = [
             (.Bell, "Notifications", "For messages meant for you", a.prefs.notify, 0)
             (.People, "List of people", "Beside a server's messages", a.prefs.people, 1)
             (.Moon, "Calm", "No moving pictures, no gliding", a.prefs.calm, 2)
             (.Edit, "Letters", "", false, 3)
             (.Dots, "Start where you left", "Keeps the last page on this disk", a.prefs.past, 4)
             (.Download, "New versions", "Of bludcord and Blood, on GitHub", a.prefs.fresh, 5)
+            (.Clock, "Keep running when closed", "Quit from the icon by the clock", a.prefs.keep, 6)
         ]
         let half = (w - 48.0 - 10.0) * 0.5
-        // Closer together where the window leaves no room.
-        let step = if h - more < 456.0 { 49.0 } else { 56.0 }
-        for i in 0..6 {
+        // Closer together where the window leaves no room, and without the small words where that is not enough.
+        let step = std.num.min((h - 274.0 - more) / lines, 56.0)
+        let first = std.num.min(168.0 + more, h - 118.0 - lines * step)
+        let terse = step < 38.0
+        let up = if terse { (step - 25.0) * 0.5 } else { std.num.max((step - 44.0) * 0.5, 0.0) }
+        for i in 0..rows.len() {
+            if i == 6 && !windows { continue }
             let (ic, label, note, lit, n) = rows[i]
             let t = ui.clamp01(v.spring("flag$i", if lit { 1.0 } else { 0.0 }, motion.SETTLE))
-            tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), 168.0 + more - (56.0 - step) + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), if n == 3 { .Do(.Fill(.Letters)) } else { .Flag { n } }) { mut v =>
+            tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), first + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), if n == 3 { .Do(.Fill(.Letters)) } else { .Flag { n } }) { mut v =>
                 let note = if n == 3 { a.letters_said() } else { note }
                 plate(mut v, 0.0, step - 5.0, half, 1.0, 0.0, s.line)
-                icon(mut v, "i", 0, ic, 6.0, 16.0, 19.0, mix(s.faint, s.iris, t))
-                say(mut v, label, 34.0, 6.0, half - 80.0, 21.0, Pen { size: 13.5, face: ui.FACE_BOLD, color: s.text })
+                icon(mut v, "i", 0, ic, 6.0, (step - 24.0) * 0.5, 19.0, mix(s.faint, s.iris, t))
+                say(mut v, label, 34.0, up, half - 80.0, 21.0, Pen { size: 13.5, face: ui.FACE_BOLD, color: s.text })
                 let small = cut(mut v, note, 11.0, 0, half - 82.0)
-                say(mut v, small, 34.0, 26.0, half - 78.0, 18.0, Pen { size: 11.0, color: s.faint })
-                if n == 3 { icon(mut v, "go", 0, .Right, half - 28.0, 18.0, 16.0, s.faint) } else { flick(mut v, s, half - 42.0, 17.0, 36.0, 18.0, t) }
+                if !terse { say(mut v, small, 34.0, up + 20.0, half - 78.0, 18.0, Pen { size: 11.0, color: s.faint }) }
+                if n == 3 { icon(mut v, "go", 0, .Right, half - 28.0, (step - 20.0) * 0.5, 16.0, s.faint) } else { flick(mut v, s, half - 42.0, (step - 22.0) * 0.5, 36.0, 18.0, t) }
             }
         }
         let me = a.store.me.clone()

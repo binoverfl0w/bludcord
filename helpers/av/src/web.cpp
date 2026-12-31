@@ -4,8 +4,6 @@
 #include <cstring>
 
 #include <curl/curl.h>
-#include <poll.h>
-#include <unistd.h>
 
 namespace web {
 
@@ -19,18 +17,11 @@ bool allowed(const std::string& url, bool socket)
     return socket && (url.starts_with("ws://127.0.0.1:") || url.starts_with("ws://localhost:") || url.starts_with("ws://[::1]:"));
 }
 
-/// Which certificates are trusted is written in a file whose place depends on the distribution, and this
-/// may have been built on another one.
+// Which certificates are trusted is written in a file whose place depends on the distribution, and this
+// may have been built on another one. Schannel has none to name: it asks Windows.
 static void trust(CURL* e)
 {
-    static const char* const found = [] {
-        auto own = curl_version_info(CURLVERSION_NOW)->cainfo;
-        if (own && access(own, R_OK) == 0) return own;
-        for (auto p : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"})
-            if (access(p, R_OK) == 0) return p;
-        return static_cast<const char*>(nullptr);
-    }();
-    if (found) curl_easy_setopt(e, CURLOPT_CAINFO, found);
+    if (const char* found = ca_file()) curl_easy_setopt(e, CURLOPT_CAINFO, found);
 }
 
 // ---- files
@@ -132,7 +123,7 @@ bool File::open(int64_t from)
     curl_easy_setopt(e, CURLOPT_REDIR_PROTOCOLS_STR, testing() ? "https,http" : "https");
     curl_easy_setopt(e, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(e, CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(e, CURLOPT_USERAGENT, "Mozilla/5.0 (X11; Linux x86_64)");
+    curl_easy_setopt(e, CURLOPT_USERAGENT, kUserAgent);
     curl_easy_setopt(e, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(e, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(e, CURLOPT_WRITEFUNCTION, on_data);
@@ -209,7 +200,7 @@ int File::read(uint8_t* to, int size)
     s.place += int64_t(n);
     s.retries = 0;
     if (s.data.size() > s.keep && s.at > kRoom / 2) {
-        s.data.erase(s.data.begin(), s.data.begin() + long(s.at));
+        s.data.erase(s.data.begin(), s.data.begin() + ptrdiff_t(s.at));
         s.at = 0;
     }
     return int(n);
@@ -260,7 +251,7 @@ bool Socket::open(const std::string& url, const std::atomic<bool>& quit, std::st
     curl_easy_setopt(e, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(e, CURLOPT_TIMEOUT, 15L);
     curl_easy_setopt(e, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(e, CURLOPT_USERAGENT, "Mozilla/5.0 (X11; Linux x86_64)");
+    curl_easy_setopt(e, CURLOPT_USERAGENT, kUserAgent);
     curl_easy_setopt(e, CURLOPT_TCP_KEEPALIVE, 1L);
     curl_easy_setopt(e, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(e, CURLOPT_XFERINFODATA, &quit);
@@ -273,8 +264,9 @@ bool Socket::open(const std::string& url, const std::atomic<bool>& quit, std::st
     }
     curl_socket_t fd = CURL_SOCKET_BAD;
     curl_easy_getinfo(e, CURLINFO_ACTIVESOCKET, &fd);
-    fd_ = fd;
-    return fd != CURL_SOCKET_BAD;
+    if (fd == CURL_SOCKET_BAD) return false;
+    fd_ = SocketId(fd);
+    return true;
 }
 
 bool Socket::send(const void* data, size_t size, bool text)
@@ -289,8 +281,8 @@ bool Socket::send(const void* data, size_t size, bool text)
         at += sent;
         if (r == CURLE_OK && at >= size) return true;
         if ((r != CURLE_OK && r != CURLE_AGAIN) || now_ms() > until) return false;
-        pollfd f{fd_, POLLOUT, 0};
-        poll(&f, 1, 100);
+        Poll f{fd_, kPollOut, 0};
+        poll_sockets(&f, 1, 100);
     }
 }
 
@@ -327,7 +319,7 @@ Socket::Got Socket::take(Bytes& out)
 
 void Socket::close(int code)
 {
-    if (!curl_ || fd_ < 0 || code_) return;
+    if (!curl_ || fd_ == kNoSocket || code_) return;
     uint8_t b[2];
     put16(b, uint16_t(code));
     size_t sent;

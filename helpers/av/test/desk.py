@@ -17,9 +17,17 @@ class Desk:
         self.log, self.ps = open(f"{d}/log", "wb"), []
         self.run("dbus-daemon", f"--config-file={d}/bus.conf", "--nofork"); self.until(f"{d}/bus")
         self.run("pipewire"); self.until(f"{d}/pipewire-0")
-        self.run("wireplumber", "-p", "policy")
+        # The profile "policy" leaves this computer's own sound cards alone. WirePlumber 0.4 knows no profiles.
+        profiles = "--profile" in subprocess.run(["wireplumber", "--help"], env=self.env, capture_output=True, text=True, timeout=10).stdout
+        self.run("wireplumber", *(["-p", "policy"] if profiles else []))
         self.run("pipewire", "-c", "pipewire-pulse.conf"); self.until(f"{d}/pulse/native")
         for s in sinks: self.ctl("load-module", "module-null-sink", f"sink_name={s}", "rate=48000", "channels=2")
+        # WirePlumber takes a moment before it follows a stream's chosen sink; a stream started at once
+        # can land on any sink. Wait until the default sink is known, and a little longer.
+        for _ in range(100):
+            if "@DEFAULT_SINK@" not in self.ctl("info"): break
+            time.sleep(0.05)
+        time.sleep(0.4)
         if portal:
             self.portal = self.run(*portal, stdout=subprocess.PIPE)
             if self.portal.stdout.readline().strip() != b"ready": raise RuntimeError("no portal: " + open(f"{d}/log").read()[-2000:])

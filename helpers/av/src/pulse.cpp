@@ -2,8 +2,11 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
+#include <string>
 
 #include <pulse/pulseaudio.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "sound.hpp"
@@ -163,10 +166,16 @@ const pa_sample_spec stereo{PA_SAMPLE_FLOAT32LE, kRate, 2};
 
 struct Tap {
     pa_stream* stream;
+    uint32_t sink;
     std::vector<float> pcm;
 };
 std::map<uint32_t, Tap> taps;
-bool tapping = false;
+std::set<uint32_t> heard_sinks;                // the sink indices the person listens with
+std::map<std::string, uint32_t> sink_names;    // sink name to index, from the last look at the sinks
+std::string default_sink;                      // the server's default sink name
+std::string chosen_output;                     // sound::output_device() as last seen
+bool tapping = false, refreshing = false, refresh_again = false;
+int64_t refreshed_at = 0;                      // when the last look at sinks and inputs began
 
 void on_tap(pa_stream* s, size_t, void* d)
 {
@@ -193,15 +202,52 @@ void untap(uint32_t index)
     taps.erase(it);
 }
 
+bool official_discord(const pa_sink_input_info* i)
+{
+    const char* bin = pa_proplist_gets(i->proplist, PA_PROP_APPLICATION_PROCESS_BINARY);
+    if (!bin) return false;
+    return !strcasecmp(bin, "Discord") || !strcasecmp(bin, "DiscordCanary") || !strcasecmp(bin, "DiscordPTB");
+}
+
+// The sinks the person listens with: the server's default sink, the output chosen for bludcord (which
+// may be a virtual sink, and then counts as heard too) and the sink our own playback is on. In a test
+// run only the sink the test names, never the desktop's.
+void heard_from_names()
+{
+    heard_sinks.clear();
+    if (!tapping) return;
+    auto add = [&](const char* name) {
+        if (!name || !*name) return;
+        auto it = sink_names.find(name);
+        if (it != sink_names.end()) heard_sinks.insert(it->second);
+    };
+    if (testing()) {
+        // A test hears only the sink it names, or (with none named) the output it chose, never the desk.
+        const char* only = getenv("BLUDCORD_AV_TEST_SINK");
+        if (only && *only) heard_sinks.insert(uint32_t(atoi(only)));
+        else if (!chosen_output.empty()) add(chosen_output.c_str());
+        else add(default_sink.c_str());
+        return;
+    }
+    add(default_sink.c_str());
+    add(chosen_output.c_str());
+    if (out && PA_STREAM_IS_GOOD(pa_stream_get_state(out)) && pa_stream_get_state(out) == PA_STREAM_READY)
+        add(pa_stream_get_device_name(out));
+}
+
 void on_player(pa_context* c, const pa_sink_input_info* i, int, void*)
 {
-    if (!i || !tapping || taps.contains(i->index) || taps.size() >= 32) return;
+    if (!i || !tapping) return;
     const char* pid = pa_proplist_gets(i->proplist, PA_PROP_APPLICATION_PROCESS_ID);
-    if (i->client == pa_context_get_index(c) || (pid && atoi(pid) == getpid())) return;
-    if (testing()) {
-        // A test hears only its own sink, never what the person at the desk is listening to.
-        const char* only = getenv("BLUDCORD_AV_TEST_SINK");
-        if (!only || i->sink != uint32_t(atoi(only))) return;
+    bool allowed = i->client != pa_context_get_index(c) && !(pid && atoi(pid) == getpid()) && !official_discord(i);
+    auto it = taps.find(i->index);
+    if (!allowed || !heard_sinks.contains(i->sink) || (it == taps.end() && taps.size() >= 32)) {
+        if (it != taps.end()) untap(it->first);
+        return;
+    }
+    if (it != taps.end()) {
+        it->second.sink = i->sink;  // moved, still on a sink the person listens with
+        return;
     }
     pa_stream* s = pa_stream_new(c, "Shared sound", &stereo, nullptr);
     if (!s) return;
@@ -213,16 +259,78 @@ void on_player(pa_context* c, const pa_sink_input_info* i, int, void*)
         return;
     }
     say("desktop sound: listening to player %u", i->index);
-    taps[i->index] = {s, {}};
+    taps[i->index] = {s, i->sink, {}};
+}
+
+void refresh_sinks(pa_context* c);
+
+void on_check_input(pa_context* c, const pa_sink_input_info* i, int eol, void*)
+{
+    if (!i) {
+        if (eol) {
+            refreshing = false;
+            if (refresh_again && tapping) refresh_sinks(c);
+        }
+        return;
+    }
+    on_player(c, i, 0, nullptr);
+}
+
+void on_sink(pa_context* c, const pa_sink_info* i, int eol, void*)
+{
+    if (!tapping) return;
+    if (!eol) {
+        if (i) sink_names[i->name] = i->index;
+        return;
+    }
+    heard_from_names();
+    if (auto op = pa_context_get_sink_input_info_list(c, on_check_input, nullptr)) {
+        pa_operation_unref(op);
+        return;
+    }
+    refreshing = false;
+    if (refresh_again) refresh_sinks(c);
+}
+
+void on_server(pa_context* c, const pa_server_info* i, void*)
+{
+    if (!tapping) return;
+    if (i && i->default_sink_name) default_sink = i->default_sink_name;
+    sink_names.clear();
+    if (auto op = pa_context_get_sink_info_list(c, on_sink, nullptr)) {
+        pa_operation_unref(op);
+        return;
+    }
+    refreshing = false;
+    if (refresh_again) refresh_sinks(c);
+}
+
+// Reads the default sink, all sinks and all sink inputs again, without waiting: whatever is heard is
+// tapped, whatever is not heard (or moved to a sink that is not) is let go of.
+void refresh_sinks(pa_context* c)
+{
+    if (!c || !tapping) return;
+    if (refreshing) {
+        refresh_again = true;
+        return;
+    }
+    refreshing = true;
+    refresh_again = false;
+    refreshed_at = now_ms();
+    if (auto op = pa_context_get_server_info(c, on_server, nullptr)) pa_operation_unref(op);
+    else refreshing = false;
 }
 
 void on_change(pa_context* c, pa_subscription_event_type_t t, uint32_t index, void*)
 {
-    if ((t & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) != PA_SUBSCRIPTION_EVENT_SINK_INPUT) return;
+    if (!tapping) return;
+    auto facility = t & PA_SUBSCRIPTION_EVENT_FACILITY_MASK;
     auto what = t & PA_SUBSCRIPTION_EVENT_TYPE_MASK;
-    if (what == PA_SUBSCRIPTION_EVENT_REMOVE) untap(index);
-    else if (what == PA_SUBSCRIPTION_EVENT_NEW)
-        if (auto op = pa_context_get_sink_input_info(c, index, on_player, nullptr)) pa_operation_unref(op);
+    if (facility == PA_SUBSCRIPTION_EVENT_SINK_INPUT) {
+        if (what == PA_SUBSCRIPTION_EVENT_REMOVE) untap(index);
+        else if (auto op = pa_context_get_sink_input_info(c, index, on_player, nullptr)) pa_operation_unref(op);
+    }
+    else if (facility == PA_SUBSCRIPTION_EVENT_SINK || facility == PA_SUBSCRIPTION_EVENT_SERVER) refresh_sinks(c);
 }
 
 } // namespace
@@ -315,15 +423,19 @@ bool devices(std::vector<Device>& inputs, std::vector<Device>& outputs)
     return true;
 }
 
-bool open_desktop()
+bool open_desktop(const DesktopWish&)
 {
     std::lock_guard guard(outer);
     if (!connect()) return false;
     Lock lock;
     tapping = true;
+    chosen_output = sound::output_device();
+    refreshing = refresh_again = false;
+    refreshed_at = 0;
     pa_context_set_subscribe_callback(context, on_change, nullptr);
-    finish(pa_context_subscribe(context, PA_SUBSCRIPTION_MASK_SINK_INPUT, [](pa_context* c, int, void*) { wake(c, nullptr); }, nullptr));
-    if (auto op = pa_context_get_sink_input_info_list(context, on_player, nullptr)) pa_operation_unref(op);
+    auto mask = pa_subscription_mask_t(PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SERVER);
+    finish(pa_context_subscribe(context, mask, [](pa_context* c, int, void*) { wake(c, nullptr); }, nullptr));
+    refresh_sinks(context);
     return true;
 }
 
@@ -332,6 +444,16 @@ void read_desktop(float* pcm, int frames)
     std::fill(pcm, pcm + 2 * frames, 0.0f);
     Lock lock;
     if (!loop) return;
+    if (tapping) {
+        // PipeWire does not always say when a stream moved, so the sinks and players are looked at
+        // again twice a second as well as on every event.
+        std::string chosen = sound::output_device();
+        if (chosen != chosen_output) {
+            chosen_output = chosen;
+            refresh_sinks(context);
+        }
+        else if (now_ms() - refreshed_at >= 500) refresh_sinks(context);
+    }
     for (auto& [index, tap] : taps) {
         size_t n = std::min(tap.pcm.size(), size_t(frames) * 2);
         for (size_t i = 0; i < n; ++i) pcm[i] += tap.pcm[i];
@@ -347,6 +469,15 @@ void close_desktop()
     tapping = false;
     pa_context_set_subscribe_callback(context, nullptr, nullptr);
     while (!taps.empty()) untap(taps.begin()->first);
+    heard_sinks.clear();
+    sink_names.clear();
+    refreshing = refresh_again = false;
+}
+
+bool choose_test(std::string& why)
+{
+    why.clear();
+    return true;
 }
 
 } // namespace pulse

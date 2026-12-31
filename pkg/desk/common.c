@@ -7,6 +7,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -99,4 +100,21 @@ bool desk_fit(const uint8_t *from, uint32_t w, uint32_t h, int64_t pitch, bool b
     if (left >= right) return false;
     desk_shrink(from + (int64_t)top * pitch + left * 4, right - left, bottom - top, pitch, bgra, size, out);
     return true;
+}
+
+// `helpers/av/PROTOCOL.md` has the layout. Every value is read once and looked at before it is used.
+uint64_t desk_film_picture(const uint8_t *at, uint64_t size, uint8_t *out, uint64_t cap) {
+    if (!at || size < 64) return 0;
+    uint32_t magic, newest, dims[2];
+    uint64_t from;
+    memcpy(&magic, at, 4);
+    newest = __atomic_load_n((const uint32_t *)(at + 4), __ATOMIC_ACQUIRE);
+    if (magic != 0x46434256u || newest > 1) return 0;
+    memcpy(dims, at + 8 + (uint64_t)newest * 8, 8);
+    memcpy(&from, at + 24 + (uint64_t)newest * 8, 8);
+    if (dims[0] == 0 || dims[1] == 0 || dims[0] > 8192 || dims[1] > 8192) return 0;
+    const uint64_t all = (uint64_t)dims[0] * dims[1] * 4;
+    if (from > size || all > size - from) return 0;
+    if (out && cap >= all) memcpy(out, at + from, all);
+    return (uint64_t)dims[0] << 32 | dims[1];
 }

@@ -227,19 +227,22 @@ uint64_t desk_film_open(uint64_t slot, const uint8_t *name, uint64_t len) {
 /// The newest picture: its size as `w << 32 | h`, or 0. With room for it in `out`, also what is on it.
 uint64_t desk_film_frame(uint64_t slot, uint8_t *out, uint64_t cap) {
     if (slot >= FILMS || !film[slot].at) return 0;
-    const uint8_t *p = film[slot].at;
-    uint32_t       magic, newest, size[2];
-    uint64_t       from;
-    memcpy(&magic, p, 4);
-    newest = __atomic_load_n((const uint32_t *)(p + 4), __ATOMIC_ACQUIRE);
-    if (magic != 0x46434256u || newest > 1) return 0;
-    memcpy(size, p + 8 + newest * 8, 8);
-    memcpy(&from, p + 24 + newest * 8, 8);
-    const uint64_t all = (uint64_t)size[0] * size[1] * 4;
-    if (size[0] == 0 || size[1] == 0 || size[0] > 8192 || size[1] > 8192 || from > film[slot].size || all > film[slot].size - from) return 0;
-    if (out && cap >= all) memcpy(out, p + from, all);
-    return (uint64_t)size[0] << 32 | size[1];
+    return desk_film_picture(film[slot].at, (uint64_t)film[slot].size, out, cap);
 }
+
+// ---- the notification area ----
+// Nothing of the kind on Linux and macOS: the calls answer "not here".
+uint64_t desk_tray_start(const uint8_t *tip, uint64_t tip_len, const uint8_t *menu, uint64_t menu_len) {
+    (void)tip; (void)tip_len; (void)menu; (void)menu_len;
+    return 0;
+}
+uint64_t desk_tray_set(const uint8_t *tip, uint64_t tip_len, const uint8_t *menu, uint64_t menu_len) {
+    (void)tip; (void)tip_len; (void)menu; (void)menu_len;
+    return 0;
+}
+uint64_t desk_tray_take(void) { return 0; }
+uint64_t desk_tray_stop(void) { return 0; }
+uint64_t desk_one_start(void) { return 0; }
 
 // ---- where this program is ----
 

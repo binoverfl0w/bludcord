@@ -378,7 +378,7 @@ bool av1(const std::vector<const Packet*>& packets, Frame& f)
                 out.push_back(uint8_t((len & 127) | (len > 127 ? 128 : 0)));
                 len >>= 7;
             } while (len);
-            out.insert(out.end(), b.begin() + long(head), b.end());
+            out.insert(out.end(), b.begin() + ptrdiff_t(head), b.end());
         };
         write(f.data, u + 1 < units.size());
         write(f.other, true);
