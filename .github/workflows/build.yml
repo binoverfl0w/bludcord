@@ -248,9 +248,12 @@ jobs:
           MSYS2_ARG_CONV_EXCL: "/D"
         run: |
           iscc='/c/Program Files (x86)/Inno Setup 6/ISCC.exe'
-          [ -x "$iscc" ] || choco install innosetup --yes --no-progress
+          [ -x "$iscc" ] || choco install innosetup --version=6.7.1 --yes --no-progress
           "$iscc" /DVersion="$VERSION" tools/release/windows_setup.iss
           ls -l "dist/bludcord-$VERSION-setup.exe"
+          "$iscc" /DTry /DVersion="$VERSION" /DOut="$(cygpath -w "$RUNNER_TEMP")" tools/release/windows_setup.iss
+      - name: Install it, and remove it while it runs
+        run: python tools/release/windows_try_setup.py "$RUNNER_TEMP/bludcord-setup-test-$VERSION-setup.exe"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bludcord-windows

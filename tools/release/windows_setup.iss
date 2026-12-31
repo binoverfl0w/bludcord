@@ -78,3 +78,79 @@ begin
   if not Result then
     SuppressibleMsgBox('bludcord needs a processor with AVX2 (Intel from 2013, AMD from 2015).', mbError, MB_OK, IDOK);
 end;
+
+function FindWindowEx(Parent, After: HWND; ClassName: String; Title: Integer): HWND;
+  external 'FindWindowExW@user32.dll stdcall uninstallonly';
+function GetWindowThreadProcessId(Wnd: HWND; var Pid: DWORD): DWORD;
+  external 'GetWindowThreadProcessId@user32.dll stdcall uninstallonly';
+
+{ Asks the copy with this number to quit, as the menu of its icon beside the clock does. }
+procedure AskToQuit(Pid: DWORD);
+var
+  Wnd: HWND;
+  Owner: DWORD;
+begin
+  Wnd := FindWindowEx(0, 0, 'BludcordTrayWindow', 0);
+  while Wnd <> 0 do begin
+    Owner := 0;
+    GetWindowThreadProcessId(Wnd, Owner);
+    { WM_COMMAND with the number of Quit, TRAY_QUIT in pkg/desk/desk.blood }
+    if Owner = Pid then PostMessage(Wnd, $0111, 4, 0);
+    Wnd := FindWindowEx(0, Wnd, 'BludcordTrayWindow', 0);
+  end;
+end;
+
+{ How many programs of this folder run. Each is asked to quit, or made to when Force is set. A bludcord that lies
+  elsewhere is left alone. }
+function StillRunning(Ask, Force: Boolean): Integer;
+var
+  Locator, Service, Found, One: Variant;
+  I: Integer;
+  Path, Folder: String;
+begin
+  Result := 0;
+  Folder := AddBackslash(ExpandConstant('{app}'));
+  Locator := CreateOleObject('WbemScripting.SWbemLocator');
+  Service := Locator.ConnectServer('.', 'root\cimv2');
+  Found := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name LIKE ''bludcord%'' AND ExecutablePath IS NOT NULL');
+  for I := 0 to Found.Count - 1 do begin
+    One := Found.ItemIndex(I);
+    Path := One.ExecutablePath;
+    if CompareText(ExtractFilePath(Path), Folder) = 0 then begin
+      Result := Result + 1;
+      if Ask then AskToQuit(One.ProcessId);
+      if Force then One.Terminate(1);
+    end;
+  end;
+end;
+
+{ Windows does not remove a program that runs, so it is ended first: in order, or after five seconds by force. }
+procedure EndRunning;
+var
+  I: Integer;
+begin
+  if StillRunning(True, False) = 0 then exit;
+  for I := 1 to 20 do begin
+    Sleep(250);
+    if StillRunning(False, False) = 0 then exit;
+  end;
+  for I := 1 to 20 do begin
+    try
+      if StillRunning(False, True) = 0 then exit;
+    except
+      { It left between being found and being ended. }
+      Log(GetExceptionMessage);
+    end;
+    Sleep(250);
+  end;
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if Step <> usUninstall then exit;
+  try
+    EndRunning;
+  except
+    Log('Could not end bludcord: ' + GetExceptionMessage);
+  end;
+end;
