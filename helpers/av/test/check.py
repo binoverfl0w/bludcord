@@ -1191,6 +1191,29 @@ def choosing():
     finally:
         a.close(); b.close()
 
+def window_silent():
+    """Windows does not tell of every picture it captured. A share goes on all the same, and does not stand still for good."""
+    from window import TestWindow
+    win = TestWindow(animate=True)
+    try:
+        s = server(); s.groups["900"] = 899
+        a = person("1", env={"BLUDCORD_AV_TEST_WINDOW": str(win.hwnd), "BLUDCORD_AV_LOSE_ARRIVALS": "1"}); b = person("2")
+        join(a, s, room="900", kind="stream", own=True, id="mine", group="899")
+        a.do("screen", id="mine", on=True, source=f"w:{win.hwnd}", w=400, h=300, fps=30, sound=False)
+        a.wait(on="sharing", what="screen", id="mine", **{"is": True})
+        join(b, s, room="900", kind="stream", id="theirs", group="899")
+        b.wait(on="video", user="1"); b.do("look", id="theirs", user="1", on=True, w=400, h=300); b.wait(on="frame")
+        # What the capture gives, not how often the same picture is sent again: the bar has to go on moving.
+        looks, end = [], time.monotonic() + 4
+        while time.monotonic() < end:
+            looks.append(tuple(b.colour("call:theirs:1", x / 32 + 1 / 64, .5)[1] > 128 for x in range(32))); time.sleep(0.1)
+        moves = sum(x != y for x, y in zip(looks, looks[1:]))
+        print("window_silent: it moved", moves, "times in", len(looks), "looks", flush=True)
+        ok(moves > len(looks) // 3, "the picture stood still", moves, "of", len(looks))
+        a.close(); b.close()
+    finally:
+        win.close()
+
 def window_share():
     """A window of the test's own, shared into a call by source: the colours arrive, closing it ends sharing."""
     from window import TestWindow
@@ -1564,6 +1587,7 @@ def main():
                      "real_cameras": "needs Linux's desktop (V4L2 cameras and LD_PRELOAD)",
                      "asks": "needs Linux's desktop (the portal asks)"})
         tests["screen_refused"] = screen_refused_windows
+        tests["window_silent"] = window_silent
         tests["window_share"] = window_share
         tests["choosing"] = choosing
         tests["window_change"] = window_change
@@ -1593,7 +1617,7 @@ def main():
         if name in skip:
             print(f"skip {name} ({skip[name]})", flush=True)
             return
-        locked = WINDOWS and name in heavy
+        locked = WINDOWS and (name in heavy or name == "window_silent")
         if locked: heavy_room.acquire()
         try:
             with room:

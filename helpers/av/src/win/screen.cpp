@@ -188,6 +188,25 @@ struct State {
     bool stop = false, closed = false;
 };
 
+// Empties the pool and keeps the newest picture. All of them: two arrivals may be told as one, and what stays in the pool
+// fills it until Windows has no room for another picture and never tells of one again.
+void take_all(CapturePool* pool, State& state)
+{
+    for (int i = 0; i < 8; ++i) {
+        Com<CaptureFrame> frame, old;
+        if (FAILED(pool->TryGetNextFrame(frame.out())) || !frame) return;
+        {
+            std::lock_guard lock(state.m);
+            if (state.stop) old = std::move(frame);
+            else {
+                old = std::move(state.latest);
+                state.latest = std::move(frame);
+            }
+        }
+        close_object(old.get());
+    }
+}
+
 class FrameHandler final : public ABI::Windows::Foundation::ITypedEventHandler<
     ABI::Windows::Graphics::Capture::Direct3D11CaptureFramePool*, IInspectable*> {
   public:
@@ -229,16 +248,12 @@ class FrameHandler final : public ABI::Windows::Foundation::ITypedEventHandler<
             if (state_->stop || dead_.load()) return S_OK;
             ++state_->inside;
         }
-        Com<CaptureFrame> frame, old;
-        if (SUCCEEDED(sender->TryGetNextFrame(frame.out())) && frame) {
-            std::lock_guard lock(state_->m);
-            if (state_->stop) old = std::move(frame);
-            else {
-                old = std::move(state_->latest);
-                state_->latest = std::move(frame);
-            }
-        }
-        close_object(old.get());
+        // For tests: two arrivals of seven are lost, and each takes its time, as when Windows tells of several in one.
+        static const bool loses = getenv("BLUDCORD_AV_TEST") && getenv("BLUDCORD_AV_LOSE_ARRIVALS");
+        static std::atomic<int> count{0};
+        const bool lost = loses && count.fetch_add(1) % 7 >= 5;
+        if (loses) Sleep(5);
+        if (!lost) take_all(sender, *state_);
         {
             std::lock_guard lock(state_->m);
             --state_->inside;
@@ -723,6 +738,12 @@ void Core::run()
                     int64_t wait_ms = 50;
                     if (state_->latest) wait_ms = std::clamp<int64_t>((next - now + 999) / 1000, 1, 50);
                     state_->cv.wait_for(lock, std::chrono::milliseconds(wait_ms));
+                    // Nothing was told of for a while: perhaps nothing moves, perhaps a word was lost and the pool is full.
+                    if (!state_->stop && !state_->latest && now_us() - now > 40000) {
+                        lock.unlock();
+                        take_all(pool_.get(), *state_);
+                        lock.lock();
+                    }
                     stop = state_->stop;
                     closed = state_->closed;
                     if (!stop && !closed && state_->latest && now_us() >= next) frame = std::move(state_->latest);
