@@ -475,6 +475,25 @@ def main():
             except subprocess.TimeoutExpired:
                 check("off: closing ends the program", False, "still running")
 
+        # ---- a copy that runs without its icon: the second says so, and ends ----
+        rn = Run("mute", port)
+        runs.append(rn)
+        user, n = ctypes.create_unicode_buffer(128), wintypes.DWORD(128)
+        ctypes.WinDLL("advapi32").GetUserNameW(user, ctypes.byref(n))
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        held = kernel32.CreateMutexW(None, True, f"Local\\bludcord-test-{rn.tag}-{user.value}")
+        rn.launch()
+        box = until(lambda: next((x for x in windows_of(rn.p.pid) if x["class"] == "#32770" and x["title"] == "bludcord" and x["visible"]), None), 25)
+        check("no icon: a second start says that bludcord already runs", box is not None, (rn.p.poll(), windows_of(rn.p.pid)))
+        if box:
+            user32.PostMessageW(box["hwnd"], WM_CLOSE, 0, 0)
+            try:
+                check("no icon: and ends once that is read", rn.p.wait(timeout=5.0) == 0, rn.p.returncode)
+            except subprocess.TimeoutExpired:
+                check("no icon: and ends once that is read", False, "still running")
+        kernel32.CloseHandle(held)
+
         # ---- Windows shutting down ends it well and at once ----
         rs = Run("session", port)
         runs.append(rs)

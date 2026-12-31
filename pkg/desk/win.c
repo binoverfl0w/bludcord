@@ -716,6 +716,9 @@ uint64_t desk_one_start(void) {
         }
         Sleep(10);
     }
+    // One without its icon cannot be asked to show itself.
+    (void)MessageBoxW(NULL, L"bludcord is already running, but it does not answer. Look for its window, or end it in the Task Manager, "
+        L"then start it again.", L"bludcord", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
     return 0;
 }
 
