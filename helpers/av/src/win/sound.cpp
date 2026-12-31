@@ -60,7 +60,7 @@ struct AUDIOCLIENT_ACTIVATION_PARAMS {
 };
 constexpr wchar_t kProcessLoopback[] = L"VAD\\Process_Loopback";
 
-std::atomic<uint32_t> in_epoch{0}, out_epoch{0};
+std::atomic<uint32_t> in_epoch{0}, out_epoch{0}, came_epoch{0};
 
 // Counts default-device changes for the two roles we use. The callback touches only atomics, so it
 // can never throw, allocate or wait on a lock that a closing stream holds.
@@ -79,13 +79,17 @@ class Notify final : public IMMNotificationClient {
     }
     ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ULONG(InterlockedIncrement(&refs_)); }
     ULONG STDMETHODCALLTYPE Release() noexcept override { return ULONG(InterlockedDecrement(&refs_)); }
-    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) noexcept override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD state) noexcept override
+    {
+        if (state == DEVICE_STATE_ACTIVE) came_epoch.fetch_add(1, std::memory_order_relaxed);
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) noexcept override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) noexcept override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) noexcept override
     {
         if (flow == eCapture && role == eCommunications) in_epoch.fetch_add(1, std::memory_order_relaxed);
-        if (flow == eRender && role == eConsole) out_epoch.fetch_add(1, std::memory_order_relaxed);
+        if (flow == eRender && role == eCommunications) out_epoch.fetch_add(1, std::memory_order_relaxed);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) noexcept override { return S_OK; }
@@ -133,6 +137,8 @@ struct Stream {
     std::atomic<bool> failed{false};
     bool uses_default = false;
     uint32_t epoch = 0;
+    bool missed = false;  // the device chosen by name was not there; it is taken when one comes
+    uint32_t came = 0;
     std::thread thread;
 };
 
@@ -202,6 +208,22 @@ std::atomic<uint32_t>& epoch_of(EDataFlow flow)
     return flow == eCapture ? in_epoch : out_epoch;
 }
 
+// While somebody's "communications" stream is open, Windows turns down what every other program plays,
+// by 80 % unless told otherwise. A device that was asked for by that role makes such a stream; the same
+// device by its id does not.
+HRESULT system_own(IMMDeviceEnumerator* enumerator, EDataFlow flow, ERole role, Com<IMMDevice>& device)
+{
+    Com<IMMDevice> by_role;
+    HRESULT hr = enumerator->GetDefaultAudioEndpoint(flow, role, by_role.out());
+    if (FAILED(hr)) return hr;
+    LPWSTR id = nullptr;
+    hr = by_role->GetId(&id);
+    if (FAILED(hr)) return hr;
+    hr = enumerator->GetDevice(id, device.out());
+    CoTaskMemFree(id);
+    return hr;
+}
+
 // A named device that is gone gives the system's own; the test run gets nothing instead, so that it
 // can never fall back to real hardware.
 bool choose(IMMDeviceEnumerator* enumerator, EDataFlow flow, ERole role, const std::string& wanted,
@@ -214,7 +236,7 @@ bool choose(IMMDeviceEnumerator* enumerator, EDataFlow flow, ERole role, const s
         if (testing()) return false;
         uses_default = true;
         epoch = epoch_of(flow).load(std::memory_order_relaxed);
-        why = enumerator->GetDefaultAudioEndpoint(flow, role, device.out());
+        why = system_own(enumerator, flow, role, device);
         return SUCCEEDED(why);
     }
     Com<IMMDeviceCollection> all;
@@ -241,7 +263,7 @@ bool choose(IMMDeviceEnumerator* enumerator, EDataFlow flow, ERole role, const s
     if (testing()) return false;
     uses_default = true;
     epoch = epoch_of(flow).load(std::memory_order_relaxed);
-    why = enumerator->GetDefaultAudioEndpoint(flow, role, device.out());
+    why = system_own(enumerator, flow, role, device);
     return SUCCEEDED(why);
 }
 
@@ -258,8 +280,8 @@ std::string friendly_name(IMMDevice* device)
     return name;
 }
 
-// Communications category keeps the call's policy; raw turns off Windows' own echo and noise work,
-// which we do ourselves. False means this client did not accept raw.
+// Not the category for communications, which turns down all other programs (see system_own). Raw turns
+// off Windows' own echo and noise work, which we do ourselves. False means this client did not accept raw.
 bool set_mic_properties(IAudioClient* client, bool raw)
 {
     Com<IAudioClient2> client2;
@@ -267,7 +289,7 @@ bool set_mic_properties(IAudioClient* client, bool raw)
     AudioClientProperties props{};
     props.cbSize = sizeof(props);
     props.bIsOffload = FALSE;
-    props.eCategory = AudioCategory_Communications;
+    props.eCategory = AudioCategory_Other;
     props.Options = raw ? AUDCLNT_STREAMOPTIONS_RAW : AUDCLNT_STREAMOPTIONS_NONE;
     return SUCCEEDED(client2->SetClientProperties(&props));
 }
@@ -321,11 +343,13 @@ bool run_in(const std::shared_ptr<Stream>& s, const std::string& wanted)
     Registration registration(enumerator.get(), registered);
     Com<IMMDevice> device;
     HRESULT why = S_OK;
+    s->came = came_epoch.load(std::memory_order_relaxed);
     if (!choose(enumerator.get(), eCapture, eCommunications, wanted, device, s->uses_default, s->epoch, why)) {
         if (why == S_OK) say("microphone: no capture device");
         else log_mic_hr("microphone: no capture device", why);
         return false;
     }
+    s->missed = s->uses_default && !wanted.empty();
     Handle audio(CreateEventW(nullptr, FALSE, FALSE, nullptr));
     if (!audio) {
         say("microphone: could not create an event");
@@ -428,10 +452,8 @@ void in_thread(std::shared_ptr<Stream> s, std::string wanted)
     }
 }
 
-// Fills whatever space the endpoint buffer has, and reports latency as stream latency plus queued
-// frames. Runs before Start to preload the buffer, then on each event.
-// Our microphone is a communications stream, which lets Windows quiet other sessions. Our own
-// speakers' session opts out so call chimes and clips stay at their set level. Failure is harmless.
+// Another program's communications stream lets Windows turn down all others. Our speakers' session
+// opts out, so the call, its chimes and clips stay at their set level. Failure is harmless.
 void opt_out_of_ducking(IAudioClient* client)
 {
     Com<IAudioSessionControl> control;
@@ -441,6 +463,8 @@ void opt_out_of_ducking(IAudioClient* client)
     control2->SetDuckingPreference(TRUE);
 }
 
+// Fills whatever space the endpoint buffer has, and reports latency as stream latency plus queued
+// frames. Runs before Start to preload the buffer, then on each event.
 bool fill_out(IAudioClient* client, IAudioRenderClient* render, UINT32 buffer_frames)
 {
     UINT32 padding = 0;
@@ -480,10 +504,12 @@ bool run_out(const std::shared_ptr<Stream>& s, const std::string& wanted)
     Registration registration(enumerator.get(), registered);
     Com<IMMDevice> device;
     HRESULT why = S_OK;
-    if (!choose(enumerator.get(), eRender, eConsole, wanted, device, s->uses_default, s->epoch, why)) {
+    s->came = came_epoch.load(std::memory_order_relaxed);
+    if (!choose(enumerator.get(), eRender, eCommunications, wanted, device, s->uses_default, s->epoch, why)) {
         say("speakers: no playback device");
         return false;
     }
+    s->missed = s->uses_default && !wanted.empty();
     Handle audio(CreateEventW(nullptr, FALSE, FALSE, nullptr));
     if (!audio) {
         say("speakers: could not create an event");
@@ -1072,7 +1098,7 @@ std::vector<Endpoint> heard_endpoints(IMMDeviceEnumerator* en, const std::string
         if (find_endpoint(en, only, d)) add(std::move(d));
         return out;
     }
-    for (ERole role : {eConsole, eMultimedia}) {
+    for (ERole role : {eConsole, eMultimedia, eCommunications}) {
         Com<IMMDevice> d;
         if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, role, d.out()))) add(std::move(d));
     }
@@ -1386,7 +1412,7 @@ bool run_desktop(const std::shared_ptr<Desktop>& d)
             if (only && *only) named(only);
             return out;
         }
-        for (ERole role : {eConsole, eMultimedia}) {
+        for (ERole role : {eConsole, eMultimedia, eCommunications}) {
             Com<IMMDevice> d;
             if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, role, d.out()))) add(std::move(d));
         }
@@ -1776,6 +1802,7 @@ bool in_good()
     std::lock_guard guard(pulse_mutex);
     if (!in_stream || in_stream->failed.load()) return false;
     if (in_stream->uses_default && in_epoch.load(std::memory_order_relaxed) != in_stream->epoch) return false;
+    if (in_stream->missed && came_epoch.load(std::memory_order_relaxed) != in_stream->came) return false;
     return true;
 }
 
@@ -1784,6 +1811,7 @@ bool out_good()
     std::lock_guard guard(pulse_mutex);
     if (!out_stream || out_stream->failed.load()) return false;
     if (out_stream->uses_default && out_epoch.load(std::memory_order_relaxed) != out_stream->epoch) return false;
+    if (out_stream->missed && came_epoch.load(std::memory_order_relaxed) != out_stream->came) return false;
     return true;
 }
 
