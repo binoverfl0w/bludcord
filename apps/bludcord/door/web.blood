@@ -127,9 +127,8 @@ priv fn browser_words(browser: str, dir: str, offscreen: bool) -> Vec<str> {
     words
 }
 
-/// An empty profile for a browser, also after one that left or a run that ended badly.
-/// A new folder for the browser. Windows keeps a folder for as long as a browser that is leaving has a file of it open,
-/// so the next name is taken then.
+/// An empty profile for a browser, also after one that left or a run that ended badly. Windows keeps a folder for as
+/// long as a browser that is leaving has a file of it open, so the next name is taken then.
 fn fresh_profile(cache: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
     for n in 1..PROFILES + 1 {
         let dir = profile_at(cache, n)

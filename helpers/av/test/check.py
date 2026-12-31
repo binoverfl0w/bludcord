@@ -1505,6 +1505,7 @@ def without_the_test_doors():
     ok([e for e in said if e["on"] == "end" and e["why"]], "played from http", said); ok(not w.asked, w.asked)
     ok(not os.path.exists(home), "wrote where it must not")
     ok([e for e in said if e["on"] == "trouble" and e.get("text") == "Could not write the recording."], said)
+    ok([e for e in said if e["on"] == "call" and e["id"] == "near" and e["state"] == "up"], said)
     ok(not [e for e in said if e.get("id") == "far" and e.get("state") == "up"])
     ok(err == b"" and p.returncode == 0, err, p.returncode)
     if WINDOWS:
