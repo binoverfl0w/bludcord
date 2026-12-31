@@ -421,7 +421,8 @@ def call_moves():
     a.wait(on="call", state="again"); ok(a.wait(on="call", state="up")["secure"] is False)
     join(b, t); hears(a, 1000); hears(b, 440)
     end = time.monotonic() + 3 * SLOW
-    while s.rooms["500"].conns: ok(time.monotonic() < end, "still at the old place"); time.sleep(0.02)
+    # Windows drops a line that is written to as it closes, and what was last said on it: then the line is gone, without a goodbye
+    while any(c.writer for c in list(s.rooms["500"].conns.values())): ok(time.monotonic() < end, "still at the old place"); time.sleep(0.02)
     ok(not a.all(on="call", state="ended"))
     a.close(); b.close()
 
