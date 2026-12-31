@@ -420,7 +420,8 @@ def call_moves():
     a.do("call", id="c", kind="voice", endpoint=t.endpoint, server="500", channel="78", user="1", session="s1", token="tok-1", group="78", own=False)
     a.wait(on="call", state="again"); ok(a.wait(on="call", state="up")["secure"] is False)
     join(b, t); hears(a, 1000); hears(b, 440)
-    time.sleep(0.2); ok(not s.rooms["500"].conns, "still at the old place")
+    end = time.monotonic() + 3 * SLOW
+    while s.rooms["500"].conns: ok(time.monotonic() < end, "still at the old place"); time.sleep(0.02)
     ok(not a.all(on="call", state="ended"))
     a.close(); b.close()
 
