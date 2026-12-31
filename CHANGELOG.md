@@ -34,6 +34,8 @@ What people who use bludcord will notice, newest first.
   can be read in every look.
 - In winter, times in summer are right, and the other way round; before, they were an hour off. So are times of another season
   that you type, such as when an event starts. Dates in quotes and lists are those of your place.
+- A forum shows its posts at once: those Discord has already told of, or those that were there the last time. What each begins
+  with follows when Discord answers, and where Discord asks for a moment's patience, bludcord no longer waits longer than told.
 
 ## 0.3.2
 

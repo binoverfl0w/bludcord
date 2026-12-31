@@ -659,6 +659,8 @@ pub struct App {
     pub friend_name: str = ""
     pub posts: Vec<Post> = []
     pub posts_of: u64 = 0
+    /// The first posts of forums that were open before, to be there at once when one is opened again.
+    pub forums: Map<u64, Vec<Post>> = Map.new()
     pub reach: Reach = Reach {}
     /// What is written first in a thread that is still being made.
     pub opening: Option<(u64, str)> = .None
@@ -1250,7 +1252,7 @@ pub fn App.enter(mut a: App, channel: u64) {
     a.wish(.Save)
     a.wish(.FocusBox)
     a.wish(.Title("${if c.guild != 0 { "#" } else { "" }}${a.store.title(channel)} — bludcord"))
-    if c.kind is .Forum { a.posts.clear(); a.posts_of = channel; a.slides[Pane.Forum.ix()] = 0.0; a.reach = Reach {}; a.load_posts(); return }
+    if c.kind is .Forum { a.open_forum(channel); return }
     if a.store.unread(channel) { if a.store.reads.get_view(channel) is .Some(r) { a.mark = r.last } }
     let ready = if a.store.logs.get_view(channel) is .Some(l) { l.tail && l.msgs.len() > 0 } else { false }
     a.holds.insert(channel, Hold {})
@@ -1271,6 +1273,41 @@ pub fn App.take_draft(mut a: App) {
     let d = a.drafts.remove(a.open) ?? Draft {}
     a.edit = Edit.of(d.text)
     a.stands = d.stands.clone()
+}
+
+/// Shows a forum. What is known of its posts is there at once, from the last time or from what Discord tells of a server's
+/// open threads, and stands until Discord has listed them anew.
+priv fn App.open_forum(mut a: App, channel: u64) {
+    if a.posts_of != 0 && a.posts_of != channel && a.posts.len() > 0 && !a.store.bot {
+        if a.forums.len() >= 16 { a.forums.clear() }
+        a.forums.insert(a.posts_of, first_posts(a.posts))
+    }
+    let had = if a.store.bot { [] } else if a.posts_of == channel { first_posts(a.posts) } else { a.forums.remove(channel) ?? [] }
+    a.posts = [p.clone() for p in had if a.store.channels.contains(p.channel)]
+    a.posts_of = channel
+    a.slides[Pane.Forum.ix()] = 0.0
+    a.reach = Reach {}
+    a.known_posts()
+    a.load_posts()
+    // Only then does Discord tell of the server's threads.
+    if a.store.roll.guild != a.guild() { a.watch() }
+}
+
+/// Fills the open forum with the open threads that are known of it, as long as there is nothing else to show.
+pub fn App.known_posts(mut a: App) {
+    if a.posts.len() > 0 || a.store.bot || a.reach.done { return }
+    a.store.channels.for_each { id, c => if c.kind is .Thread && c.parent == a.posts_of && !c.archived { a.posts.push(Post { channel: id, who: c.owner }) } }
+    a.sort_posts(0)
+    a.posts = first_posts(a.posts)
+}
+
+/// As many posts as Discord lists at once: the open ones, and those put away if all the open ones are among them.
+fn first_posts(posts: Vec<Post>) -> Vec<Post> {
+    let open = [p.clone() for p in posts if !p.old]
+    if open.len() >= THREAD_PAGE { return [open[i].clone() for i in 0..THREAD_PAGE] }
+    let old = [p.clone() for p in posts if p.old]
+    for i in 0..std.num.min(old.len(), THREAD_PAGE) { open.push(old[i].clone()) }
+    open
 }
 
 /// Asks for the next of the open forum's posts, if there are more.
@@ -1298,8 +1335,9 @@ pub fn App.posts_came(mut a: App, channel: u64, from: u64, old: bool, threads: V
     a.reach.busy = false
     let _ = a.store.apply(.Threads { threads: [t.clone() for t in threads] }, a.now)
     let come = [t.id for t in threads]
-    a.posts.retain { p => !come.contains(p.channel) }
-    let had = a.posts.len()
+    // The first page takes the place of what was shown until now, but for a post so new that Discord does not list it yet.
+    a.posts.retain { p => !come.contains(p.channel) && (from != 0 || p.old != old || made_at(p.channel) > a.now - 60_000) }
+    let had = if from == 0 && !old { 0 } else { a.posts.len() }
     for t in threads {
         let first = ""
         let who = t.owner

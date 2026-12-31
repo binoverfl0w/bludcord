@@ -38,6 +38,7 @@ pub fn App.hear(mut a: App, move n: News) {
             let what = a.store.apply(e, a.now)
             a.notice(e)
             if e is .Members { .. } | .Seen { .. } | .MemberSet { .. } | .MemberGone { .. } | .Arrive(_) | .Crowd { .. } | .CrowdMoved { .. } | .InThread { .. } { a.roll_old = true }
+            if e is .Threads { .. } && a.is_forum() && a.reach.busy { a.known_posts() }
             // A post that someone just made.
             if e is .ChannelSet { channel: c, .. } { if a.posts_of != 0 && c.parent == a.posts_of && c.kind is .Thread && !c.archived && made_at(c.id) > a.now - 60_000 {
                 let known = false
@@ -153,6 +154,8 @@ pub fn App.sign_out(mut a: App, forget: bool) {
     a.emoji_heads.clear()
     a.emoji_locks.clear()
     a.posts.clear()
+    a.posts_of = 0
+    a.forums.clear()
     a.files.clear()
     a.gif = .None
     a.veils.clear()
