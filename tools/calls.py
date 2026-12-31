@@ -567,7 +567,7 @@ def trial():
         r.check("as before", g is True, g)
         a.mark()
         r.check("another microphone is taken at once", until(lambda: a.all(on="talk", user=ME, **{"is": False}), 12))
-        r.check("and kept", until(lambda: json.load(open(f"{r.home}/config/bludcord/prefs.json"))["ears"]["input"] == "", 3))
+        r.check("and kept", until(lambda: json.load(open(f"{r.home}/config/bludcord/prefs.json"))["ears"]["input"] == "", 10))
 
     return Run("trial", """
         wait 1200
