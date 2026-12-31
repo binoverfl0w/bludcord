@@ -6,6 +6,9 @@ const PATIENCE: u64 = 15_000_000_000
 const VAULT_PATIENCE: u64 = 20_000_000_000
 const PNG_MOST: u64 = 50_000_000
 
+/// What is said when only a part of a copied picture came.
+pub const CUT_OFF: str = "Only a part of the copied image came. Paste it once more"
+
 /// Something that can not be done here, and in words why.
 @derive(Eq, Show)
 pub enum Error { Cannot(str) }
@@ -65,14 +68,21 @@ pub layer Desk.Live: Desk needs { std.sys.Process, std.sys.Fs, Native, ui.deskto
     fn picture_held() -> Option<Vec<u8>> fails { Error } {
         if std.os.target() is .Linux {
             let able = false
+            let cut = false
             let ways: Vec<Vec<str>> = [["wl-paste", "--no-newline", "--type", "image/png"], ["xclip", "-selection", "clipboard", "-t", "image/png", "-o"]]
             for words in ways {
                 let cmd = command_of(words)
                 std.sys.timeout(mut cmd, 5_000_000_000)
-                let got: Vec<u8> = try { std.sys.run_bytes(cmd, PNG_MOST)?.stdout } catch { _ => { able = able || installed(words[0]); continue } }
-                able = true
-                if got.len() > 8 && got[1] == 'P' && got[2] == 'N' { return .Some(got) }
+                // Who has the picture may stop halfway; asked again it mostly comes whole.
+                for _ in 0..3 {
+                    let r = std.sys.run_bytes(cmd, PNG_MOST) catch { _ => { able = able || installed(words[0]); break } }
+                    able = true
+                    if r.stdout.len() <= 8 || r.stdout[1] != 'P' || r.stdout[2] != 'N' { break }
+                    if !r.truncated && whole_picture(r.stdout) { return .Some(r.stdout) }
+                    cut = true
+                }
             }
+            if cut { fail .Cannot(CUT_OFF) }
             if !able { fail .Cannot("Pasting an image under X11 needs xclip") }
             return .None
         }

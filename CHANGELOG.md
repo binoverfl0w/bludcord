@@ -39,6 +39,8 @@ What people who use bludcord will notice, newest first.
 - Posts in a forum that you have not opened yet stand on a ground with some of the look's accent.
 - On Wayland, Ctrl+V pastes a copied image without `wl-paste` being installed, and JPEG, WebP and GIF as well as PNG. Where
   nothing can be pasted, bludcord says so.
+- A pasted image is sent whole or not at all. When the program it was copied from stopped halfway, a broken file went out before,
+  which not every Discord could show. Now bludcord asks for it again, and says so if that does not help.
 - On Windows, Ctrl+V pastes files that were copied, and pictures from Print Screen and from programs that copy no PNG.
 - Message requests from people you do not know have a line of their own above the conversations, and do not notify. You read what
   they wrote and accept or decline; until then nothing can be written.
