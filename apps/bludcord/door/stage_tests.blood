@@ -1,0 +1,21 @@
+/// What the browser window of an activity is told, and what it says.
+namespace bludcord
+
+test "only the game is seen of Discord's page" {
+    let js = curtain(Site {}, 910, "Say \"hi\"")
+    assert js.contains("location.origin !== ${quoted(Site {}.web)}") && js.contains("const name = \"Say \\\"hi\\\"\"") && js.contains("910.discordsays.com") && !js.contains("token")
+    assert curtain(Site {}, 910, "").contains("const name = \"The activity\"")
+}
+
+test "the token is only told to Discord's own page" {
+    let site = Site {}
+    let js = way_in(site, "a\"b", room_page(site, 5, 7))
+    assert js.contains("location.origin !== ${quoted(site.web)}") && js.contains("JSON.stringify(\"a\\\"b\")") && js.contains("${site.web}/channels/5/7")
+    // What the browser says of the page.
+    let yes = doc_of("{\"id\":600000,\"sessionId\":\"S\",\"result\":{\"result\":{\"type\":\"string\",\"value\":\"in\"}}}")
+    let no = doc_of("{\"id\":600000,\"sessionId\":\"S\",\"result\":{\"result\":{\"type\":\"string\",\"value\":\"wait\"}}}")
+    assert stage_says(yes.root()) == "in" && stage_says(no.root()) == "wait" && stage_says(doc_of("{\"id\":7}").root()) == ""
+    assert room_page(site, 0, 7) == "${site.web}/channels/@me/7"
+    let gone = doc_of("{\"method\":\"Target.detachedFromTarget\",\"params\":{\"sessionId\":\"S\"}}")
+    assert stage_shut(gone.root(), "S") && !stage_shut(gone.root(), "T") && !stage_shut(gone.root(), "")
+}

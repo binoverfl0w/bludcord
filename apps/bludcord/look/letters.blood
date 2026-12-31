@@ -61,6 +61,7 @@ pub fn App.letters_now(a: App) -> Letters { if a.over is .Form && a.form.duty is
 
 /// The look things are drawn in, with the letters.
 pub fn App.look_no(a: App) -> u8 {
+    if a.theirs() { return as_drawn(a.prefs.look) }
     if !a.signed { return if a.own_letters { BLOODY } else { BLOODY | PLAIN | PLAIN_CODE } }
     let l = a.letters_now()
     let n = as_drawn(a.prefs.look)
@@ -75,6 +76,7 @@ pub fn App.look_no(a: App) -> u8 {
 /// The face that stands in for one of the usual ones in a look.
 pub fn face_in(n: u8, face: u8) -> u8 {
     let look = look_in(n)
+    if is_there(look) { return their_face(face) }
     if face == ui.FACE_MONO || face == ui.FACE_TABULAR_MONO { return if n & CODE != 0 { CHOSEN_CODE } else if n & PLAIN_CODE != 0 || look == OFFICE { face } else { 23 } }
     // Headings go with the words, but for the tall ones of Blood.
     if face == FACE_TALL { if n & HEADS != 0 { return CHOSEN_HEADS } else if look == BLOODY { return face } }
@@ -174,5 +176,5 @@ test "what is said can be larger, and the lines with it" {
     let a = App { prefs: Prefs { look: CLEAR } }
     assert a.hand() == CLEAR_BODY && a.larger() == 1.0 && a.row() == LINE && a.keel() == 41.0
     a.prefs.letters.size = 20
-    assert a.hand() == 20.0 && a.row() == 28.0 && a.scene().body == 20.0
+    assert a.hand() == 20.0 && a.row() == 28.0 && a.scene().z.body.size == 20.0
 }

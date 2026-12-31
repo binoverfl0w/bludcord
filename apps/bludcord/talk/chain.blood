@@ -341,7 +341,7 @@ pub fn App.chain_news(mut a: App, e: Event) {
     if !a.chain_on() { return }
     match e {
         .Said { message, .. } => a.chain_hear(message)
-        .Edited { message, has_text, .. } => if has_text && message.channel == a.open { a.chain_touch(message.id) { mut m => m.text = message.text.clone(); m.edited = true } }
+        .Edited { message, by } => if by.text && message.channel == a.open { a.chain_touch(message.id) { mut m => m.text = message.text.clone(); m.edited = true } }
         .Unsaid { .. } => a.chain.turn += 1
         _ => {}
     }
@@ -541,7 +541,7 @@ priv fn draw_knots(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, room: f32) {
             tap_in(mut v, "knot", id, 0.0, y, w, tall, ui.Style { bg: .Some(if id == to { s.fade(s.iris, 0.09) } else { ui.Color.clear() }), hover_bg: .Some(s.fade(if id == to { s.iris } else { s.text }, if id == to { 0.13 } else { 0.04 })) }, .Side(.Pick(id)), { move ev => knot_reply(a, id, move ev) }) { mut v =>
                 if id == to { plate(mut v, 0.0, 0.0, 3.0, tall, 0.0, s.mark()) }
                 draw_sheet(a, s, mut v, a.hit_sheets[i], id, a.hits[i].delivery is .Sending, Corner { x: a.w - w, y: 8.0 + HEAD + CHAIN_TOP + y - up, left: a.w - w, right: a.w, floor: 8.0 + HEAD + CHAIN_TOP + room })
-                if first && a.hits[i].is_talk() { face(mut v, a, s, "f", 0, a.hits[i].author, seat(0.0), avatar_top_of(a.hits[i], chain_top(a.hits, i).1), SEAT_W, AVATAR) }
+                if first && a.hits[i].is_talk() { let z = a.sizes(); face(mut v, a, s, "f", 0, a.hits[i].author, z.seat(0.0), z.avatar_top_of(a.hits[i], chain_top(a.hits, i).1), z.seat_w, AVATAR) }
             }
             if near { knob(mut v, s, "go", .Left, w - 40.0, y + 5.0, 26.0, false, "", .Act { id, act: .Jump { channel: a.open, message: id } }) }
         }
@@ -565,7 +565,7 @@ priv fn draw_side_field(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, y: f32) {
         let name = cut(mut v, if own { "yourself" } else if known == "unknown" { m.author.shown() } else { known }, 12.0, ui.FACE_SEMIBOLD, 130.0)
         tell_line(mut v, a, name, 32.0, 0.0, 150.0, ANSWER_H, Pen { size: 12.0, face: ui.FACE_SEMIBOLD, color: s.text })
         let x = 40.0 + width_of(mut v, name, 12.0, ui.FACE_SEMIBOLD)
-        let said = flat_text(a.store, a.guild(), m.text)
+        let said = flat_text(a.store, a.zone, a.guild(), m.text)
         let picked = a.chain.answer != 0 && !a.chain.kept
         let short = cut(mut v, said, 12.0, 0, fw - x - if picked { 72.0 } else { 42.0 })
         tell_line(mut v, a, short, x, 0.0, fw - x, ANSWER_H, Pen { size: 12.0, color: s.faint })

@@ -109,7 +109,7 @@ pub fn App.vein_end(a: App, l: Log) -> f32 {
     for r in a.rows { if r.ix == last && last > 0 {
         let m = l.msgs[last - 1].clone()
         let top = if a.laid.get_view(m.id) is .Some(k) { k.top.clone() } else { Top {} }
-        return std.num.min(r.y + avatar_top(m, top), a.log_h)
+        return std.num.min(r.y + a.sizes().avatar_top(m, top), a.log_h)
     } }
     a.log_h
 }
@@ -121,7 +121,7 @@ pub fn draw_vein(a: App, s: Skin, mut v: ui.View<Msg>, l: Log) {
     let end = a.vein_end(l)
     let long = end - top
     if long <= 0.0 { return }
-    let x = spine(a.cast) - 1.0
+    let x = a.sizes().spine(a.cast) - 1.0
     let turn = std.num.min(long, 200.0)
     plate(mut v, x, top, 2.0, long - turn, 0.0, s.vessel())
     put(mut v, "vein", 0, x, end - turn, 2.0, turn, ui.Style { gradient: .Some(ui.Gradient { from: s.vessel(), to: if a.at_bottom() { s.love } else { s.vessel() }, vertical: true }), blocks_input: false }) { mut _ => }
@@ -153,7 +153,7 @@ test "the line ends at the last one who hangs on it" {
     let a = App { log_h: 600.0, rows: [Seen { ix: 1, y: 100.0, h: 60.0 }, Seen { ix: 2, y: 160.0, h: 60.0 }, Seen { ix: 3, y: 220.0, h: 30.0 }] }
     for (id, first) in [(1u64, true), (2, true), (3, false)] { a.laid.insert(id, Laid { sheet: Sheet {}, rev: 0, epoch: 0, width: 0.0, top: Top { first } }) }
     // The third goes on from the second.
-    assert a.vein_end(l) == 160.0 + avatar_top(l.msgs[1], Top {})
+    assert a.vein_end(l) == 160.0 + a.sizes().avatar_top(l.msgs[1], Top {})
     // Only what goes on is in sight: nothing hangs below.
     a.rows = [Seen { ix: 3, y: 0.0, h: 30.0 }]
     assert a.vein_end(l) == 0.0

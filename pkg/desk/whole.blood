@@ -1,0 +1,42 @@
+/// Whether a copied picture came whole. A program that hands one over may stop halfway when it is kept
+/// waiting, as those made with Qt do after five seconds, and that looks as if it were done.
+namespace desk
+
+/// True as well for what is no picture that is known here. It looks for the end that each form has, not at
+/// what is in between.
+pub fn whole_picture(d: [u8]) -> bool {
+    let n = d.len()
+    if starts(d, [0x89, 'P', 'N', 'G']) {
+        // Eight bytes, then parts that each tell how long they are; the last is called so.
+        let at: u64 = 8
+        while at + 12 <= n {
+            let long = (d[at].to_u64() << 24) | (d[at + 1].to_u64() << 16) | (d[at + 2].to_u64() << 8) | d[at + 3].to_u64()
+            if at + 12 + long > n { return false }
+            if d[at + 4] == 'I' && d[at + 5] == 'E' && d[at + 6] == 'N' && d[at + 7] == 'D' { return true }
+            at += 12 + long
+        }
+        return false
+    }
+    if starts(d, [0xff, 0xd8, 0xff]) {
+        // Some cameras write a little more after the end.
+        let least = if n > 4096 { n - 4096 } else { 2 }
+        let at = n - 1
+        while at > least { if d[at - 1] == 0xff && d[at] == 0xd9 { return true }; at -= 1 }
+        return false
+    }
+    if starts(d, ['R', 'I', 'F', 'F']) {
+        return n >= 12 && 8 + (d[4].to_u64() | (d[5].to_u64() << 8) | (d[6].to_u64() << 16) | (d[7].to_u64() << 24)) <= n
+    }
+    if starts(d, ['G', 'I', 'F', '8']) {
+        let last = n - 1
+        while last > 13 && d[last] == 0 { last -= 1 }
+        return d[last] == 0x3b
+    }
+    n > 0
+}
+
+priv fn starts(d: [u8], with: Vec<u8>) -> bool {
+    if d.len() < with.len() { return false }
+    for i in 0..with.len() { if d[i] != with[i] { return false } }
+    true
+}

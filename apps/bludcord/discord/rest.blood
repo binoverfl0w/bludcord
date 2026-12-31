@@ -153,7 +153,7 @@ pub fn rest_worker(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, jar: 
 priv fn refused(r: Option<Reply>) -> bool { if r is .Some(.Failed { status, .. }) { status == 401 } else { false } }
 
 priv fn run_job(site: Site, pass: Pass, jar: std.sync.Shared<std.sync.Mutex<http.CookieJar>>, j: Job, gauge: std.sync.Shared<std.sync.Mutex<Gauge>>) -> Option<Reply> needs {
-    http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random,
+    http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, desk.Native,
 } {
     let token = pass.token.clone()
     let route = route_of(j.verb, j.path)
@@ -173,7 +173,12 @@ priv fn run_job(site: Site, pass: Pass, jar: std.sync.Shared<std.sync.Mutex<http
         if !is_bot(token) { keep_crumbs(jar, url, resp) }
         if resp.status == 429 { continue }
         // Discord is still sorting what is searched; it says for how long.
-        if resp.status == 202 && j.tag is .Find { .. } | .Threads { .. } | .Stock { .. } && turn < 4 { std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(std.num.max(wait_in(resp.header("retry-after")), 1_500_000_000), 5_000_000_000).to_i64() }); continue }
+        if resp.status == 202 && j.tag is .Find { .. } | .Threads { .. } | .Stock { .. } | .Index { .. } && turn < 4 {
+            let ns = sorting_wait(turn, std.num.max(wait_in(resp.header("retry-after")), told_wait(resp.body)))
+            desk.stamp("Discord is still sorting; asked again in ${ns / 1_000_000} ms")
+            std.sys.Clock.sleep(std.time.Duration { ns: ns.to_i64() })
+            continue
+        }
         if resp.status >= 500 && j.verb is .Get && turn < 3 { std.sys.Clock.sleep(std.time.millis(800)); continue }
         // Even an errand nobody is told about must say this one, so that the rest stop.
         if resp.status == 401 && code_of(resp) != NEEDS_CODE { return .Some(.Failed { tag: j.tag.clone(), status: 401, why: reason(resp) }) }
@@ -200,6 +205,16 @@ priv fn hold(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str) needs { 
 priv fn wait_in(text: Option<str>) -> u64 {
     let .Some(t) = text else { return 0 }
     let v = std.num.parse_f64(t) catch { _ => return 0 }
+    if v > 0.0 && v < 3600.0 { (v * 1_000_000_000.0).to_u64() } else { 0 }
+}
+
+/// How long to wait before asking again for what Discord is still sorting, `told` being its own wish. Mostly it is done at once.
+fn sorting_wait(turn: u64, told: u64) -> u64 { std.num.min(std.num.max(told, 400_000_000u64 << std.num.min(turn, 3)), 5_000_000_000) }
+
+/// How long an answer itself says to wait.
+fn told_wait(body: [u8]) -> u64 {
+    let doc = std.json.Doc.parse_bytes(body) catch { _ => return 0 }
+    let v = if jget(doc.root(), "retry_after") is .Some(n) { n.as_f64() ?? 0.0 } else { 0.0 }
     if v > 0.0 && v < 3600.0 { (v * 1_000_000_000.0).to_u64() } else { 0 }
 }
 

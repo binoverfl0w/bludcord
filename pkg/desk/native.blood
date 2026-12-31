@@ -36,6 +36,20 @@ pub shareable extern service Native {
     /// The newest picture: its size as `w << 32 | h`, or 0. With room for it in `out`, also what is on it.
     fn film_frame(slot: u64, mut out: [u8]) -> u64 = "desk_film_frame"
 
+    /// Reads a descriptor to its end and closes it: into `out`, or into a new file. How much that was; 0 when
+    /// it did not end within `ms` of silence or would not fit.
+    @target(os = "linux")
+    priv fn drain(fd: u64, mut out: [u8], ms: u64) -> u64 = "desk_drain"
+    @target(os = "linux")
+    priv fn drain_to(fd: u64, path: [u8], most: u64, ms: u64) -> u64 = "desk_drain_to"
+
+    /// Makes a PNG of a picture that was copied as a mere bitmap, and says how long that is; 0 when there is none.
+    /// `picture_take` hands it over. Both only for one thread at a time.
+    @target(os = "windows")
+    priv fn picture_make() -> u64 = "desk_picture_make"
+    @target(os = "windows")
+    priv fn picture_take(mut out: [u8]) -> u64 = "desk_picture_take"
+
     /// The icon beside the clock: its tip and its menu (one line each), the click since the last
     /// time, and the one copy of the program for this user.
     fn tray_start(tip: [u8], menu: [u8]) -> u64 = "desk_tray_start"

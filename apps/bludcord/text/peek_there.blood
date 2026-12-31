@@ -1,0 +1,34 @@
+/// A text that a bot sends along, as Discord shows it: how it begins, and below that what it is called.
+namespace bludcord
+
+/// Its foot, with the name and the size.
+const PEEK_FOOT: f32 = 59.0
+const PEEK_LINE: f32 = 16.0
+
+pub fn lay_text_there(mut out: Sheet, mut c: Widths, f: File, at: u64, left: f32, right: f32, y: f32) -> f32 needs { Meter } {
+    let hand = Hand { size: 14.0, face: ui.FACE_MONO }
+    let longest: f32 = 0.0
+    for l in f.peek.split("\n") { longest = std.num.max(longest, c.of(l, hand.size, hand.face)) }
+    let w = std.num.min(std.num.max(longest + 42.0, 302.0), right - left)
+    let t = Setter.new(left + 17.0, left + w - 25.0, y + 17.0, PEEK_LINE)
+    t.text(mut c, f.peek, hand)
+    t.close(0.0)
+    // It has room for six lines and a bit of the next.
+    let h = std.num.min(std.num.max(t.y - y + 9.0, 118.0), 126.0)
+    let low = y + h
+    out.plates.push(Plate { x: left, y, w, h: h + PEEK_FOOT, radius: 8.0, fill: .Card, edge: true })
+    out.plates.push(Plate { x: left + 1.0, y: y + 1.0, w: w - 2.0, h: 20.0, radius: 7.0, fill: .Hole })
+    out.plates.push(Plate { x: left + 1.0, y: y + 10.0, w: w - 2.0, h: h - 11.0, fill: .Hole })
+    out.plates.push(Plate { x: left, y: low - 1.0, w, h: 1.0, fill: .Line })
+    for one in t.sheet.words { if one.y + PEEK_LINE <= low { out.words.push(one.clone()) } }
+    out.words.push(Word { x: left + 13.0, y: low + 12.0, w: w - 110.0, h: 18.0, text: c.fit(f.name, 14.0, 0, w - 112.0), size: 14.0 })
+    out.words.push(Word { x: left + 13.0, y: low + 30.0, w: 120.0, h: 16.0, text: size_peeked(f.size), size: 12.0, ink: .Faint })
+    out.words.push(Word { x: left + w - 102.0, y: low + 20.0, w: 20.0, h: 18.0, text: "<>", size: 14.0, face: ui.FACE_MONO, ink: .Faint })
+    out.pics.push(Shown { x: left + w - 69.0, y: low + 20.0, w: 18.0, h: 18.0, what: .Icon(.Expand), ink: .Faint })
+    out.pics.push(Shown { x: left + w - 35.0, y: low + 20.0, w: 18.0, h: 18.0, what: .Icon(.Dots), ink: .Faint })
+    out.spots.push(Spot { x: left, y: low, w, h: PEEK_FOOT, act: .Fetch { n: at }, touch: .Plain, radius: 8.0, hint: "Download" })
+    low + PEEK_FOOT
+}
+
+/// Here Discord counts in whole kilobytes.
+priv fn size_peeked(bytes: u64) -> str { if bytes < 1_048_576 { "${std.num.max((bytes + 512) / 1024, 1)} KB" } else { size_there(bytes) } }

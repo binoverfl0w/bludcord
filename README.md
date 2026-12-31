@@ -61,6 +61,33 @@ which looks nothing like Chrome's. After the first “401” it stops asking and
 The token goes to the system's keyring. Without one it goes to
 `~/.config/bludcord/token`, which only you can read. `BLUDCORD_TOKEN` in the environment is used instead when it is set.
 
+## Seeing what a bot sends
+
+```
+bludcord --preview reply.json --shot reply.png
+```
+
+draws a bot's message or form into a picture as tall as it is, without Discord, an account or a window. Without `--shot` it opens in a
+window. `-` in place of the file reads the standard input. The file holds what the bot hands to Discord:
+
+- a message, such as `{"content": "Hi", "embeds": [..], "components": [..]}`
+- an answer to an interaction, `{"type": 4, "data": {..}}`; a form is one with type 9
+- a list of these, drawn one under the other. `{"used": "/roll sides:6"}` in it says which command the next one answers, and
+  `{"route": "PATCH /webhooks/1/abc/messages/@original", "body": {..}}` is a request as the bot made it, so that messages which are
+  changed or deleted are drawn as they are in the end
+
+Files named `attachment://` are looked for beside the file, or in `--files FOLDER`; pictures from the web are fetched. What is
+missing, or would be refused by Discord, is said on the standard error. That is not a full check of Discord's limits. With
+`--play FILE`, lines such as `pick Yes` click on what is called that before the picture is taken, and what Discord would tell the
+bot of it is printed as JSON. `--wide 380` is about a phone, and `--bot NAME` says who writes.
+
+It is drawn as Discord draws it in the dark: messages, embeds, buttons, menus and forms are where Discord has them, as big and
+in its colours, to a pixel or two when measured against [discord-ui-mcp](https://github.com/jamie5w/discord-ui-mcp), to which
+thanks are due. Discord's letters are not free to pass on, so others of the same width stand in for them; emoji are those of
+your system, what is hidden is under a plain lid where Discord blurs it, and polls look as bludcord has them. `--look light` is
+Discord's light look, and `--look bludcord` is how it looks to people who use bludcord. bludcord is not affiliated with
+Discord.
+
 ## Newer versions
 
 Once a day bludcord asks GitHub (`api.github.com`) which release is the last, and says so when it is newer than the one you
@@ -100,7 +127,8 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
 - GIFs play by themselves while they are in sight; a picture is copied, saved or opened from the menu of its message
   or, once it is large, with a right click
 - videos, sounds and voice messages play in the window
-- bots: slash commands with suggestions, commands on people and messages, buttons, lists and forms
+- bots: slash commands with suggestions for each option, commands on people and messages, buttons, lists, menus and forms;
+  activities such as games open in a window of their own that shows nothing else, signed in already
 - making, joining and leaving servers, invitations; running one: channels, roles and rights, members, kicking, banning
   and timeouts, emoji, stickers, events, the server's settings, the audit log
 - your profile, status and name per server; notification levels and mutes
@@ -120,14 +148,12 @@ both is worked out in `coat.blood` and lit in `liquid.blood`. **Calm** in the se
   be sent to a friend as a line of text. The letters are its own or any font on your computer, as large as you like to read them
 - it starts with the page you left, before Discord has answered
 
-What it does not do: Nitro, the shop, quests and boosts, activities (games inside calls), webhooks and AutoMod,
-on Linux sharing a screen that the compositor offers only as GPU memory (dmabuf), more than one camera or
+What it does not do: Nitro, the shop, quests and boosts, activities inside its own window, webhooks and AutoMod,
+on Linux sharing a screen that the desktop hands out only as GPU memory, more than one camera or
 screen at a time from you, changing password, e-mail or
 two-factor sign-in, and anything Discord wants a captcha for.
 
-Calls were tried against voice servers made for the tests, which speak Discord's protocol as it is documented, **not yet
-against Discord's own** on Linux. On Windows they have been used with Discord's own servers, on one computer with
-Windows 11. If one does not come about,
+Calls have been used with Discord's own servers on Linux, and on one computer with Windows 11. If one does not come about,
 `BLUDCORD_AV_LOG=1 bludcord` says why in the terminal.
 
 Good to know: looking for GIFs loads their previews from the services Discord uses (Tenor, Klipy), which see your
@@ -170,8 +196,8 @@ On a Mac it is Cmd instead of Ctrl.
 
 It takes Blood 0.0.28 (any `blood` that is installed offers to get it) and `clang` 19 or newer (`BLOOD_CC=clang-20`
 where it has a number); on Linux also the headers of Wayland, xkbcommon, xcb, FreeType, HarfBuzz and fontconfig. At run
-time a browser signs you in. On Linux `zenity` chooses files, `wl-paste` pastes pictures and `wl-copy` (`xclip` under
-X11) copies them, `notify-send` notifies.
+time a browser signs you in. On Linux `zenity` chooses files, `wl-copy` copies pictures (under X11 `xclip` does, and
+pastes them as well), `notify-send` notifies.
 
 On Linux, `bludcord-av` needs a C++20 compiler and the headers of opus, libpulse, PipeWire, FFmpeg, libsodium, OpenSSL,
 libcurl (with WebSockets), libsystemd, webrtc-audio-processing and rnnoise. `build.sh` fetches Discord's own
@@ -239,6 +265,9 @@ made to keep letters apart that are easily mixed up (SIL Open Font License, `OFL
 `assets/fonts/teams/` is for the Teams look only and is used there either way: Selawik, which Microsoft made to take the same
 room as Segoe UI (SIL Open Font License, `OFL.txt` there), a slanted cut of it under a name of its own, and
 signs from Fluent UI System Icons (MIT, `LICENSE-signs`). bludcord is not affiliated with Microsoft.
+
+`assets/fonts/discord/` is for `--preview` only: Noto Sans SemiCondensed and Noto Sans Mono (SIL Open Font License, `OFL.txt` there),
+cut down to fewer letters and with their line moved to where Discord's sits.
 
 ## Starting
 

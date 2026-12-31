@@ -1,0 +1,47 @@
+/// Reading what a bot sends.
+namespace bludcord
+
+const THEN: i64 = 1_760_000_000_000
+
+test "an answer to a command is a message of the bot" {
+    let p = read_preview("{\"type\":4,\"data\":{\"content\":\"Hi <@500>, <@!7>, <@&8> in <#9>\",\"flags\":64,\"embeds\":[{\"title\":\"A\"}]}}", "Ledger", THEN)
+    assert p.wrong == "" && p.messages.len() == 1 && p.doubts.len() == 0
+    assert p.messages[0].author.name == "Ledger" && p.messages[0].author.bot && p.messages[0].flags == FLAG_ONLY_ME && p.messages[0].embeds[0].kind == "rich"
+    // Whoever is named exists.
+    assert [u.shown() for u in p.people] == ["Ada", "Ledger", "user7"] && p.roles[0].name == "role8" && p.rooms[0].name == "channel9"
+}
+
+test "a click changes the message, and what it does not name stays" {
+    let p = read_preview("[{\"used\":\"/give\"},{\"content\":\"Sure?\",\"embeds\":[{\"title\":\"A\"}],\"components\":[{\"type\":1,\"components\":[{\"type\":2,\"label\":\"Yes\",\"custom_id\":\"y\"}]}]},{\"type\":7,\"data\":{\"content\":\"Done\",\"components\":[]}}]", "", THEN)
+    assert p.messages.len() == 1 && p.messages[0].text == "Done" && p.messages[0].parts.len() == 0 && p.messages[0].embeds.len() == 1
+    assert p.messages[0].command == "/give" && p.messages[0].asker == "Ada"
+}
+
+test "requests are followed to what is there in the end" {
+    let p = read_preview("[{\"route\":\"POST /interactions/1/a/callback\",\"body\":\"{\\\"type\\\":5}\"},{\"route\":\"GET /channels/1/messages\",\"body\":\"\"},{\"route\":\"PATCH /webhooks/1/a/messages/@original\",\"body\":{\"content\":\"Ready\"}},{\"route\":\"POST /webhooks/1/a\",\"body\":{\"content\":\"One more\"}},{\"route\":\"POST /channels/5/messages\",\"body\":{\"content\":\"Oops\"}},{\"route\":\"DELETE /channels/5/messages/7\"}]", "", THEN)
+    assert [m.text.clone() for m in p.messages] == ["Ready", "One more"] && (p.messages[0].flags & FLAG_THINKING) == 0
+}
+
+test "what Discord would refuse is said" {
+    let v2 = "{\"components\":[{\"type\":10,\"content\":\"Hi\"}]}"
+    assert read_preview(v2, "", THEN).doubts[0].contains("32768")
+    // What discord.blood says of a message leaves the flags out.
+    assert read_preview("{\"components\":[{\"type\":10,\"content\":\"Hi\"}],\"files\":[],\"ephemeral\":true}", "", THEN).doubts.len() == 0
+    assert read_preview("{\"content\":\"x\",\"flags\":32768,\"components\":[{\"type\":10,\"content\":\"Hi\"}]}", "", THEN).doubts.len() == 1
+    assert read_preview("{\"content\":\"\"}", "", THEN).doubts[0].contains("empty")
+    assert read_preview("{\"flags\":32768,\"components\":[{\"type\":99}]}", "", THEN).doubts[0].contains("99")
+    assert read_preview("nope", "", THEN).wrong != "" && read_preview("[]", "", THEN).wrong != "" && read_preview("{\"type\":6}", "", THEN).wrong != ""
+}
+
+test "a form is a form, sent as an answer or by itself" {
+    let form = "{\"title\":\"Feedback\",\"custom_id\":\"f\",\"components\":[{\"type\":18,\"label\":\"Why?\",\"component\":{\"type\":4,\"custom_id\":\"w\",\"style\":1}}]}"
+    for text in [form, "{\"type\":9,\"data\":$form}"] {
+        let p = read_preview(text, "", THEN)
+        assert p.messages.len() == 0 && p.form is .Some(m) && m.title == "Feedback" && m.fields[0].label == "Why?"
+    }
+}
+
+test "a picture is measured" {
+    let png = image.png_encode(image.Image { w: 2, h: 1, pixels: [1, 2, 3, 255, 4, 5, 6, 255] })?
+    assert measured(png) == (2, 1) && measured(std.bytes.of_str("not a picture at all")) == (0, 0)
+}

@@ -1,21 +1,9 @@
 /// Signing in on Discord's own page, in a browser window that this program opens for it. The
 /// person signs in there, captcha and all; the page then asks Discord for things with the
 /// account's token, and that is what is taken from it. Password and codes are never looked at.
-///
-/// The browser is spoken to through a pipe that only it and this program hold, not a port that
-/// others on this computer could reach. It runs as a private window with a profile of its own,
-/// which is thrown away afterwards and never signs in or syncs.
 namespace bludcord
 
 const PATIENCE: u64 = 900_000_000_000
-
-/// Soon after its first start with a new profile the browser takes up new certificate lists, and drops
-/// what it is loading at that moment. Without one of its scripts Discord's page stays white, so it is
-/// loaded again: once nothing more has failed for a while, and only this early, so that nothing
-/// typed is lost.
-const SETTLED: u64 = 700_000_000
-const EARLY: u64 = 20_000_000_000
-const RELOADS: u64 = 4
 
 /// The number of the question for what an answer said.
 const WHAT_IT_SAID: u64 = 500_000
@@ -33,14 +21,8 @@ const PHONE_REFUSED: str = "Discord takes no code now. Use e-mail and password i
 /// How long a browser may take to answer on the pipe before it is taken as unable to be steered.
 const STARTUP_PATIENCE: u64 = 60_000_000_000
 
-/// How many folders are tried for the browser.
-const PROFILES: u64 = 9
-
 /// A browser that is gone within so many milliseconds is started once more.
 const QUICK: u64 = 15_000
-
-/// A profile that forbids signing in and sync before the browser reads it for the first time.
-const PROFILE_JSON: str = "{\"signin\":{\"allowed\":false,\"allowed_on_next_startup\":false,\"allowed_on_device\":false,\"with_credential_provider\":false},\"sync\":{\"requested\":false,\"has_setup_completed\":false,\"keep_everything_synced\":false},\"account_info\":[],\"credentials_enable_service\":false,\"credentials_enable_autosignin\":false,\"autofill\":{\"enabled\":false,\"profile_enabled\":false,\"credit_card_enabled\":false},\"profile\":{\"exit_type\":\"Normal\",\"exited_cleanly\":true},\"browser\":{\"has_seen_welcome_page\":true,\"check_default_browser\":false}}\n"
 
 /// Adds a line to `log`. A password or a token is never put there.
 priv fn note_down(log: str, line: str) needs { std.sys.Fs } {
@@ -48,21 +30,6 @@ priv fn note_down(log: str, line: str) needs { std.sys.Fs } {
     let next = if old == "" || old.ends_with("\n") { "$old$line\n" } else { "$old\n$line\n" }
     std.sys.Fs.write_atomic(log, std.bytes.of_str(next)) catch { _ => {} }
 }
-
-/// Settings of the browser's profile that keep it from signing in with the Windows account,
-/// from syncing anything, and from asking to be the default browser.
-priv fn quiet_profile(dir: str) -> bool needs { std.sys.Fs } {
-    try {
-        std.sys.Fs.create_dir_mode("$dir/Default", 0o700)?
-        std.sys.Fs.write_atomic("$dir/Default/Preferences", std.bytes.of_str(PROFILE_JSON))?
-        std.sys.Fs.write_atomic("$dir/initial_preferences", std.bytes.of_str(PROFILE_JSON))?
-        std.sys.Fs.write_atomic("$dir/First Run", std.bytes.of_str(""))?
-        true
-    } catch { _ => false }
-}
-
-/// Whether the page has only just come, so that loading it again loses nothing. It has not come yet while `came_at` is 0.
-fn early(came_at: u64, now: u64) -> bool { came_at == 0 || now < came_at + EARLY }
 
 /// Whether Discord's sign-in page itself has arrived, and not a page within it such as a captcha's.
 pub fn page_came(n: std.json.DocNode, web: str) -> bool {
@@ -97,67 +64,6 @@ pub fn no_browser_message(default_browser: str) -> str {
     }
 }
 
-/// The words a browser is started with: its own throwaway private profile that never signs in or
-/// syncs, a window with an address bar, and the pipe that steers it.
-priv fn browser_words(browser: str, dir: str, offscreen: bool) -> Vec<str> {
-    let low = std.text.ascii_lower_str(browser)
-    let edge = low.contains("msedge") || low.contains("microsoft-edge")
-    let words: Vec<str> = [
-        browser.clone(), "--remote-debugging-pipe", "--user-data-dir=$dir",
-        if edge { "--inprivate" } else { "--incognito" },
-        "--no-first-run", "--no-default-browser-check",
-        // Private is not enough for Edge, which otherwise signs itself in with the Windows account.
-        "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
-        "--disable-default-apps", "--disable-background-mode", "--disable-client-side-phishing-detection",
-        "--disable-features=msImplicitSignin,msEdgeSignin,msEdgeSync,msEdgeImplicitSignin,msEdgeAccountConsistency,msEdgeIdentity",
-        "--password-store=basic", "--window-size=920,760",
-        // Started by a program with the administrator's rights, Chrome and Edge would start themselves anew without them,
-        // out of reach of this program, and leave.
-        "--do-not-de-elevate",
-    ]
-    if offscreen { words.push("--window-position=-32000,-32000") }
-    // A blank page first: Discord's page is opened only after the network is watched, so that
-    // nothing it does before then can be missed.
-    if std.os.target() is .Windows {
-        // An ordinary window with an address bar, so that a person can see it is Discord's page.
-        words.push("about:blank")
-    } else {
-        words.push("--app=about:blank")
-    }
-    words
-}
-
-/// An empty profile for a browser, also after one that left or a run that ended badly. Windows keeps a folder for as
-/// long as a browser that is leaving has a file of it open, so the next name is taken then.
-fn fresh_profile(cache: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
-    for n in 1..PROFILES + 1 {
-        let dir = profile_at(cache, n)
-        let _ = clear_profile(dir, if n == 1 { 30 } else { 1 })
-        let made = try { std.sys.Fs.create_dir_mode(dir.clone(), 0o700)?; true } catch { _ => false }
-        if made && quiet_profile(dir) { return .Some(dir) }
-    }
-    .None
-}
-
-priv fn profile_at(cache: str, n: u64) -> str { if n == 1 { "$cache/sign-in" } else { "$cache/sign-in-$n" } }
-
-/// Removes every folder a browser was given. Says whether none is left.
-fn clear_profiles(cache: str, tries: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    let clean = true
-    for n in 1..PROFILES + 1 { if !clear_profile(profile_at(cache, n), tries) { clean = false } }
-    clean
-}
-
-/// A browser's last helpers may still be writing after it is gone.
-priv fn clear_profile(dir: str, tries: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    for _ in 0..tries {
-        let gone = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => !(std.sys.Fs.exists(dir) catch { _ => false }) }
-        if gone { return true }
-        std.sys.Clock.sleep(std.time.millis(100))
-    }
-    false
-}
-
 /// Tries one browser after the other until one shows a page. A browser may leave at once although nothing is wrong with
 /// it: with an update waiting it changes itself for the new one and starts anew, out of reach of this program. The second
 /// time it stays.
@@ -175,18 +81,16 @@ priv fn browse(cache: str, site: Site, home: Home, knocks: std.sync.Channel<Knoc
                 note_down(log, "The browser profile could not be prepared, so no browser was started.")
                 return .Failed("The browser window could not be prepared. Use the QR code or paste a token instead.")
             }
-            let born = std.sys.Clock.now()
-            let .Some(there) = desk.Child.start(browser_words(browser, dir, home.offscreen), .Pipes) else { missing.push(name.clone()); break }
+            let .Some(b) = open_browser(browser, dir, home.offscreen, "920,760") else { missing.push(name.clone()); break }
+            let there = move b
             if turn == 0 {
                 let note = desk.browser_note(home.default_browser, browser)
                 if note != "" { tell(news, .Door(.Said(note))) }
             }
             let seen = false
-            let end = watch_page(there, site, home, log, knocks, news, mut token, mut seen)
-            let took = (std.sys.Clock.now() - born) / 1_000_000
-            // Asked to close, it leaves in order; otherwise it is made to.
-            let _ = order(there, "{\"id\":1000000,\"method\":\"Browser.close\"}")
-            let _ = there.end(3000)
+            let end = watch_page(mut there, site, home, log, knocks, news, mut token, mut seen)
+            let took = (std.sys.Clock.now() - there.born) / 1_000_000
+            there.end()
             if token != "" { tell(news, .Door(.Token(token))); return .Done }
             if seen || end is .Left { return end }
             note_down(log, "$name showed no page and was given up after $took ms.")
@@ -211,25 +115,14 @@ priv fn browse(cache: str, site: Site, home: Home, knocks: std.sync.Channel<Knoc
 /// What a person is told when every browser left without showing a page.
 pub fn no_page_message(tried: Vec<str>) -> str { "Discord's page could not be shown. Tried: ${std.text.join(tried, ", ")}. Use the QR code or a token instead." }
 
-/// A message to the browser. False when it is gone.
-priv fn order(c: desk.Child, text: str) -> bool needs { desk.Native } { c.say(std.bytes.of_str("$text\0")) }
-
 /// Writes to `log` how Discord answered each step, never what was sent or a token: when signing in
 /// does not work, only that says why.
-priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.sync.Channel<Knock>, news: std.sync.Channel<News>, mut token: str, mut seen: bool) -> Visit needs {
+priv fn watch_page(mut b: Browser, site: Site, home: Home, log: str, knocks: std.sync.Channel<Knock>, news: std.sync.Channel<News>, mut token: str, mut seen: bool) -> Visit needs {
     std.sys.Clock, std.sys.Fs, desk.Native,
 } {
-    if !order(c, "{\"id\":1,\"method\":\"Target.setAutoAttach\",\"params\":{\"autoAttach\":true,\"waitForDebuggerOnStart\":false,\"flatten\":true}}") {
-        return .Failed("The browser did not answer. Use the QR code or a token instead.")
-    }
-    let born = std.sys.Clock.now()
-    let count: u64 = 1
-    let page = ""
+    if !b.attach() { return .Failed("The browser did not answer. Use the QR code or a token instead.") }
     // The question for the network, until it is answered.
     let asked: u64 = 0
-    let lost: Option<u64> = .None
-    let reloads: u64 = 0
-    let came_at: u64 = 0
     let guise: Option<Guise> = .None
     let notes = try { std.sys.Fs.read_text(log)? } catch { _ => "" }
     let refused = ""
@@ -237,8 +130,6 @@ priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.
     let by_phone = false
     let codes: u64 = 0
     let captchas: u64 = 0
-    let rest: Vec<u8> = []
-    let room: Vec<u8> = Vec.filled(65_536, 0)
     let done = false
     let done_at: u64 = 0
     loop {
@@ -247,63 +138,48 @@ priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.
             if now >= done_at { return .Done }
         } else {
             if wants_out(knocks) { return .Left }
-            if !seen && now > born + STARTUP_PATIENCE {
+            if !seen && now > b.born + STARTUP_PATIENCE {
                 note_down(log, "The browser did not answer on its control pipe within ${STARTUP_PATIENCE / 1_000_000_000} seconds. Edge and Chrome refuse remote debugging when they cannot find the local app data folder.")
                 return .Failed("The browser did not answer. Use the QR code or a token instead.")
             }
-            if now > born + PATIENCE {
+            if now > b.born + PATIENCE {
                 note_down(log, "Nobody signed in for a quarter of an hour, so the window was closed.")
                 return .Failed("Nobody signed in for 15 minutes, so the window was closed. Use the QR code or a token instead.")
             }
-            if lost is .Some(at) && now > at + SETTLED {
-                came_at = 0
-                lost = .None
-                reloads += 1
-                count += 1
-                if !order(c, "{\"id\":$count,\"sessionId\":${quoted(page)},\"method\":\"Page.reload\"}") {
-                    note_down(log, "The browser window was lost while Discord's page was being loaded again.")
-                    return .Failed("The browser window was lost. Use the QR code or a token instead.")
-                }
+            if !b.mend() {
+                note_down(log, "The browser window was lost while Discord's page was being loaded again.")
+                return .Failed("The browser window was lost. Use the QR code or a token instead.")
             }
         }
-        let heard = c.hear(mut room, .Some(200))
-        if heard is .Quiet { continue }
-        let .Some(n) = heard else {
+        let .Some(all) = b.hear() else {
             if done { return .Done }
             if !seen { return .Failed("The browser could not show Discord's page. Use the QR code or a token instead.") }
             note_down(log, "The browser window was closed before anyone signed in.")
             return .Failed("The browser window was closed before anyone signed in. Use the QR code or a token instead.")
         }
-        for i in 0..n {
-            let b = room[i]
-            if b != 0 { rest.push(b); continue }
-            let whole = std.mem.replace(mut rest, [])
-            let doc = std.json.Doc.parse(std.text.from_utf8_lossy(whole)) catch { _ => continue }
+        for one in all {
+            let doc = std.json.Doc.parse(one) catch { _ => continue }
             // The page is opened once the browser says that it watches: asked for both at once it may open the page
             // first, and a script that fails then is never told of.
             if asked != 0 && !done && jnum(doc.root(), "id") == asked {
                 asked = 0
-                count += 1
-                if !order(c, "{\"id\":$count,\"sessionId\":${quoted(page)},\"method\":\"Page.navigate\",\"params\":{\"url\":${quoted("${site.web}/login")}}}") {
+                if !b.ask("Page.navigate", "\"url\":${quoted("${site.web}/login")}") {
                     note_down(log, "The browser did not take the address of Discord's sign-in page.")
                     return .Failed("The browser window could not open Discord's page. Use the QR code or a token instead.")
                 }
             }
             // How Discord's page describes the browser, for bludcord to look the same afterwards.
             if page_guise(doc.root(), site.api) is .Some(g) { guise = .Some(g) }
-            if page_came(doc.root(), site.web) { came_at = now }
+            if page_came(doc.root(), site.web) { b.came_at = now }
             match page_news(doc.root(), site.api) {
                 .Page(session) => if !done {
                     seen = true
-                    page = session.clone()
-                    count += 1
-                    // What the page submits holds the password, so the browser is told to keep it to itself.
-                    // 0 would mean no limit.
-                    if !order(c, "{\"id\":$count,\"sessionId\":${quoted(session)},\"method\":\"Network.enable\",\"params\":{\"maxPostDataSize\":1}}") {
+                    b.page = session.clone()
+                    if !b.watch() {
                         note_down(log, "The browser did not take the command to watch its network traffic.")
                         return .Failed("The browser did not answer. Use the QR code or a token instead.")
                     }
-                    asked = count
+                    asked = b.count
                 }
                 .Token(t) => if !done {
                     if guise is .Some(g) { save_guise(home, g) }
@@ -311,18 +187,16 @@ priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.
                     done = true
                     done_at = now + TOKEN_SETTLE
                 }
-                .Lost => if !done {
-                    if reloads < RELOADS && early(came_at, now) { lost = .Some(now) }
-                }
+                .Lost => if !done { b.missed() }
                 .Answer { id, path, status } => {
-                    notes = "$notes${(std.sys.Clock.now() - born) / 1_000_000_000} s  $path  $status\n"
+                    notes = "$notes${(std.sys.Clock.now() - b.born) / 1_000_000_000} s  $path  $status\n"
                     std.sys.Fs.write_atomic(log, std.bytes.of_str(notes)) catch { _ => {} }
                     // Only a refusal is read: anything else may hold the token.
                     if status >= 400 { refused = id.clone(); by_phone = path.contains("/remote-auth/") }
                 }
                 .Whole(id) => if id == refused {
                     refused = ""
-                    if !order(c, "{\"id\":$WHAT_IT_SAID,\"sessionId\":${quoted(page)},\"method\":\"Network.getResponseBody\",\"params\":{\"requestId\":${quoted(id)}}}") {
+                    if !b.ask("Network.getResponseBody", "\"requestId\":${quoted(id)}", WHAT_IT_SAID) {
                         note_down(log, "The browser did not answer when asked what Discord refused.")
                         return .Failed("The browser did not answer. Use the QR code or a token instead.")
                     }
@@ -335,9 +209,8 @@ priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.
                     let dropped = by_phone && !text.contains("captcha_key")
                     if dropped && codes < NEW_CODES {
                         codes += 1
-                        count += 1
                         // When the window is gone, the next look at it says so.
-                        let _ = order(c, "{\"id\":$count,\"sessionId\":${quoted(page)},\"method\":\"Page.reload\"}")
+                        let _ = b.ask("Page.reload", "")
                         tell(news, .Door(.Said(PHONE_AGAIN)))
                     } else { tell(news, .Door(.Said(if dropped { PHONE_REFUSED } else { why }))) }
                 }

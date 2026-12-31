@@ -38,6 +38,7 @@ pub fn App.hear(mut a: App, move n: News) {
             let what = a.store.apply(e, a.now)
             a.notice(e)
             if e is .Members { .. } | .Seen { .. } | .MemberSet { .. } | .MemberGone { .. } | .Arrive(_) | .Crowd { .. } | .CrowdMoved { .. } | .InThread { .. } { a.roll_old = true }
+            if e is .Threads { .. } && a.is_forum() && a.reach.busy { a.known_posts() }
             // A post that someone just made.
             if e is .ChannelSet { channel: c, .. } { if a.posts_of != 0 && c.parent == a.posts_of && c.kind is .Thread && !c.archived && made_at(c.id) > a.now - 60_000 {
                 let known = false
@@ -71,6 +72,7 @@ pub fn App.hear(mut a: App, move n: News) {
         }
         .Renewed { old, new } => if a.signed && a.token == old { a.token = new.clone(); a.wish(.Renew(new)) }
         .Note { text, bad } => a.say(text, bad)
+        .StageDark => a.game_over()
         .Release(version) => a.heard_release(version)
         .Fonts(all) => { a.fonts = move all; a.name_fonts() }
         .Versions(all) => a.heard_versions(all)
@@ -79,12 +81,13 @@ pub fn App.hear(mut a: App, move n: News) {
             a.dragging = false
             if paths.len() == 0 { a.fail("Only files can be dropped here"); return }
             if a.over is .Form {
-                for i in 0..a.form.entries.len() { if a.form.entries[i].kind is .File { a.write_field(i, paths[0]); return } }
+                for i in 0..a.form.entries.len() { if a.form.entries[i].kind is .File { a.form.picking = i; a.hand_in(paths); return } }
                 return
             }
             if a.open == 0 || !a.store.can_send(a.open) { a.fail("Nothing can be sent here"); return }
             a.over = .None
             a.under = false
+            if a.hand_over(paths[0]) { a.wish(.FocusBox); return }
             let left: u64 = 10 - std.num.min(a.files.len(), 10)
             let aside = a.go_beside()
             for p in paths { if a.files.len() < 10 && !a.files.contains(p) { a.files.push(p.clone()) } }
@@ -93,7 +96,8 @@ pub fn App.hear(mut a: App, move n: News) {
             a.wish(.FocusBox)
         }
         .Picked { paths } => {
-            if a.over is .Form { if paths.len() > 0 { a.write_field(a.form.picking, paths[0]) }; return }
+            if a.over is .Form { a.hand_in(paths); return }
+            if paths.len() > 0 && a.hand_over(paths[0]) { a.wish(.FocusBox); return }
             let aside = a.go_beside()
             for p in paths { if a.files.len() < 10 && !a.files.contains(p) { a.files.push(p.clone()) } }
             if aside { a.leave_side() }
@@ -137,7 +141,7 @@ pub fn App.sign_out(mut a: App, forget: bool) {
     a.holds.clear()
     a.drafts.clear()
     a.unsent.clear()
-    a.stands.clear()
+    a.empty_box()
     a.shown.clear()
     a.profiles.clear()
     a.widths = Widths {}
@@ -150,6 +154,8 @@ pub fn App.sign_out(mut a: App, forget: bool) {
     a.emoji_heads.clear()
     a.emoji_locks.clear()
     a.posts.clear()
+    a.posts_of = 0
+    a.forums.clear()
     a.files.clear()
     a.gif = .None
     a.veils.clear()
@@ -164,14 +170,13 @@ pub fn App.sign_out(mut a: App, forget: bool) {
     a.packs.clear()
     a.rail.clear()
     a.session = ""
+    a.sessions.clear()
+    a.game = Game {}
     a.own_status = ""
     a.expect = 0
     a.expect_room = 0
     a.under = false
     a.behind = .None
-    a.form_due = 0
-    a.offer_key = ""
-    a.offer_nonce = ""
     let images: Vec<ui.ImageId> = []
     a.pics.for_each { _, s => for x in s.images { images.push(x) } }
     a.pics.clear()
@@ -192,7 +197,6 @@ pub fn App.sign_out(mut a: App, forget: bool) {
     a.posting = false
     a.hits_busy = false
     a.grab = .None
-    a.edit = Edit {}
     a.token = ""
     a.signed = false
     a.cold = false
@@ -233,7 +237,7 @@ priv fn App.effect(mut a: App, move x: Effect) {
             let from = a.store.name_in(message.guild, message.author.id)
             let group = if a.store.channels.get_view(message.channel) is .Some(c) { c.kind is .Group } else { false }
             let where = if message.guild != 0 { " · #${a.store.title(message.channel)}" } else if group { " · ${a.store.title(message.channel)}" } else { "" }
-            let text = flat_text(a.store, message.guild, message.text)
+            let text = flat_text(a.store, a.zone, message.guild, message.text)
             a.wish(.Notify { title: "$from$where", body: if text == "" { "sent a picture or a file" } else { text } })
         }
         .ChannelLost { id } => if id == a.open { a.enter(0); if a.place != 0 { let p = a.place; a.place = 0; a.go(p) } }
@@ -278,7 +282,7 @@ priv fn App.answer(mut a: App, move r: Reply) {
             if a.posting && channel.parent != 0 {
                 a.posting = false
                 let _ = a.drafts.remove(channel.parent)
-                if a.open == channel.parent { a.edit = Edit {}; a.stands.clear(); a.files.clear() }
+                if a.open == channel.parent { a.empty_box(); a.files.clear() }
             }
             a.enter(channel.id)
         }
@@ -292,7 +296,7 @@ priv fn App.answer(mut a: App, move r: Reply) {
         .Note { user, text } => a.notes.insert(user, text.clone())
         .Formed { turn, what } => a.formed(turn, what)
         .Stocked { turn, what, slips, people } => a.stocked(turn, what, slips, people)
-        .Index { home, commands } => { a.commands.insert(home, [c.clone() for c in commands]); if a.edit.text.starts_with("/") { a.suggest() } }
+        .Index { home, commands } => a.took_commands(home, commands)
         .Called { said, again } => {
             if said != "" { a.say(said, false) }
             if again && a.under && a.over is .None | .Shelf { a.open_shelf(a.shelf.stock.clone()) }
@@ -320,7 +324,8 @@ priv fn App.answer(mut a: App, move r: Reply) {
             .Form { turn } => if a.over is .Form && a.form.turn == turn { a.form.busy = false; a.form.wrong = why.clone() } else { a.fail(why) }
             .Stock { turn, .. } => { if a.over is .Shelf && a.shelf.turn == turn { a.shelf.busy = false; a.shelf.wrong = why.clone() }; a.fail(why) }
             .Call(e) => { a.fail("${e.what}: $why"); if a.over is .Shelf { a.shelf.busy = false } }
-            .Index { home } => { let _ = a.commands.remove(home) }
+            // Asked for again when it may help; what is refused stays refused.
+            .Index { home } => if status == 0 || status == 429 || status >= 500 { let _ = a.commands.remove(home) }
             .Pins { .. } | .Find { .. } => { a.hits_busy = false; a.fail(why) }
             _ => a.fail(why)
         }
@@ -399,10 +404,11 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             let now = a.now
             a.store.unhush(now)
             a.pressed.retain { p => p.1 + 900_000 > now }
-            if a.form_due != 0 && now >= a.form_due { a.ask_offers() }
+            if a.slash.ask.due != 0 && now >= a.slash.ask.due { a.ask_offers() }
             if a.react_due != 0 && now >= a.react_due { a.ask_reactors() }
             if a.over is .Shelf && a.shelf.due != 0 && now >= a.shelf.due { a.ask_stock() }
             a.call_tick()
+            a.game_tick()
             a.show_turn()
             a.seek_release()
             a.seek_versions()
@@ -444,13 +450,18 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .FieldOn { n } => if n < a.form.entries.len() { a.form.entries[n].on = !a.form.entries[n].on; a.gear_tried() }
         .Unfold { n } => { a.unfold(n); if a.form.open is .Some(_) && a.form.entries[n].kind is .Pick { a.wish(.FocusField) } }
         .Pick { n, value } => { a.choose(n, value); a.gear_tried() }
-        .PickQuery(t) => { a.form.query = t.clone(); a.slides[Pane.Picks.ix()] = 0.0 }
+        .PickQuery(t) => {
+            a.form.query = t.clone()
+            a.form.at = 0
+            a.slides[Pane.Picks.ix()] = 0.0
+            if a.form.open is .Some(n) { if a.form.entries[n].from is .People | .Both { a.seek_people(t) } }
+        }
         .TryMic => a.try_mic()
-        .Offer { n, k } => a.take_offer(n, k)
         .PickFile { n } => { a.form.picking = n; a.wish(.PickFiles) }
         .Tall { n, ev } => a.tall_input(n, ev)
         .Submit => a.submit()
         .FormEnter => a.form_enter()
+        .FormStep { by } => a.step_form(by)
         .Shelf(t) => a.seek_shelf(t)
         .ShelfKey { by } => a.step_shelf(by)
         .ShelfGo => if a.shelf.at < a.shelf.view.len() { a.take_slip(a.shelf.view[a.shelf.at].0) }
@@ -525,6 +536,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             a.over = .View { shots: shots.clone(), at: next }
         }
         .ViewMenu { x, y } => a.menu_view(x, y)
+        .Asks => { a.asks_shown = !a.asks_shown }
         .Tab(t) => { a.tab = t; a.slides[Pane.Friends.ix()] = 0.0 }
         .FriendName(t) => a.friend_name = t.clone()
         .FriendGo => {
@@ -570,7 +582,10 @@ priv fn App.close_top(mut a: App) {
     if a.wide_back() { return }
     if a.under && a.over is .Menu { .. } | .Ask { .. } | .Form { a.over = .Shelf; a.wish(.FocusField); return }
     if a.over is .Menu { .. } && a.behind is .Some(p) { a.over = .View { shots: p.0.clone(), at: p.1 }; a.behind = .None; return }
+    // What was ticked in a menu there is sent once it shuts.
+    if a.drop_at() is .Some(_) && a.shelf.most > 1 && a.shelf.picked.len() >= a.shelf.least && a.drop_changed() { a.take_shelf(); return }
     if !(a.over is .None) { a.over = .None; a.under = false; a.wish(.FocusBox); return }
+    if a.hints.len() > 0 && a.hints[0].opt is .Some(i) { a.hint_off = "told $i"; a.suggest(); return }
     if a.hints.len() > 0 { if a.edit.hint() is .Some(h) { a.hint_off = "${h.1}" }; a.hints.clear(); return }
     if a.grab is .Some(_) { a.grab = .None; return }
     if a.editing != 0 { a.stop_edit(); return }
@@ -648,8 +663,9 @@ pub fn App.search_query(a: App) -> (str, str) {
             "before" | "after" | "during" => {
                 let at = date_at(value, a.zone)
                 if at == 0 { return ("", "A day is written like 2026-12-24") }
-                if key != "after" { out = "$out&max_id=${id_at(if key == "during" { at + DAY } else { at })}" }
-                if key != "before" { out = "$out&min_id=${id_at(if key == "after" { at + DAY } else { at })}" }
+                let next = a.zone.begins(day_of(at, a.zone).number + 1)
+                if key != "after" { out = "$out&max_id=${id_at(if key == "during" { next } else { at })}" }
+                if key != "before" { out = "$out&min_id=${id_at(if key == "after" { next } else { at })}" }
             }
             "pinned" => out = "$out&pinned=${value != "no"}"
             _ => words.push(w.clone())
@@ -757,6 +773,11 @@ pub fn App.act(mut a: App, id: u64, act: Act) {
         .None => {}
         .Open(url) => a.follow(url)
         .Press { n } => a.press(id, n)
+        .Fold { n } => {
+            let _ = a.store.touch(a.open, id) { mut m => m.parts = turn_fold(m.parts, n) }
+            for m in mut a.hits { if m.id == id { m.parts = turn_fold(m.parts, n); a.hit_for = -1.0 } }
+        }
+        .Slash { id: command, name } => a.name_command(command, name)
         .Away => a.store.forget(a.open, [id])
         .Who { user } => a.show_card(user, 330.0, a.h * 0.25)
         .Room { id: to } => a.enter(to)
@@ -1031,16 +1052,16 @@ priv fn App.typed(mut a: App, text: str) {
     }
 }
 
-priv fn App.box_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool needs { Meter } {
+pub fn App.box_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool needs { Meter } {
     a.caret_at = a.tick
     // An input method has the keys while it composes.
     if a.edit.draft != "" { return false }
     if a.hints.len() > 0 && !m.cmd {
         let n = a.hints.len()
         match k {
-            .Up => { a.hint_at = (a.hint_at + n - 1) % n; return false }
-            .Down => { a.hint_at = (a.hint_at + 1) % n; return false }
-            .Tab => { a.take_hint(a.hint_at); return false }
+            .Up => { a.hint_at = (a.hint_at + n - 1) % n; a.keep_hint(); return false }
+            .Down => { a.hint_at = (a.hint_at + 1) % n; a.keep_hint(); return false }
+            .Tab => { if !a.fill_out() { a.take_hint(a.hint_at) }; return false }
             .Enter if !m.shift => { a.take_hint(a.hint_at); return false }
             _ => {}
         }
@@ -1094,14 +1115,26 @@ pub fn App.pasted(mut a: App, text: str) {
 
 // ---- sending ----
 
+/// The box is empty, and nothing is remembered of what stood there.
+pub fn App.empty_box(mut a: App) {
+    a.edit = Edit {}
+    a.stands.clear()
+    a.hints.clear()
+    a.slash = Slash {}
+    a.typed_at = 0
+}
+
 pub fn App.send(mut a: App) {
     let text = std.text.trim(a.edit.text)
     if a.open == 0 { return }
     if a.side { a.send_beside(text); return }
     // A command on its own that matches one is run, not written.
-    if text.starts_with("/") && a.editing == 0 && !a.laden() && a.hint_commands() {
+    let w = a.written()
+    if w is .Some(_) && a.editing == 0 && !a.laden() && a.hint_commands(w) {
         let h = a.hints[a.hint_at].clone()
-        if "/${h.path}" == text { a.start_command(h.run, h.path); return }
+        // With words after it that it could not take, it is something to say.
+        let takes = if a.find_command(h.run, h.path) is .Some(c) { c.options.len() > 0 } else { false }
+        if w is .Some(x) { if x.rest == "" || takes { a.start_command(h.run, h.path); return } }
         a.hints.clear()
     }
     if a.editing != 0 {
@@ -1125,10 +1158,7 @@ pub fn App.send(mut a: App) {
     let files = a.files.clone()
     a.files.clear()
     a.gif = .None
-    a.edit = Edit {}
-    a.hints.clear()
-    a.typed_at = 0
-    a.stands.clear()
+    a.empty_box()
     let _ = a.drafts.remove(a.open)
     a.mark = 0
     a.post(wire, reply, files, ping)
@@ -1183,7 +1213,7 @@ priv fn files_json(files: Vec<str>, veils: Vec<str>) -> str {
 }
 
 /// A file's name as it is sent: Discord covers those whose name says so.
-pub fn sent_name(path: str, veils: Vec<str>) -> str { if veils.contains(path) { "SPOILER_${file_name(path)}" } else { file_name(path) } }
+pub fn sent_name(path: str, veils: Vec<str>) -> str { if veils.contains(path) { "$VEILED${file_name(path)}" } else { file_name(path) } }
 
 /// Shows a message at once, sends it, and keeps what it was made of until it has arrived.
 pub fn App.send_off(mut a: App, move note: Message, move body: str, move out: Outgoing) {
@@ -1271,7 +1301,7 @@ pub fn App.stop_edit(mut a: App) {
 // ---- menus ----
 
 pub fn App.menu(mut a: App, x: f32, y: f32, move items: Vec<Item>) {
-    let tall = items.len().to_f32() * 34.0 + 14.0
+    let tall = menu_h(items) + 2.0
     a.under = false
     a.plus = false
     a.behind = .None
@@ -1306,7 +1336,7 @@ pub fn App.menu_message(mut a: App, id: u64, x: f32, y: f32, on: Option<u64>, li
         if m.is_talk() { all.push(Item { label: "Open chain", icon: .Chat, deed: .Chain { id } }) }
         if m.is_talk() && m.poll is .None { all.push(Item { label: "Forward", icon: .Forward, deed: .List(.Forward { channel: here, id }) }) }
         if mine && m.is_talk() { all.push(Item { label: "Edit", icon: .Edit, deed: .Edit { id } }) }
-        if rule || dm { all.push(Item { label: if m.pinned { "Unpin" } else { "Pin" }, icon: .Pin, deed: .Pin { id, on: !m.pinned } }) }
+        if rule { all.push(Item { label: if m.pinned { "Unpin" } else { "Pin" }, icon: .Pin, deed: .Pin { id, on: !m.pinned } }) }
         if !dm && m.thread is .None && a.store.can(here, PUBLIC_THREADS) { all.push(Item { label: "Start a thread", icon: .Thread, deed: .Thread { id } }) }
         all.push(Item { label: "Mark unread from here", icon: .Bell, deed: .Unread { id } })
         if m.text != "" { all.push(Item { label: "Copy text", icon: .Copy, deed: .CopyText { id } }) }
@@ -1325,7 +1355,9 @@ pub fn App.menu_message(mut a: App, id: u64, x: f32, y: f32, on: Option<u64>, li
         }
         let news = if a.store.channels.get_view(here) is .Some(c) { c.kind is .News } else { false }
         if news && (mine || rule) && (m.flags & FLAG_CROSSPOSTED) == 0 { more.push(Item { label: "Publish", icon: .News, deed: .Call(Errand { path: "/channels/$here/messages/$id/crosspost", body: "{}", what: "The message could not be published", said: "Published to everyone who follows this channel" }) }) }
-        for c in a.commands_on(3) { more.push(Item { label: c.name(), icon: .Bot, deed: .Bid { id: c.id, target: id } }) }
+        let apps = a.commands_on(3)
+        if apps.len() > 0 { more.push(Item { label: "Apps", icon: .Bot, deed: .More(bid_items(apps, id)) }) }
+        if a.activity_of(m.app) is .Some(c) { all.push(Item { label: "Open ${c.app_name}", icon: .Play, deed: .Activity { app: m.app } }) }
         more.push(Item { label: "Copy id", icon: .Copy, deed: .CopyId { id } })
         all.push(Item { label: "More", icon: .Dots, deed: .More(more) })
         if mine || rule && !dm { all.push(Item { label: "Delete", icon: .Trash, deed: .Erase { id }, hot: true }) }
@@ -1334,10 +1366,21 @@ pub fn App.menu_message(mut a: App, id: u64, x: f32, y: f32, on: Option<u64>, li
     a.menu(x, y, all)
 }
 
-/// The bots' commands for people (2) or messages (3), as many as a menu has room for.
+/// The bots' commands for people (2) or messages (3).
 priv fn App.commands_on(a: App, kind: u64) -> Vec<Command> {
     let out: Vec<Command> = []
-    if a.commands.get_view(a.command_home()) is .Some(all) { for i in 0..all.len() { if all[i].kind == kind && out.len() < 10 { out.push(all[i].clone()) } } }
+    a.each_command { c => if c.kind == kind { out.push(c.to_owned()) } }
+    out.sort_by_key { c => std.text.lower(c.shown()) }
+    out
+}
+
+/// Them as a menu, with those it has no room for behind another entry.
+priv fn bid_items(all: Vec<Command>, target: u64) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for i in 0..all.len() {
+        if i == 11 && all.len() > 12 { out.push(Item { label: "More", icon: .Dots, deed: .More(bid_items([c.clone() for c in all[11..]], target)) }); break }
+        out.push(Item { label: all[i].shown(), note: all[i].app_name.clone(), icon: .Bot, deed: .Bid { id: all[i].id, target } })
+    }
     out
 }
 
@@ -1423,7 +1466,10 @@ priv fn App.menu_for(mut a: App, what: Target, x: f32, y: f32) {
             }
             if c.guild != 0 { all.push(Item { label: "Copy link", icon: .Link, deed: .Copy("https://discord.com/channels/${c.guild}/$id") }) }
             all.push(Item { label: "Copy id", icon: .Copy, deed: .CopyId { id } })
-            if c.kind is .Dm { all.push(Item { label: "Close", icon: .Cross, deed: .CloseTalk { channel: id } }) }
+            if c.request {
+                all.push(Item { label: "Accept", icon: .Check, deed: .AcceptTalk { channel: id } })
+                all.push(Item { label: "Decline", icon: .Cross, deed: .DeclineTalk { channel: id }, hot: true })
+            } else if c.kind is .Dm { all.push(Item { label: "Close", icon: .Cross, deed: .CloseTalk { channel: id } }) }
             if c.kind is .Group { all.push(Item { label: "Leave the group", icon: .Leave, hot: true, deed: sure("Leave ${a.store.title(id)}?", "Someone in it has to bring you back.", "Leave", .CloseTalk { channel: id }) }) }
         }
         .Add => {
@@ -1456,7 +1502,7 @@ priv fn App.menu_for(mut a: App, what: Target, x: f32, y: f32) {
                     if !(bond is .Blocked) { all.push(Item { label: "Block", icon: .Warn, deed: .Block { user: id }, hot: true }) }
                 }
                 if a.store.channels.get_view(a.open) is .Some(c) { if c.kind is .Group && c.owner == a.store.me.id && c.people.contains(id) { all.push(Item { label: "Take out of the group", icon: .Leave, hot: true, deed: .Call(Errand { verb: .Delete, path: "/channels/${a.open}/recipients/$id", what: "They could not be removed" }) }) } }
-                let apps: Vec<Item> = [Item { label: c.name(), icon: .Bot, deed: .Bid { id: c.id, target: id } } for c in a.commands_on(2)]
+                let apps = bid_items(a.commands_on(2), id)
                 if apps.len() > 0 { all.push(Item { label: "Apps", icon: .Bot, deed: .More(apps) }) }
             } else if a.open != 0 { all.push(Item { label: "Mention", icon: .People, deed: .Mention { user: id } }) }
             for i in a.voice_rule(id) { all.push(i.clone()) }
@@ -1526,7 +1572,7 @@ pub fn App.deed(mut a: App, d: Deed) {
         .Reply { id } => { a.chain.last = false; if a.editing != 0 { a.stop_edit() }; a.reply_to = id; a.reply_ping = a.find_message(id).author.id != a.store.me.id; a.wish(.FocusBox) }
         .Edit { id } => { a.chain.last = false; a.start_edit(id) }
         .Erase { id } => {
-            let text = flat_text(a.store, guild, a.find_message(id).text)
+            let text = flat_text(a.store, a.zone, guild, a.find_message(id).text)
             a.over = .Ask { title: "Delete this message?", text: if text == "" { "It cannot be brought back." } else { text }, yes: "Delete", then: [.EraseNow { id }] }
         }
         .EraseNow { id } => {
@@ -1553,6 +1599,9 @@ pub fn App.deed(mut a: App, d: Deed) {
         .ReadAll { channel } => a.read_channel(channel)
         .ReadGuild { guild: g } => for id in a.store.inside.get_cloned(g) ?? [] { if a.store.unread(id) { a.read_channel(id) } }
         .CopyId { id } => { a.wish(.Clip("$id")); a.say("Copied", false) }
+        // The conversation changes, or goes, once Discord says so.
+        .AcceptTalk { channel } => a.wish(.Ask(Job { tag: .Do("The request could not be accepted"), verb: .Put, path: "/channels/$channel/recipients/@me", body: "{\"consent_status\":2}" }))
+        .DeclineTalk { channel } => a.wish(.Ask(Job { tag: .Do("The request could not be declined"), verb: .Delete, path: "/channels/$channel/recipients/@me" }))
         .CloseTalk { channel } => a.wish(.Ask(Job { tag: .Do("The conversation could not be closed"), verb: .Delete, path: "/channels/$channel" }))
         .LeaveGuild { guild: g } => a.over = .Ask { title: "Leave ${a.store.guild_name(g)}?", text: "You need a new invitation to come back.", yes: "Leave", then: [.LeaveGuildNow { guild: g }] }
         .LeaveGuildNow { guild: g } => a.wish(.Ask(Job { tag: .Do("The server could not be left"), verb: .Delete, path: "/users/@me/guilds/$g" }))
@@ -1629,8 +1678,10 @@ pub fn App.deed(mut a: App, d: Deed) {
             }
             a.set_folders(all)
         }
-        .Bid { id, target } => if a.find_command(id, "") is .Some(c) { a.send_command(c, "", [], target); a.say("${c.name()} sent to ${c.app_name}", false) }
+        .Bid { id, target } => if a.find_command(id, "") is .Some(c) { a.send_command(c, "", [], target); a.say("${c.shown()} sent to ${c.app_name}", false) }
         .Invited { code } => { if a.form.entries.len() > 0 { a.form.entries[0].text = code.clone() }; a.submit() }
+        .Step { message, n, k } => a.take_step(message, n, k)
+        .Activity { app } => if a.activity_of(app) is .Some(c) { a.start_command(c.id, c.name()) }
         .Dismiss { id } => a.store.forget(here, [id])
         .InCall(what) => a.call_do(what)
         .Loud { user, to } => a.set_loud(user, to)
@@ -1676,8 +1727,11 @@ priv fn last_word(url: str) -> str { let at = url.split("/"); at[at.len() - 1].s
 /// What an event means for the window, beyond what is kept of it.
 priv fn App.notice(mut a: App, e: Event) {
     match e {
-        .Start(s) => { a.reactors.clear(); a.sought.clear(); a.sought_for.clear(); a.session = s.session.clone(); a.own_status = s.text.clone(); a.commands.clear(); a.call_again() }
-        .Answered { nonce, good } => a.answered(nonce, good)
+        .Start(s) => { a.reactors.clear(); a.sought.clear(); a.sought_for.clear(); a.session = s.session.clone(); a.sessions = [p.0.clone() for p in s.sessions]; a.own_status = s.text.clone(); a.commands.clear(); a.call_again() }
+        .Answered { nonce, good, why } => a.answered(nonce, good, why)
+        .Game { app, guild, channel, place, round, mine } => a.game_news(app, guild, channel, place, round, mine)
+        .Sessions(all) => a.know_sessions(all)
+        .Commands { guild } => if a.commands.contains(guild) { let _ = a.commands.remove(guild); if guild == a.guild() && a.edit.text.starts_with("/") { a.learn_commands() } }
         .Modal(m) => { let ours = m.nonce == ""; for p in a.pressed { if p.0 == m.nonce { ours = true } }; if ours { a.open_modal(m) } }
         .Offers { nonce, choices } => a.offered(nonce, choices)
         .Reacted { message, user, emoji, add, .. } => a.reacted(message, user, emoji, add)

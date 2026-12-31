@@ -6,6 +6,7 @@ layer NoSecrets: desk.Desk {
     fn notify(_: str, _: str, _: str) {}
     fn pick_files(_: str) -> Vec<str> fails { desk.Error } { fail desk.Error.Cannot("none") }
     fn picture_held() -> Option<Vec<u8>> { .None }
+    fn files_held() -> Vec<str> { [] }
     fn hold_picture(_: [u8]) fails { desk.Error } { fail desk.Error.Cannot("none") }
     fn keep_secret(_: str, _: str) -> bool { assert false; false }
     fn read_secret(_: str) -> str { assert false; "" }

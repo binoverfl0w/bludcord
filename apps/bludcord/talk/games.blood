@@ -1,0 +1,105 @@
+/// Activities of apps, such as Wordle: noticing that one begins, and handing it to a window that can
+/// show it.
+///
+/// An app may begin one in answer to a command, a button or a form. Discord then only says that this
+/// connection plays along now. But a game is shown by Discord's own page alone, and by that only where
+/// its own connection plays along. So the page is opened, its connection is found among the account's,
+/// put into the game, and this program's own is taken out of it.
+namespace bludcord
+
+@derive(Copy, Eq, Show)
+pub enum Round { Off, Opening, Joining, Playing }
+
+/// The activity that was begun here last.
+pub struct Game {
+    pub step: Round = .Off
+    /// When that step began.
+    pub at: i64 = 0
+    pub app: u64 = 0
+    pub guild: u64 = 0
+    pub channel: u64 = 0
+    /// Discord's names for where it runs and for this round of it.
+    pub place: str = ""
+    pub round: str = ""
+    /// The connections there were before the window's.
+    pub before: Vec<str> = []
+    pub window: str = ""
+}
+
+/// How long the page gets to come up, to be ready once it is connected, and how long news of the time
+/// before may still arrive.
+const GAME_PATIENCE: i64 = 45_000
+const GAME_BREATH: i64 = 2_500
+const GAME_ECHO: i64 = 6_000
+
+/// Discord says who plays along in an activity; `mine` are the user's own connections in it.
+pub fn App.game_news(mut a: App, app: u64, guild: u64, channel: u64, place: str, round: str, mine: Vec<str>) {
+    if a.session == "" || !mine.contains(a.session) || a.store.bot { return }
+    // The same one, already on its way or only just handed over.
+    let long = match a.game.step { .Off => 0, .Playing => GAME_ECHO, _ => GAME_PATIENCE }
+    if a.game.round == round && a.game.app == app && a.now - a.game.at < long { return }
+    let name = a.app_called(app)
+    a.game = Game { step: .Opening, at: a.now, app, guild, channel, place: place.clone(), round: round.clone(), before: [x.clone() for x in a.sessions] }
+    a.wish(.Stage { app, guild, channel, name: name.clone() })
+    a.say("${if name != "" { name } else { "The activity" }} opens in a window of its own", false)
+}
+
+/// The account's connections are others now; one that is new is the window's.
+pub fn App.know_sessions(mut a: App, all: Vec<(str, str)>) {
+    a.sessions = [p.0.clone() for p in all]
+    if !(a.game.step is .Opening) { return }
+    // Without knowing what was there before, none can be told apart: these are what is there before the next.
+    if a.game.before.len() == 0 { a.game.before = [p.0.clone() for p in all]; return }
+    for (id, client) in all {
+        if client != "web" || id == a.session || a.game.before.contains(id) { continue }
+        a.game.window = id.clone()
+        a.game.step = .Joining
+        a.game.at = a.now
+        return
+    }
+}
+
+pub fn App.game_tick(mut a: App) {
+    match a.game.step {
+        .Joining => if a.now - a.game.at >= GAME_BREATH {
+            let g = Body {}
+            g.str("session_id", a.game.window)
+            if a.game.guild != 0 { g.str("guild_id", "${a.game.guild}") }
+            // First in, then out: with nobody left in it the game would end, and begin anew for all to see.
+            a.wish(.Mail(Job { tag: .Do("The activity could not be joined"), verb: .Post, path: "/activities/${a.game.channel}/${a.game.app}", body: g.done() }))
+            a.leave_game()
+            a.game.step = .Playing
+            a.game.at = a.now
+        }
+        .Opening => if a.now - a.game.at >= GAME_PATIENCE { a.game_over() }
+        _ => {}
+    }
+}
+
+/// The window did not come up, or is closed.
+pub fn App.game_over(mut a: App) {
+    if a.game.step is .Opening | .Joining { a.leave_game() }
+    a.game.step = .Off
+}
+
+/// Takes this program's own connection out of the game.
+priv fn App.leave_game(mut a: App) {
+    let b = Body {}
+    b.str("session_id", a.session)
+    a.wish(.Mail(Job { tag: .Hush, verb: .Post, path: "/applications/${a.game.app}/activities/${a.game.place}/instances/${a.game.round}/leave", body: b.done() }))
+}
+
+/// Why something that was asked of a bot did not work, by Discord's number for it.
+pub fn bot_trouble(why: u64) -> str {
+    match why {
+        2 => "The bot took too long to answer"
+        8 | 9 | 19 => "Activities cannot run in this channel"
+        11 => "This activity is only for adults"
+        12 => "This server wants you to confirm your account before you start an activity"
+        13 | 18 => "You may not start activities here"
+        6 | 15 | 16 => "This activity does not run on a computer"
+        20 => "This activity is not there in your country"
+        3 | 4 | 5 | 7 | 10 | 14 | 17 => "The activity could not be started"
+        _ => "The bot did not answer"
+    }
+}

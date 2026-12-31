@@ -6,11 +6,11 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
     if a.over is .None { return }
     // Everything behind goes darker for what wants all attention, and a click beside it closes it.
     let seen = a.looking()
-    let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .Wide | .View { .. } | .Settings | .Screens | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None)
+    let heavy = a.under || seen is .Some(_) || a.over is .Quick | .Film | .Wide | .View { .. } | .Settings | .Screens | .Ask { .. } | .Form || (a.over is .Shelf && a.tray_now() is .None && a.drop_at() is .None)
     // Colours and letters are seen where they will be.
     if a.over is .Form && a.form.duty is .Colours { .. } | .Letters { heavy = false }
     let deep: f32 = if seen is .Some(_) || a.over is .Film { 0.88 } else if s.glass { if a.fading { 0.0 } else { 0.3 } } else { 0.55 }
-    let veil = v.style(ui.Style { overlay: true, bg: .Some(if heavy { if s.office && deep < 0.8 { fade(hue(0x000000), if a.over is .Quick { 0.0 } else { 0.4 }) } else { s.fade(hue(0x08070d), deep) } } else { ui.Color.clear() }), fade_enter: heavy })
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(if heavy { if s.office && deep < 0.8 { fade(hue(0x000000), if a.over is .Quick { 0.0 } else { 0.4 }) } else if s.theirs && deep < 0.8 { fade(hue(0x000000), if s.dark { 0.72 } else { 0.52 }) } else { s.fade(hue(0x08070d), deep) } } else { ui.Color.clear() }), fade_enter: heavy })
     v.stack("over", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h }, style: veil }) { mut v =>
         tap(mut v, "beside", 0, 0.0, 0.0, a.w, a.h, ui.Style { cursor: .Some(.Default) }, .Close) { mut _ => }
         if a.tray_now() is .Some(_) { draw_reach(a, s, mut v) }
@@ -30,7 +30,7 @@ pub fn draw_over(a: App, s: Skin, mut v: ui.View<Msg>) {
             .Settings => draw_settings(a, s, mut v)
             .Screens => draw_screens(a, s, mut v)
             .Ask { title, text, yes, then } => draw_ask(a, s, mut v, title, text, yes, then)
-            .Form => draw_form(a, s, mut v)
+            .Form => if s.theirs { draw_form_there(a, s, mut v) } else { draw_form(a, s, mut v) }
             .Shelf => draw_shelf(a, s, mut v)
             .None => {}
         }
@@ -102,18 +102,36 @@ pub fn named_emoji_of(e: Emoji) -> str {
 }
 
 priv fn draw_menu(a: App, s: Skin, mut v: ui.View<Msg>, x: f32, y: f32, items: Vec<Item>) {
-    floating(mut v, s, "menu", x, y, 240.0, items.len().to_f32() * 34.0 + 12.0, .List, { move ev => still(move ev) }) { mut v =>
+    floating(mut v, s, "menu", x, y, 240.0, menu_h(items), .List, { move ev => still(move ev) }) { mut v =>
+        let top: f32 = 6.0
         for i in 0..items.len() {
             let k = items[i].clone()
-            let c = if k.hot { s.love } else { s.text }
-            tap(mut v, "item", i, 6.0, 6.0 + i.to_f32() * 34.0, 228.0, 34.0, ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(if k.hot { s.love } else { s.iris }, 0.2)) }, .Do(k.deed.clone())) { mut v =>
-                icon(mut v, "i", 0, k.icon, 9.0, 8.5, 17.0, if k.hot { s.love } else { s.dim })
-                let label = cut(mut v, k.label, 13.5, ui.FACE_MEDIUM, 162.0)
-                tell_line(mut v, a, label, 38.0, 0.0, 185.0, 34.0, Pen { size: 13.5, face: ui.FACE_MEDIUM, color: c })
+            let c = if k.off { s.faint } else if k.hot { s.love } else { s.text }
+            let at = top
+            top += item_h(k)
+            if k.head || k.off {
+                if k.head { let t = cut(mut v, std.text.upper(k.label), 11.0, ui.FACE_BOLD, 200.0); tell_line(mut v, a, t, 15.0, at + 5.0, 210.0, 22.0, Pen { size: 11.0, face: ui.FACE_BOLD, color: s.faint }) }
+                else { menu_words(a, s, mut v, k, 6.0, at, c) }
+                continue
+            }
+            tap(mut v, "item", i, 6.0, at, 228.0, item_h(k), ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(s.fade(if k.hot { s.love } else { s.iris }, 0.2)) }, .Do(k.deed.clone())) { mut v =>
+                menu_words(a, s, mut v, k, 0.0, 0.0, c)
                 if k.deed is .More(_) { icon(mut v, "more", 0, .Right, 206.0, 10.0, 14.0, s.faint) }
             }
         }
     }
+}
+
+priv fn item_h(k: Item) -> f32 { if k.head { 28.0 } else if k.note != "" { 46.0 } else { 34.0 } }
+pub fn menu_h(items: Vec<Item>) -> f32 { let h: f32 = 12.0; for k in items { h += item_h(k) }; h }
+
+priv fn menu_words(a: App, s: Skin, mut v: ui.View<Msg>, k: Item, x: f32, y: f32, c: ui.Color) {
+    let two = k.note != ""
+    if k.emoji.name != "" { let _ = picture(mut v, a, "e", y.to_u64(), emoji_pic(k.emoji, 18.0, a.scene()), x + 9.0, y + if two { 14.0 } else { 8.0 }, 18.0, 18.0, 0.0) }
+    else { icon(mut v, "i", y.to_u64(), k.icon, x + 9.0, y + if two { 14.0 } else { 8.5 }, 17.0, if k.off { s.faint } else if k.hot { s.love } else { s.dim }) }
+    let label = cut(mut v, k.label, 13.5, ui.FACE_MEDIUM, 162.0)
+    tell_line(mut v, a, label, x + 38.0, y + if two { 4.0 } else { 0.0 }, 185.0, if two { 21.0 } else { 34.0 }, Pen { size: 13.5, face: ui.FACE_MEDIUM, color: c })
+    if two { let note = cut(mut v, k.note, 11.5, 0, 178.0); tell_line(mut v, a, note, x + 38.0, y + 23.0, 185.0, 17.0, Pen { size: 11.5, color: s.faint }) }
 }
 
 priv fn draw_card(a: App, s: Skin, mut v: ui.View<Msg>, user: u64, x: f32, y: f32) {
@@ -126,7 +144,7 @@ priv fn draw_card(a: App, s: Skin, mut v: ui.View<Msg>, user: u64, x: f32, y: f3
     let roles: Vec<Role> = []
     if a.store.member(g, user) is .Some(m) { if a.store.guilds.get_view(g) is .Some(gd) { for r in m.roles { if gd.role(r) is .Some(k) { roles.push(k) } } } }
     let tint = if info.accent != 0 { hue(info.accent) } else { s.person(user) }
-    let bio: Vec<str> = wrap_plain(mut v, flat_text(a.store, g, info.bio), 13.0, 270.0, 4)
+    let bio: Vec<str> = wrap_plain(mut v, flat_text(a.store, a.zone, g, info.bio), 13.0, 270.0, 4)
     let shown_roles = std.num.min(roles.len(), 8)
     let role_rows = place_roles(mut v, a, s, roles, shown_roles, -1.0)
     let common = info.guilds.len() + info.friends.len()
@@ -211,15 +229,15 @@ priv fn place_roles(mut v: ui.View<Msg>, a: App, s: Skin, roles: Vec<Role>, most
 }
 
 /// Breaks plain text at spaces into at most `most` lines.
-pub fn wrap_plain(mut v: ui.View<Msg>, text: str, size: f32, w: f32, most: u64) -> Vec<str> {
+pub fn wrap_plain(mut v: ui.View<Msg>, text: str, size: f32, w: f32, most: u64, face: u8 = 0) -> Vec<str> {
     let out: Vec<str> = []
     let line = ""
     for word in text.split_whitespace() {
         let next = if line == "" { word.clone() } else { "$line $word" }
-        if width_of(mut v, next, size, 0) <= w { line = next; continue }
-        if out.len() + 1 >= most { out.push(cut(mut v, "$next…", size, 0, w)); return out }
+        if width_of(mut v, next, size, face) <= w { line = next; continue }
+        if out.len() + 1 >= most { out.push(cut(mut v, "$next…", size, face, w)); return out }
         if line != "" { out.push(line) }
-        line = cut(mut v, word, size, 0, w)
+        line = cut(mut v, word, size, face, w)
     }
     if line != "" { out.push(line) }
     out

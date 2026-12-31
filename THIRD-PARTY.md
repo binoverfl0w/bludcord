@@ -12,6 +12,7 @@ letters beside the letters.
 | `assets/fonts/vein/` | Atkinson Hyperlegible Next, by the Braille Institute, cut to single weights | SIL Open Font License 1.1 |
 | `assets/fonts/clear/` | IBM Plex Sans, by IBM, unchanged | SIL Open Font License 1.1 |
 | `assets/fonts/teams/` | Selawik, by Microsoft, with a slanted cut under another name | SIL Open Font License 1.1 |
+| `assets/fonts/discord/` | Noto Sans SemiCondensed and Noto Sans Mono, cut down and with the line moved | SIL Open Font License 1.1 |
 | `assets/fonts/teams/signs.ttf` | signs of Fluent UI System Icons, by Microsoft | MIT |
 
 ## Fetched when it is built

@@ -111,6 +111,7 @@ priv fn draw_hits(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32, finding:
             return
         }
         let up = a.slides[Pane.Side2.ix()]
+        let z = a.sizes()
         roll(a, mut v, .Side2, w, room) { mut v =>
         let y: f32 = 12.0
         if finding && a.hits_all > 0 { say(mut v, "${a.hits_all} found", 0.0, y - 12.0, w - 14.0, 12.0, Pen { size: 10.5, color: s.faint, end: true }) }
@@ -119,7 +120,7 @@ priv fn draw_hits(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32, finding:
             if y + tall > up && y < up + room {
                 put(mut v, "hit", i, 12.0, y, a.hit_w(), tall + 4.0, ui.Style { radius: 11.0, bg: .Some(s.card), clip_children: true }) { mut v =>
                     draw_sheet(a, s, mut v, a.hit_sheets[i], a.hits[i].id, false, Corner { x: a.w - w + 12.0, y: 8.0 + HEAD + top + y - up, left: a.w - w, right: a.w, floor: a.h - 8.0 })
-                    face(mut v, a, s, "f", 0, a.hits[i].author, seat(0.0), avatar_top_alone(a.hits[i]), SEAT_W, AVATAR)
+                    face(mut v, a, s, "f", 0, a.hits[i].author, z.seat(0.0), z.avatar_top_alone(a.hits[i]), z.seat_w, AVATAR)
                     tap(mut v, "go", 0, a.hit_w() - 62.0, 8.0, 54.0, 22.0, ui.Style { radius: 7.0, bg: .Some(s.raise), hover_bg: .Some(mix(s.raise, s.text, 0.14)) }, .Act { id: a.hits[i].id, act: .Jump { channel: a.hits[i].channel, message: a.hits[i].id } }) { mut v => say(mut v, "Go to", 0.0, 0.0, 54.0, 22.0, Pen { size: 11.5, face: ui.FACE_SEMIBOLD, color: s.text, mid: true }) }
                 }
             }
@@ -254,7 +255,12 @@ pub fn App.post_pic(a: App, p: Post) -> Option<Pic> {
 const TILE_PIC: f32 = 92.0
 const ROW_PIC: f32 = 50.0
 
-priv fn lit_card(s: Skin, radius: f32) -> ui.Style { ui.Style { radius, bg: .Some(s.card), hover_bg: .Some(mix(s.card, s.text, 0.06)) } }
+/// A post nobody here has opened yet has some of the accent in its ground.
+priv fn post_card(s: Skin, radius: f32, fresh: bool) -> ui.Style {
+    // On glass that would close the pane; there it is a veil of its own.
+    let bg = if !fresh { s.card } else if s.glass { fade(s.iris, 0.12) } else { mix(s.card, s.iris, 0.14) }
+    ui.Style { radius, bg: .Some(bg), hover_bg: .Some(mix(bg, s.text, 0.06)) }
+}
 
 /// What a post is marked with, from `x` on as far as there is room.
 priv fn post_tags(a: App, s: Skin, mut v: ui.View<Msg>, c: Channel, x: f32, y: f32, to: f32) {
@@ -300,7 +306,7 @@ priv fn two_lines(mut v: ui.View<Msg>, text: str, size: f32, room: f32) -> (str,
 /// A post where several stand beside each other.
 priv fn post_tile(a: App, s: Skin, mut v: ui.View<Msg>, p: Post, c: Channel, at: (f32, f32), k: f32) {
     let h = TILE_H - POST_GAP
-    tap(mut v, "post", p.channel, at.0, at.1, k, h, lit_card(s, 14.0), .Open { id: p.channel }) { mut v =>
+    tap(mut v, "post", p.channel, at.0, at.1, k, h, post_card(s, 14.0, a.unopened(p, c)), .Open { id: p.channel }) { mut v =>
         let end = k - 16.0
         if a.post_pic(p) is .Some(pic) { if picture(mut v, a, "pic", 0, pic, end - TILE_PIC, 14.0, TILE_PIC, TILE_PIC, 9.0) { end -= TILE_PIC + 14.0 } }
         let w = end - 16.0
@@ -327,7 +333,7 @@ priv fn post_tile(a: App, s: Skin, mut v: ui.View<Msg>, p: Post, c: Channel, at:
 /// A post in a list, where the page is too narrow for more.
 priv fn post(a: App, s: Skin, mut v: ui.View<Msg>, p: Post, c: Channel, y: f32, k: f32) {
     let h = POST_H - POST_GAP
-    tap(mut v, "post", p.channel, 16.0, y, k, h, lit_card(s, 13.0), .Open { id: p.channel }) { mut v =>
+    tap(mut v, "post", p.channel, 16.0, y, k, h, post_card(s, 13.0, a.unopened(p, c)), .Open { id: p.channel }) { mut v =>
         face(mut v, a, s, "f", 0, a.store.user(p.who), 16.0, 18.0, AVATAR, AVATAR)
         let end = k - 116.0
         if a.post_pic(p) is .Some(pic) { if picture(mut v, a, "pic", 0, pic, end - ROW_PIC, 12.0, ROW_PIC, ROW_PIC, 8.0) { end -= ROW_PIC + 14.0 } }

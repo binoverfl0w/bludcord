@@ -24,7 +24,9 @@ pub fn clear_fill(s: Skin, f: Fill) -> ui.Color {
         .Code => if s.dark { s.back } else { s.card }, .Bit => s.raise, .Chip => s.card, .ChipMine => s.fade(s.iris, 0.24), .Card => s.card, .Quote => s.raise
         .Bar(c) => if c == 0 { s.raise } else { s.named(c) }
         .Mention => s.fade(s.iris, 0.16), .Veil => s.raise, .Tag => s.raise, .Stamp => s.love, .Rest => s.raise, .Share => s.faint, .ShareMine => s.iris, .Line => s.line, .New => s.love
-        .Push(k) => match k { 3 => s.foam, 4 => s.love, _ => s.raise }, .Wave => s.faint, .Said => s.card, .Mine => s.card, .Gap => s.ground, .Vessel => s.vessel()
+        .Push(k) => match k { 3 => s.foam, 4 => s.love, _ => s.lead() }, .Wave => s.faint, .Said => s.card, .Mine => s.card, .Gap => s.ground, .Vessel => s.vessel()
+        .Stain(came) => s.fade(if came { s.foam } else { s.love }, 0.14), .Shell(n) => s.fade(s.ink(.Shell(n)), 0.3)
+        .Well | .Dull(_) => s.card, .Paper | .Care => s.raise, .Hole => s.back, .Dab => s.text
     }
 }
 

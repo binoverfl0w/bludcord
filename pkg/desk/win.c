@@ -869,3 +869,69 @@ uint64_t desk_emoji(const uint8_t *text, uint64_t len, uint64_t size, uint8_t *o
     free(w);
     return ok;
 }
+
+// ---- a copied picture ----
+
+/// The PNG that was made last, until it is taken. Its memory can be longer than it is.
+static HGLOBAL  picture;
+static uint64_t picture_len;
+
+/// Writes `from` as a PNG into memory of its own and says how long it is. NULL when that does not work.
+static HGLOBAL png_of(IWICImagingFactory *wic, IWICBitmap *from, uint64_t *len) {
+    IStream               *s = NULL;
+    IWICBitmapEncoder     *png = NULL;
+    IWICBitmapFrameEncode *page = NULL;
+    HGLOBAL                out = NULL;
+    STATSTG                size;
+    bool                   good = false;
+    // What is behind the stream has to outlive it.
+    if (SUCCEEDED(CreateStreamOnHGlobal(NULL, FALSE, &s)) &&
+        SUCCEEDED(IWICImagingFactory_CreateEncoder(wic, &GUID_ContainerFormatPng, NULL, &png)) &&
+        SUCCEEDED(IWICBitmapEncoder_Initialize(png, s, WICBitmapEncoderNoCache)) &&
+        SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(png, &page, NULL)) &&
+        SUCCEEDED(IWICBitmapFrameEncode_Initialize(page, NULL)) &&
+        SUCCEEDED(IWICBitmapFrameEncode_WriteSource(page, (IWICBitmapSource *)from, NULL)) &&
+        SUCCEEDED(IWICBitmapFrameEncode_Commit(page)) &&
+        SUCCEEDED(IWICBitmapEncoder_Commit(png)) &&
+        SUCCEEDED(IStream_Stat(s, &size, STATFLAG_NONAME))) {
+        *len = size.cbSize.QuadPart;
+        good = true;
+    }
+    if (page) IWICBitmapFrameEncode_Release(page);
+    if (png) IWICBitmapEncoder_Release(png);
+    if (s) { (void)GetHGlobalFromStream(s, &out); IStream_Release(s); }
+    if (out && !good) { GlobalFree(out); out = NULL; }
+    return out;
+}
+
+uint64_t desk_picture_make(void) {
+    if (picture) { GlobalFree(picture); picture = NULL; }
+    const HRESULT       com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    IWICImagingFactory *wic = NULL;
+    IWICBitmap         *map = NULL;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&wic))) {
+        // Another program may just be looking at the clipboard.
+        bool open = false;
+        for (int i = 0; i < 20 && !(open = OpenClipboard(NULL)); i++) Sleep(10);
+        if (open) {
+            // Windows makes this one out of every other kind of bitmap. Most leave its fourth byte at 0 and mean solid.
+            const HBITMAP held = (HBITMAP)GetClipboardData(CF_BITMAP);
+            if (held && FAILED(IWICImagingFactory_CreateBitmapFromHBITMAP(wic, held, NULL, WICBitmapIgnoreAlpha, &map))) map = NULL;
+            CloseClipboard();
+        }
+        if (map) { picture = png_of(wic, map, &picture_len); IWICBitmap_Release(map); }
+        IWICImagingFactory_Release(wic);
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+    return picture ? picture_len : 0;
+}
+
+uint64_t desk_picture_take(uint8_t *out, uint64_t cap) {
+    if (!picture) return 0;
+    const uint64_t n = picture_len;
+    const void    *from = n <= cap ? GlobalLock(picture) : NULL;
+    if (from) { memcpy(out, from, (size_t)n); GlobalUnlock(picture); }
+    GlobalFree(picture);
+    picture = NULL;
+    return from ? n : 0;
+}

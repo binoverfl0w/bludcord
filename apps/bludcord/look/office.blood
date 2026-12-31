@@ -34,7 +34,9 @@ pub fn office_fill(s: Skin, f: Fill) -> ui.Color {
         .Code => s.ground, .Bit => s.tone(0xe6e6e6, s.text, 0.13), .Chip => s.ground, .ChipMine => s.pale(), .Card => s.ground, .Quote => s.tone(0xb8bbe8, s.iris, 0.45)
         .Bar(c) => if c == 0 { s.iris } else { s.named(c) }
         .Mention => ui.Color.clear(), .Veil => s.tone(0xc7c7c7, s.text, 0.26), .Tag => s.iris, .Stamp => s.love, .Rest => s.raise, .Share => s.tone(0xc7c7c7, s.text, 0.4), .ShareMine => s.iris, .Line => s.line, .New => s.iris
-        .Push(k) => match k { 1 => s.iris, 3 => s.good(), 4 => s.love, _ => s.lesser() }, .Wave => s.faint, .Said => s.tone(0xf5f5f5, s.text, 0.07), .Mine => s.pale(), .Gap => s.ground, .Vessel => s.line
+        .Push(k) => match k { 1 => s.lead(), 3 => s.good(), 4 => s.love, _ => s.lesser() }, .Wave => s.faint, .Said => s.tone(0xf5f5f5, s.text, 0.07), .Mine => s.pale(), .Gap => s.ground, .Vessel => s.line
+        .Stain(came) => s.fade(if came { s.good() } else { s.love }, 0.14), .Shell(n) => s.fade(s.ink(.Shell(n)), 0.3)
+        .Well | .Dull(_) => s.ground, .Paper | .Care => s.raise, .Hole => s.ground, .Dab => hue(0xffffff)
     }
 }
 
@@ -54,7 +56,7 @@ pub fn sign_of(i: Icon) -> str {
         .Live => "\u{e030}", .Shield => "\u{e031}", .Sticker => "\u{e032}", .Clock => "\u{e033}", .Home => "\u{e034}", .Folder => "\u{e035}"
         .Bot => "\u{e036}", .Camera => "\u{e037}", .CameraOff => "\u{e038}", .Screen => "\u{e039}", .Stop => "\u{e03a}", .Pause => "\u{e03b}"
         .Poll => "\u{e03c}", .Ear => "\u{e03d}", .HangUp => "\u{e03e}", .Call => "\u{e03f}", .Slash => "\u{e040}", .Forward => "\u{e041}"
-        .Expand => "\u{e042}",
+        .Expand => "\u{e042}", .Out => "\u{e013}",
         // Their letters have no drop.
         .Drop => "\u{e024}",
     }
@@ -72,7 +74,7 @@ pub fn full_sign_of(i: Icon) -> str {
         .Live => "\u{e130}", .Shield => "\u{e131}", .Sticker => "\u{e132}", .Clock => "\u{e133}", .Home => "\u{e134}", .Folder => "\u{e135}"
         .Bot => "\u{e136}", .Camera => "\u{e137}", .CameraOff => "\u{e138}", .Screen => "\u{e139}", .Stop => "\u{e13a}", .Pause => "\u{e13b}"
         .Poll => "\u{e13c}", .Ear => "\u{e13d}", .HangUp => "\u{e13e}", .Call => "\u{e13f}", .Slash => "\u{e140}", .Forward => "\u{e141}"
-        .Expand => "\u{e142}",
+        .Expand => "\u{e142}", .Out => "\u{e113}",
         // Their letters have no drop.
         .Drop => "\u{e124}",
     }
@@ -326,6 +328,17 @@ pub fn office_talks(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
         }
         y += 38.0
     }
+    let asks = a.store.asks()
+    if asks.len() > 0 {
+        let fresh = a.store.new_asks()
+        tap(mut v, "asks", 0, 8.0, y, w - 16.0, 32.0, row_style(s, false), .Asks) { mut v =>
+            icon(mut v, "i", 0, .Chat, 23.0, 5.0, 22.0, s.dim)
+            say(mut v, "Message requests (${asks.len()})", 52.0, 0.0, 180.0, 32.0, Pen { size: 14.0, face: if fresh > 0 { ui.FACE_BOLD } else { 0 }, color: s.text })
+            call_mark(mut v, s, fresh, w - 28.0, 32.0)
+        }
+        if a.asks_shown { for i in 0..asks.len() { office_talk(a, s, mut v, asks[i], y + a.ask_line() + i.to_f32() * a.talk_h()) } }
+        y += a.asks_h()
+    }
     say(mut v, "Chats", INSET, y + 2.0, 160.0, 24.0, Pen { size: 13.0, color: s.lesser() })
     y += 30.0
     for id in a.store.talks() {
@@ -374,7 +387,7 @@ pub fn office_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
         tap(mut v, "fold", 0, 20.0, y, 32.0, 32.0, ui.Style { radius: if c.guild == 0 { 16.0 } else { 6.0 }, bg: .Some(s.pale()), hover_bg: .Some(s.paler()) }, .Fold) { mut v => icon(mut v, "i", 0, channel_icon(a, a.open), 6.0, 6.0, 20.0, s.iris) }
     }
     let threads = c.kind is .Text | .News
-    let phone = c.kind is .Dm | .Group && !a.store.bot && !a.in_call(c.id)
+    let phone = c.kind is .Dm | .Group && !a.store.bot && a.can_join(c.id) && !a.in_call(c.id)
     let away = !(a.call.state is .Off) && a.call.channel != a.open && a.prefs.folded
     // From the right end inwards.
     let right = w - 46.0
@@ -410,7 +423,7 @@ pub fn office_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
             x += k
         }
         // What it is about, where there is room left for it.
-        let topic = if c.kind is .Dm && c.people.len() > 0 { a.store.presence(c.people[0]).doing.clone() } else { flat_text(a.store, c.guild, c.topic) }
+        let topic = if c.kind is .Dm && c.people.len() > 0 { a.store.presence(c.people[0]).doing.clone() } else { flat_text(a.store, a.zone, c.guild, c.topic) }
         let room = right - x - 20.0
         if topic != "" && room > 90.0 { let t = cut(mut v, topic, 12.0, 0, room); tell_line(mut v, a, t, x + 12.0, y + 1.0, room, 32.0, Pen { size: 12.0, color: s.faint }) }
     }

@@ -52,6 +52,10 @@ pub enum Float {
 
 /// What something that floats looks like. `Tip` is written in `s.back`, all others in the usual colours.
 pub fn Skin.afloat(s: Skin, what: Float) -> ui.Style {
+    if s.theirs && !(what is .Tip) {
+        return ui.Style { bg: .Some(s.card), radius: if what is .Sheet { 12.0 } else { 8.0 }, border_w: 1.0, border: .Some(their_edge(s, .Card, true))
+            shadow_blur: 24.0, shadow_dy: 12.0, shadow_alpha: 0.24, overlay: what is .Note, fade_enter: what is .Note | .Sheet }
+    }
     let over = what is .Tip | .Note
     let comes = what is .Note | .Sheet
     if what is .Tip { return ui.Style { bg: .Some(s.text), radius: 8.0, overlay: true, blocks_input: false, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.25 } }

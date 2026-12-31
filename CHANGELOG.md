@@ -2,8 +2,48 @@
 
 What people who use bludcord will notice, newest first.
 
-## Not released yet
+## 0.3.3
 
+- `bludcord --preview reply.json --shot reply.png` draws what a bot sends, without Discord or an account, for people and agents
+  who write bots. It reads messages, answers to interactions, forms, and lists of the requests a bot made. The picture is as
+  Discord draws it, dark or light, or with `--look bludcord` as bludcord does.
+- Files and pictures that were sent as hidden are covered until you click on them.
+- Bold, links and the like work in the texts of bots' forms and in the titles of embeds.
+- Code that is marked as `ansi` or `diff` has its colours.
+- A list in a list stands further in from one space on, as in Discord, and long names of an embed's fields are no longer cut.
+- Commands of bots are told everything in the box, without a form that opens over the window: `/lend who:@Ana tool:saw days:3`.
+  Each option offers its choices, people, channels, roles or what the bot suggests as you write, for the mouse and the keyboard.
+  Tab goes from one option to the next. If something is missing or wrong, the caret goes there and nothing you wrote is lost.
+- A picked or dropped file goes to the option of a command that asks for one.
+- Open lists in bots' forms can be gone through with the arrow keys.
+- Activities such as Wordle work: whether a command, a button such as **Play now** or the menu of a message begins one, it opens
+  in a window of its own that shows nothing but the game, and you are signed in already. That takes Chrome, Chromium, Brave,
+  Vivaldi or Edge. If one does not start, `~/.cache/bludcord/activity.txt` says how far it came.
+- When an activity cannot start, bludcord says why.
+- Commands of apps that you added to your own account are there, in every server and conversation.
+- Commands that you may not use in a channel are no longer listed. Those that you may are all there, not only the first eight,
+  with the picture and the name of their app.
+- When several bots have a command of the same name, each says first whose it is, and the one you chose stays chosen while you
+  write on.
+- Commands with a name in your language work; before, they were sent by that name, which Discord does not know.
+- A click on a command that a message names puts it into the box.
+- Bots' lists of people, and options that ask for someone, find everyone in the server, not only those bludcord had seen.
+- What is new in bots' messages is shown: parts that fold, and menus behind three dots. Forms can ask for files and for a colour.
+  What bludcord does not know yet is said, where before it was left out without a word.
+- The main button of a bot no longer has the red of the one that warns, and what is written on it and on the small tag of a bot
+  can be read in every look.
+- In winter, times in summer are right, and the other way round; before, they were an hour off. So are times of another season
+  that you type, such as when an event starts. Dates in quotes and lists are those of your place.
+- A forum shows its posts at once: those Discord has already told of, or those that were there the last time. What each begins
+  with follows when Discord answers, and where Discord asks for a moment's patience, bludcord no longer waits longer than told.
+- Posts in a forum that you have not opened yet stand on a ground with some of the look's accent.
+- On Wayland, Ctrl+V pastes a copied image without `wl-paste` being installed, and JPEG, WebP and GIF as well as PNG. Where
+  nothing can be pasted, bludcord says so.
+- A pasted image is sent whole or not at all. When the program it was copied from stopped halfway, a broken file went out before,
+  which not every Discord could show. Now bludcord asks for it again, and says so if that does not help.
+- On Windows, Ctrl+V pastes files that were copied, and pictures from Print Screen and from programs that copy no PNG.
+- Message requests from people you do not know have a line of their own above the conversations, and do not notify. You read what
+  they wrote and accept or decline; until then nothing can be written.
 - Signing in on Windows: the browser window is an ordinary window with its address bar, in the default browser when it
   can be steered (Chrome, Chromium, Brave, Vivaldi, Edge or Opera), otherwise in another that is there, with a sentence
   saying why. The private browser profile refuses account sign-in and sync from its first start; a profile left by a

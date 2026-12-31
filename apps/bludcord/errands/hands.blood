@@ -5,8 +5,8 @@ pub enum Chore {
     Browse(str)
     Notify { title: str, body: str }
     PickFiles
-    /// A picture on the clipboard becomes a file to send.
-    PastePicture
+    /// A picture that was copied becomes a file to send. Where to read it from and what it is, or `Untold` when that has to be found out.
+    PastePicture { from: ui.HeldAt, ending: str }
     /// The first of these addresses that can be had goes to the clipboard as a picture.
     CopyPicture(Vec<str>)
     /// Clears out old pictures kept on disk.
@@ -51,12 +51,30 @@ pub fn hands_worker(site: Site, home: Home, key: std.sync.Shared<std.sync.Mutex<
                 let paths = desk.Desk.pick_files("Send files")?
                 tell(news, .Picked { paths })
             } catch { desk.Error.Cannot(why) => tell(news, .Note { text: why, bad: true }) }
-            .PastePicture => if desk.Desk.picture_held() is .Some(png) {
+            .PastePicture { from, ending } => {
                 let dir = "${home.cache}/pasted"
                 std.sys.Fs.make_dir_all(dir) catch { _ => {} }
-                let path = "$dir/picture-${std.sys.Clock.wall().ns / 1_000_000}.png"
-                let good = try { std.sys.Fs.write_atomic(path, png)?; true } catch { _ => false }
-                if good { tell(news, .Picked { paths: [path] }) }
+                let path = "$dir/picture-${std.sys.Clock.wall().ns / 1_000_000}.$ending"
+                let why = "There is nothing to paste"
+                let good = match from {
+                    .Nowhere => false
+                    .At(fd) => {
+                        why = "The copied image did not come"
+                        let came = desk.drained_to(fd, path)
+                        let got: Vec<u8> = if came { std.sys.Fs.read(path) catch { _ => [] } } else { [] }
+                        if !came { false } else if desk.whole_picture(got) { true } else {
+                            std.sys.Fs.remove(path) catch { _ => {} }
+                            why = desk.CUT_OFF
+                            // `wl-paste` may be there to ask for it again.
+                            let again: Option<Vec<u8>> = if ending == "png" { desk.Desk.picture_held() catch { _ => .None } } else { .None }
+                            if again is .Some(png) { try { std.sys.Fs.write_atomic(path, png)?; true } catch { _ => false } } else { false }
+                        }
+                    }
+                    .Untold => try {
+                        if desk.Desk.picture_held()? is .Some(png) { try { std.sys.Fs.write_atomic(path, png)?; true } catch { _ => { why = "The image could not be kept"; false } } } else { false }
+                    } catch { desk.Error.Cannot(w) => { why = w; false } }
+                }
+                tell(news, if good { .Picked { paths: [path] } } else { .Note { text: why, bad: true } })
             }
             .CopyPicture(from) => {
                 let face = key.with_mutex { mut p => p.face.clone() }

@@ -57,6 +57,7 @@ pub fn App.recap(a: App) -> Past {
     for id in s.direct {
         if p.direct.len() >= PAST_CHATS { break }
         let .Some(c) = s.channels.get_cloned(id) else { continue }
+        if c.request { continue }
         p.direct.push(id)
         for u in c.people { named.insert(u, true) }
         p.channels.push(move c)

@@ -253,7 +253,7 @@ pub fn App.av_rest(mut a: App) {
 pub fn App.in_call(a: App, channel: u64) -> bool { !(a.call.state is .Off) && a.call.channel == channel }
 pub fn App.can_join(a: App, channel: u64) -> bool {
     let .Some(c) = a.store.channels.get_view(channel) else { return false }
-    match c.kind { .Voice | .Stage => a.store.can(channel, CONNECT), .Dm | .Group => true, _ => false }
+    match c.kind { .Voice | .Stage => a.store.can(channel, CONNECT), .Dm | .Group => !c.request, _ => false }
 }
 
 /// Where the user is, for Discord. Channel 0 is nowhere.

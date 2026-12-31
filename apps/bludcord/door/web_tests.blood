@@ -46,3 +46,10 @@ test "what a browser left behind is cleared for the next one, and the notes stay
         assert clear_profiles("/cache", 1) && !(std.sys.Fs.exists("/cache/sign-in-3") catch { _ => true }) && (std.sys.Fs.exists("/cache/sign-in.txt") catch { _ => false })
     }
 }
+
+test "a window for an activity and one for signing in keep out of each other's folders" {
+    provide { std.sys.Fs = std.sys.MemFs(), std.sys.Clock = Halted } {
+        assert fresh_profile("/cache") == .Some("/cache/sign-in") && fresh_profile("/cache", "activity") == .Some("/cache/activity")
+        assert clear_profiles("/cache", 1, "activity") && !(std.sys.Fs.exists("/cache/activity") catch { _ => true }) && (std.sys.Fs.exists("/cache/sign-in") catch { _ => false })
+    }
+}

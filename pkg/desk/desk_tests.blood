@@ -90,3 +90,18 @@ test "a program is spoken to through the pipes of a browser" {
         assert !c.end(50)
     }
 }
+
+test "a picture that stops halfway is told from a whole one" {
+    let png: Vec<u8> = [0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 3, 'I', 'D', 'A', 'T', 1, 2, 3, 9, 9, 9, 9, 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82]
+    let jpeg: Vec<u8> = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]
+    let webp: Vec<u8> = ['R', 'I', 'F', 'F', 8, 0, 0, 0, 'W', 'E', 'B', 'P', 1, 2, 3, 4]
+    let gif: Vec<u8> = ['G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0, 0, 0, 7, 0x3b]
+    for all in [png.clone(), jpeg, webp, gif.clone()] {
+        assert whole_picture(all)
+        for n in 4..all.len() { assert !whole_picture(all.view_of()[0..n]) }
+    }
+    // What some programs write after the end does no harm, and nothing is said of what is not known.
+    png.push(0)
+    gif.push(0)
+    assert whole_picture(png) && whole_picture(gif) && whole_picture([1, 2, 3]) && !whole_picture([])
+}

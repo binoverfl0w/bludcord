@@ -131,3 +131,22 @@ test "letters are tried in the open form" {
         assert a.form.pick("words") == "Old Sans" && [p.value.clone() for p in a.form.entries[0].picks].contains("Old Sans")
     }
 }
+
+/// Whether all that is written on something full of colour can be read. Some of Glass is only a tint of what is under it.
+fn reads_on_fills(s: Skin) -> bool {
+    for f in [Fill.Push(1), .Push(2), .Push(3), .Push(4), .Stamp] { if contrast(s.ink(.OnFill), laid_on(s.ground, s.fill(f))) < 2.95 { return false } }
+    if !s.theirs { for c in [s.iris, s.love, s.foam] { if contrast(s.back, c) < 2.95 { return false } } }
+    for f in [Fill.Chip, .Bit] { if contrast(s.ink(.Strong), laid_on(s.ground, s.fill(f))) < 2.95 { return false } }
+    contrast(s.ink(.OnTag), laid_on(s.ground, s.fill(.Tag))) >= 2.95 && contrast(s.here_ink(), laid_on(s.ground, s.here())) >= 2.95
+}
+
+test "what is written on a button and on a tag can be read" {
+    for look in [BLOODY, OFFICE, CLEAR, VEIN, GLASS, THEIRS, THEIRS_LIGHT] { for n in COLOUR_ROW { assert reads_on_fills(skin_of(look, n)) } }
+    // Also in colours of one's own, where they can be told apart at all.
+    let some: [u32; 8] = [0x000000, 0xffffff, 0x808080, 0xff0000, 0x00ff00, 0x0000ff, 0x123456, 0xf2e9e1]
+    for ground in some { for text in some { for ink in some {
+        let p = Palette { inks: [ground, ground, text, ink, ink, ink, ink, ink] }
+        if p.clearest() < 7.0 { continue }
+        for look in [BLOODY, OFFICE, CLEAR, VEIN, GLASS] { assert reads_on_fills(dressed(look, p.skin())) }
+    } } }
+}

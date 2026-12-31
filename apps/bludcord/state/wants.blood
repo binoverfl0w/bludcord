@@ -96,7 +96,8 @@ priv fn gather(a: App, mut n: Needs) {
     // Beside the rail: conversations or channels.
     y = -a.slides[Pane.Side.ix()]
     if a.place == 0 {
-        y += 88.0
+        y += 88.0 + a.asks_h()
+        if a.asks_shown { for id in a.store.asks() { n.channel(a, id) } }
         for id in a.store.talks() { if y > 0.0 - a.talk_h() && y < a.h { n.channel(a, id) }; y += a.talk_h() }
     } else {
         n.text(a.store.guild_name(a.place))
@@ -127,7 +128,14 @@ priv fn gather(a: App, mut n: Needs) {
         }
         for h in a.hit_sheets { for w in h.words { if w.size > 0.0 { n.text(w.text) } } }
         n.text(shown_text(a.edit))
-        for h in a.hints { if h.user != 0 { n.user(a, h.user) }; n.text(h.label); n.text(h.note) }
+        n.text(a.hint_head)
+        let (from, to) = a.hints_seen()
+        for i in from..to {
+            let h = a.hints[i]
+            if h.user != 0 { n.user(a, h.user) }
+            if h.pic is .Some(p) { n.pics.push(p.clone()) }
+            n.text(h.label); n.text(h.note)
+        }
         if a.is_forum() {
             let (at, _, _) = a.posts_laid()
             let up = a.slides[Pane.Forum.ix()]
@@ -168,22 +176,24 @@ priv fn gather(a: App, mut n: Needs) {
         .Card { user, .. } => {
             n.user(a, user)
             if avatar_pic(a.store.user(user), 72.0, n.g) is .Some(p) { n.pics.push(p.clone()) }
-            if a.profiles.get_view(user) is .Some(p) { n.text(flat_text(a.store, a.guild(), p.bio)) }
+            if a.profiles.get_view(user) is .Some(p) { n.text(flat_text(a.store, a.zone, a.guild(), p.bio)) }
             if a.store.guilds.get_view(a.guild()) is .Some(k) { for r in k.roles { n.text(r.name) } }
             n.text(a.notes.get_cloned(user) ?? ""); n.text(a.own_status)
         }
         .Form => {
             n.text(a.form.title); n.text(a.form.note)
+            for p in a.form.sheet.pics { if p.what is .Pic(x) { n.pics.push(x.clone()) } }
             for (i, _, _) in a.form.view {
                 let e = a.form.entries[i].clone()
-                n.text(e.label); n.text(e.hint)
+                n.text(e.label); n.text(e.hint); n.text(e.about)
+                for p in e.sheet.pics { if p.what is .Pic(x) { n.pics.push(x.clone()) } }
                 if e.kind is .Tall { n.text(shown_text(e.edit)) }
                 for c in e.chosen { n.text(a.pick_name(e, c)) }
-                if a.form.open == .Some(i) || e.offers { for c in a.picks(e, a.form.query) { n.text(c.label); n.text(c.note); if c.emoji.name != "" { n.pics.push(emoji_pic(c.emoji, 26.0, n.g)) } } }
+                if a.form.open == .Some(i) { for c in a.picks(e, a.form.query) { n.text(c.label); n.text(c.note); if c.emoji.name != "" { n.pics.push(emoji_pic(c.emoji, 26.0, n.g)) } } }
             }
         }
         .Ask { title, text, .. } => { n.text(title); n.text(text) }
-        .Menu { items, .. } => for i in items { n.text(i.label) }
+        .Menu { items, .. } => for i in items { n.text(i.label); n.text(i.note); if i.emoji.name != "" { n.pics.push(emoji_pic(i.emoji, 18.0, n.g)) } }
         .Screens => for k in a.show.all { n.text(k.name); n.text(k.app); if a.demo { n.pics.push(sight_pic(k, n.g)) } }
         _ => {}
     }

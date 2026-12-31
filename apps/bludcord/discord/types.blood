@@ -98,6 +98,9 @@ pub struct Channel {
     pub rate: u64 = 0
     /// The user is in this thread.
     pub joined: bool = false
+    /// A private conversation somebody asks for, until the user accepts it; and whether Discord takes it for spam.
+    pub request: bool = false
+    pub spam: bool = false
 }
 
 /// A mark for posts in a forum.
@@ -200,7 +203,19 @@ pub struct File {
     /// For a voice message: how long, in milliseconds, and how loud, as Discord writes it.
     pub ms: u64 = 0
     pub wave: str = ""
+    /// How a text begins, where Discord would show that.
+    pub peek: str = ""
 }
+
+/// A file that starts so is covered until someone clicks on it.
+pub const VEILED: str = "SPOILER_"
+pub fn File.is_veiled(f: File) -> bool { f.name.starts_with(VEILED) }
+
+const TEXTS: str = " txt md markdown log csv tsv json jsonc yaml yml toml ini cfg conf xml htm html css scss less js mjs cjs jsx ts tsx py rb rs go java kt kts c h cpp hpp cc cs php lua sh bash zsh ps1 bat sql swift dart r scala ex exs erl hs clj vue svelte blood "
+const PACKS: str = " zip rar 7z tar gz tgz bz2 xz zst "
+priv fn ending(name: str) -> str { let all = name.split("."); if all.len() < 2 { "" } else { std.text.lower(all[all.len() - 1]) } }
+pub fn File.is_text(f: File) -> bool { ending(f.name) != "" && TEXTS.contains(" ${ending(f.name)} ") }
+pub fn File.is_pack(f: File) -> bool { ending(f.name) != "" && PACKS.contains(" ${ending(f.name)} ") }
 
 pub fn File.is_sound(f: File) -> bool { f.mime.starts_with("audio/") }
 pub fn File.is_picture(f: File) -> bool {
@@ -222,6 +237,7 @@ pub struct Picture {
     pub proxy: str = ""
     pub w: u64 = 0
     pub h: u64 = 0
+    pub veiled: bool = false
 }
 
 @derive(Eq, Show, std.Json)
@@ -237,7 +253,11 @@ pub struct Embed {
     pub site: str = ""
     pub author: str = ""
     pub author_url: str = ""
+    pub author_pic: Option<Picture> = .None
     pub footer: str = ""
+    pub foot_pic: Option<Picture> = .None
+    /// The time it says it is from, 0 for none.
+    pub at: i64 = 0
     pub facts: Vec<Fact> = []
     pub image: Option<Picture> = .None
     pub thumb: Option<Picture> = .None
@@ -295,7 +315,7 @@ pub struct Message {
     pub poll: Option<Poll> = .None
     pub webhook: bool = false
     pub forwarded: bool = false
-    /// The command that made a bot write this.
+    /// The command that made a bot write this, as it is used: with a slash, or by its name from a menu.
     pub command: str = ""
     /// Who gave it.
     pub asker: str = ""
@@ -321,7 +341,12 @@ pub const FLAG_PARTS: u64 = 32768
 @derive(Eq, Show, std.Json)
 pub struct Choice { pub label: str = "", pub value: str = "", pub note: str = "", pub emoji: Emoji = Emoji {}, pub color: u32 = 0, pub on: bool = false }
 
-/// A button (2) or a list to choose from (3: its own choices, 5: people, 6: roles, 7: both, 8: channels).
+/// One thing in the menu behind a bot's three dots. A heading does nothing.
+@derive(Eq, Show, std.Json)
+pub struct Extra { pub label: str = "", pub note: str = "", pub id: str = "", pub url: str = "", pub emoji: Emoji = Emoji {}, pub off: bool = false, pub hot: bool = false, pub head: bool = false }
+
+/// A button (2), a list to choose from (3: its own choices, 5: people, 6: roles, 7: both, 8: channels), or a
+/// menu behind three dots (25).
 @derive(Eq, Show, std.Json)
 pub struct Knob {
     pub kind: u64 = 2
@@ -336,6 +361,9 @@ pub struct Knob {
     pub most: u64 = 1
     /// The kinds of channel a list of channels offers.
     pub kinds: Vec<u64> = []
+    /// Who or what is chosen already, in a list of people, roles or channels.
+    pub picked: Vec<str> = []
+    pub steps: Vec<Extra> = []
 }
 
 /// What bots build messages of.
@@ -343,12 +371,16 @@ pub struct Knob {
 pub enum Part {
     Say(str)
     Row(Vec<Knob>)
-    /// Text with a button or a small picture beside it.
-    Aside { text: str, knob: Option<Knob>, thumb: Option<Picture> }
+    /// Texts with a button or a small picture beside them.
+    Aside { texts: Vec<str>, knob: Option<Knob>, thumb: Option<Picture> }
     Shots(Vec<File>)
     Doc(File)
     Rule { line: bool, big: bool }
     Frame { color: u32, veiled: bool, parts: Vec<Part> }
+    /// What a click on its heading shows and hides.
+    Fold { label: str, note: str, open: bool, parts: Vec<Part> }
+    /// Something newer than this program, by Discord's number for it.
+    Odd(u64)
 }
 
 /// Whether it reads as something a person wrote, not a notice such as "joined the server".
