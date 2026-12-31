@@ -242,8 +242,23 @@ jobs:
         with: { name: windows-helper, path: dist/helper }
       - name: Put it together
         run: python tools/release/windows_package.py "$VERSION"
+      - name: Make the setup file
+        env:
+          # Or Git's shell takes /D for a folder.
+          MSYS2_ARG_CONV_EXCL: "/D"
+        run: |
+          iscc='/c/Program Files (x86)/Inno Setup 6/ISCC.exe'
+          [ -x "$iscc" ] || choco install innosetup --yes --no-progress
+          "$iscc" /DVersion="$VERSION" tools/release/windows_setup.iss
+          ls -l "dist/bludcord-$VERSION-setup.exe"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: bludcord-windows, path: dist/*.zip, retention-days: 7, compression-level: 0 }
+        with:
+          name: bludcord-windows
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+          retention-days: 7
+          compression-level: 0
       - name: What the helper's tests need
         run: choco install -y --no-progress ffmpeg
       - name: The helper's tests
@@ -277,7 +292,7 @@ jobs:
           version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"/\1/p' apps/bludcord/errands/wire.blood)
           [ "v$version" = "$TAG" ] || { echo "::error::the program says $version, the tag $TAG"; exit 1; }
           cd out && ls -l
-          [ "$(ls | wc -l)" = 3 ]
+          [ "$(ls | wc -l)" = 4 ]
           sha256sum * > SHA256SUMS.txt
           # What is new stands first: bludcord leads the people who have an older one here.
           awk -v v="$version" '/^## /{on = ($0 == "## " v); next} on' ../CHANGELOG.md > ../new.md
