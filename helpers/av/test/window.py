@@ -1,6 +1,6 @@
 """A window of the test's own for screen sharing on Windows: 400x300, left half red, right half blue,
 shown without taking the focus. Colours, title, size and a moving bar can be changed."""
-import ctypes, os, threading, time
+import ctypes, os, threading, time, uuid
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -159,3 +159,25 @@ class TestWindow:
             self.done.wait(5)
         self.thread.join(5)
         self.hwnd = None
+
+
+def capture_refused():
+    """Why Windows itself lets no window of ours be captured, asked without our helper; "" when it does. The servers of GitHub refuse it."""
+    ole, out = ctypes.WinDLL("combase"), ctypes.c_void_p
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+    def guid(text): return GUID.from_buffer_copy(uuid.UUID(text).bytes_le)
+    item, interop, name = guid("79c3f95b-31f7-4ec2-a464-632ef5d30760"), guid("3628e81b-3cac-4c60-b7f4-23ce0e0c3356"), "Windows.Graphics.Capture.GraphicsCaptureItem"
+    ole.WindowsCreateString.argtypes, ole.RoGetActivationFactory.argtypes = [wintypes.LPCWSTR, wintypes.UINT, ctypes.POINTER(out)], [out, ctypes.POINTER(GUID), ctypes.POINTER(out)]
+    ole.RoInitialize(1)
+    text, factory, got = out(), out(), out()
+    ole.WindowsCreateString(name, len(name), ctypes.byref(text))
+    hr = ole.RoGetActivationFactory(text, ctypes.byref(interop), ctypes.byref(factory))
+    if hr < 0: return f"this Windows has no capture of windows (0x{hr & 0xffffffff:08x})"
+    def method(of, at, *kinds): return ctypes.WINFUNCTYPE(ctypes.c_long, out, *kinds)(ctypes.cast(ctypes.cast(of, ctypes.POINTER(out))[0], ctypes.POINTER(out))[at])
+    win = TestWindow(title="bludcord-av capture asked")
+    try:
+        hr = method(factory, 3, wintypes.HWND, ctypes.POINTER(GUID), ctypes.POINTER(out))(factory, win.hwnd, ctypes.byref(item), ctypes.byref(got))
+        if got: method(got, 2)(got)
+    finally: win.close(); method(factory, 2)(factory)
+    return f"this Windows refuses to capture a window (0x{hr & 0xffffffff:08x})" if hr < 0 else ""

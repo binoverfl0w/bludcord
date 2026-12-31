@@ -260,7 +260,8 @@ jobs:
           retention-days: 7
           compression-level: 0
       - name: What the helper's tests need
-        run: choco install -y --no-progress ffmpeg
+        # The full one: the smaller has no AV1 encoder and no speech, and what needs them could not be tried.
+        run: choco install -y --no-progress ffmpeg-full
       - name: The helper's tests
         env: { JOBS: "4" }
         run: python helpers/av/test/check.py dist/bludcord/bludcord-av.exe build/av-test

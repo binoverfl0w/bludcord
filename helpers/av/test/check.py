@@ -1607,6 +1607,10 @@ def main():
         os.makedirs(MEDIA, exist_ok=True)
         make(MEDIA)
     tools()
+    if WINDOWS:
+        from window import capture_refused
+        why = capture_refused()
+        if why: skip.update(dict.fromkeys(("screen_share", "window_silent", "window_share", "window_change", "window_still", "window_auto"), why))
     explicit = bool(sys.argv[3:])
     names = sys.argv[3:] or list(tests)
     default_jobs = min(4, max(2, (os.cpu_count() or 4) // 4)) if WINDOWS else 10
