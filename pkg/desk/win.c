@@ -192,10 +192,14 @@ static void end_job(HANDLE *job) {
 
 uint64_t desk_child_start(const uint8_t *words, uint64_t len, uint64_t at) {
     wchar_t *all = wide(words, len);
-    // Every letter could need a slash before it.
-    wchar_t *line = all ? calloc(2 * (size_t)len + 512, sizeof *line) : NULL;
-    if (!line) { free(all); return 0; }
+    if (!all) return 0;
     const int count = MultiByteToWideChar(CP_UTF8, 0, (const char *)words, (int)len, NULL, 0);
+    // Every letter could need a slash before it, every word has two quotes and a space, and the pipes stand after the first.
+    size_t many = 0;
+    for (int i = 0; i < count; i += (int)wcslen(all + i) + 1) many++;
+    const size_t room = 2 * (size_t)count + 3 * many + 128 + 1;
+    wchar_t     *line = calloc(room, sizeof *line);
+    if (!line) { free(all); return 0; }
     size_t    n = 0, after_program = 0;
     for (int i = 0; i < count; i += (int)wcslen(all + i) + 1) {
         if (n) line[n++] = L' ';
@@ -222,7 +226,7 @@ uint64_t desk_child_start(const uint8_t *words, uint64_t len, uint64_t at) {
         if (at == DESK_AT_PIPES) {
             wchar_t    pipes[128];
             const int  added = swprintf(pipes, 128, L" --remote-debugging-io-pipes=%llu,%llu", (unsigned long long)(uintptr_t)in[1], (unsigned long long)(uintptr_t)out[1]);
-            if (added > 0 && after_program > 0 && n + (size_t)added < 2 * (size_t)len + 512) {
+            if (added > 0 && after_program > 0 && n + (size_t)added < room) {
                 memmove(line + after_program + added, line + after_program, (n - after_program + 1) * sizeof(wchar_t));
                 memcpy(line + after_program, pipes, (size_t)added * sizeof(wchar_t));
                 n += (size_t)added;
@@ -231,15 +235,15 @@ uint64_t desk_child_start(const uint8_t *words, uint64_t len, uint64_t at) {
         // Only these are handed on, whatever else the program has open.
         HANDLE         mine[3] = { in[1], out[1], none };
         STARTUPINFOEXW how = {0};
-        SIZE_T         room = 0;
-        InitializeProcThreadAttributeList(NULL, 1, 0, &room);
-        how.lpAttributeList = malloc(room);
+        SIZE_T         need = 0;
+        InitializeProcThreadAttributeList(NULL, 1, 0, &need);
+        how.lpAttributeList = malloc(need);
         how.StartupInfo.cb = sizeof how;
         how.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         how.StartupInfo.hStdInput = at == DESK_AT_PIPES ? none : in[1];
         how.StartupInfo.hStdOutput = at == DESK_AT_PIPES ? none : out[1];
         how.StartupInfo.hStdError = none;
-        good = how.lpAttributeList && InitializeProcThreadAttributeList(how.lpAttributeList, 1, 0, &room);
+        good = how.lpAttributeList && InitializeProcThreadAttributeList(how.lpAttributeList, 1, 0, &need);
         // Without the system's own folder not even its libraries are found.
         wchar_t   around[300] = L"SystemRoot=";
         const int root = (int)wcslen(around);
@@ -391,6 +395,18 @@ static void icon_size(int *cx, int *cy) {
 
 typedef struct { wchar_t title[64], body[256]; } Note;
 
+/// As much of a text as there is room for, never half of a sign that takes two places.
+static void fit_text(wchar_t *out, size_t room, const wchar_t *from) {
+    size_t n = wcslen(from);
+    if (n >= room) {
+        n = room - 2;
+        if (from[n - 1] >= 0xD800 && from[n - 1] < 0xDC00) n--;
+        out[n] = 0x2026;
+        out[n + 1] = 0;
+    } else out[n] = 0;
+    memcpy(out, from, n * sizeof *out);
+}
+
 /// One belongs to a sign beside the clock, so there is one for as long as the note is shown.
 static DWORD WINAPI show_note(void *arg) {
     Note *note = arg;
@@ -424,9 +440,9 @@ uint64_t desk_notify(const uint8_t *title, uint64_t title_len, const uint8_t *bo
     Note    *note = calloc(1, sizeof *note);
     HANDLE   thread = NULL;
     if (t && b && note) {
-        wcsncpy(note->title, t, 63);
+        fit_text(note->title, 64, t);
         // Without words there is no note.
-        wcsncpy(note->body, *b ? b : L" ", 255);
+        fit_text(note->body, 256, *b ? b : L" ");
         thread = CreateThread(NULL, 0, show_note, note, 0, NULL);
     }
     free(t);
@@ -682,23 +698,25 @@ uint64_t desk_one_start(void) {
     instance_key(key, sizeof key / sizeof key[0]);
     wcscpy(name, L"Local\\");
     wcscat(name, key);
-    HANDLE m = CreateMutexW(NULL, TRUE, name);
-    DWORD  err = GetLastError();
-    if (m && err == ERROR_ALREADY_EXISTS) {
+    // A copy that is just leaving has no window any more but still holds the name. It is waited for, and its place taken.
+    for (int i = 0; i < 1000; i++) {
+        HANDLE m = CreateMutexW(NULL, TRUE, name);
+        DWORD  err = GetLastError();
+        // The handle stays open for as long as the program, which is the name's life.
+        if (!m || err != ERROR_ALREADY_EXISTS) return 1;
         CloseHandle(m);
-        HWND w = NULL;
-        for (int i = 0; i < 200 && !(w = FindWindowW(TRAY_CLASS, key)); i++) Sleep(10);
+        HWND w = FindWindowW(TRAY_CLASS, key);
         if (w) {
             // Windows lets the copy that was just started come to the front, not the one that runs: hand that on.
             DWORD pid = 0;
             GetWindowThreadProcessId(w, &pid);
             (void)AllowSetForegroundWindow(pid);
             PostMessageW(w, RegisterWindowMessageW(L"BludcordTrayShow"), 0, 0);
+            return 0;
         }
-        return 0;
+        Sleep(10);
     }
-    // The handle stays open for as long as the program, which is the name's life.
-    return 1;
+    return 0;
 }
 
 // ---- emoji ----
