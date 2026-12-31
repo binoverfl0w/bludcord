@@ -33,7 +33,7 @@ pub fn contrast(a: ui.Color, b: ui.Color) -> f32 {
 }
 
 /// The first colour on the way from one to another, beginning at `t` of it, that stands out enough from all behind it.
-priv fn apart(from: ui.Color, to: ui.Color, t: f32, need: f32, behind: [ui.Color]) -> ui.Color {
+pub fn told_apart(from: ui.Color, to: ui.Color, t: f32, need: f32, behind: [ui.Color]) -> ui.Color {
     let at = t
     loop {
         let c = mix(from, to, at)
@@ -55,11 +55,11 @@ pub fn Palette.skin(p: Palette) -> Skin {
     // While they are being chosen they may be the same for a moment; the window must not become blank.
     if contrast(text, ground) < 1.6 { text = hue(if light_of(ground) < 0.18 { 0xffffff } else { 0x000000 }) }
     let behind: [ui.Color; 2] = [ground, back]
-    let signs = [apart(hue(p.inks[n]), text, 0.0, LEAST_SIGNS, behind) for n in WORDS + 1..INKS.len()]
+    let signs = [told_apart(hue(p.inks[n]), text, 0.0, LEAST_SIGNS, behind) for n in WORDS + 1..INKS.len()]
     let iris = signs[0]
     let link = signs[4]
     Skin { dark: light_of(text) > light_of(ground), back, ground, card: mix(ground, text, 0.05), raise: mix(ground, text, 0.13), line: mix(ground, text, 0.08)
-        faint: apart(ground, text, 0.58, 4.5, behind), dim: apart(ground, text, 0.78, 5.5, behind), text
+        faint: told_apart(ground, text, 0.58, 4.5, behind), dim: told_apart(ground, text, 0.78, 5.5, behind), text
         love: signs[1], gold: signs[2], foam: signs[3], iris, link, rose: mix(iris, text, 0.2), pine: mix(link, ground, 0.35) }
 }
 

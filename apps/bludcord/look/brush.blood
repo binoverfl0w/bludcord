@@ -175,7 +175,8 @@ pub fn Skin.fill(s: Skin, f: Fill) -> ui.Color {
 /// is quieter.
 pub fn Skin.lead(s: Skin) -> ui.Color {
     let apart = (s.iris.r - s.love.r).abs() + (s.iris.g - s.love.g).abs() + (s.iris.b - s.love.b).abs()
-    if apart < 0.45 { mix(s.pine, s.text, 0.3) } else { s.iris }
+    // What is written on it has the colour of the sides or, in Teams, of the page.
+    if apart < 0.45 { told_apart(s.pine, s.text, 0.3, LEAST_WORDS, [s.back, s.ground]) } else { s.iris }
 }
 
 /// What a plate of a sheet is filled with.
