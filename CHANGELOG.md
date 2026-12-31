@@ -26,7 +26,9 @@ What people who use bludcord will notice, newest first.
   Discord programs such as Vesktop.
 - Windows: bludcord can be started again at once after quitting, and a slow computer has a minute for the browser window
   of the sign-in.
-- Windows: there is a setup file, for the person who runs it and without an administrator.
+- Windows: there is a setup file, for the person who runs it and without an administrator. Uninstalling ends a bludcord that
+  still runs first.
+- Windows: when bludcord already runs but does not answer, starting it again says so instead of ending without a word.
 
 ## 0.3.2
 

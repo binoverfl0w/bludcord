@@ -126,7 +126,8 @@ screen at a time from you, changing password, e-mail or
 two-factor sign-in, and anything Discord wants a captcha for.
 
 Calls were tried against voice servers made for the tests, which speak Discord's protocol as it is documented, **not yet
-against Discord's own**. Windows has not been tried against Discord either. If one does not come about,
+against Discord's own** on Linux. On Windows they have been used with Discord's own servers, on one computer with
+Windows 11. If one does not come about,
 `BLUDCORD_AV_LOG=1 bludcord` says why in the terminal.
 
 Good to know: looking for GIFs loads their previews from the services Discord uses (Tenor, Klipy), which see your
