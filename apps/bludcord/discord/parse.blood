@@ -95,6 +95,7 @@ pub fn channel_of(n: std.json.DocNode, guild: u64, mut people: Vec<User>) -> Cha
         parent: jid(n, "parent_id"), last: jid(n, "last_message_id"), icon: jstr(n, "icon"), nsfw: jbool(n, "nsfw"),
         slow: jnum(n, "rate_limit_per_user"), owner: jid(n, "owner_id"), count: jnum(n, "message_count"),
         tagged: jids(n, "applied_tags"), limit: jnum(n, "user_limit"), rate: jnum(n, "bitrate"), joined: jget(n, "member") is .Some(_),
+        request: jbool(n, "is_message_request"), spam: jbool(n, "is_spam"),
     }
     jeach(n, "available_tags") { t => c.tags.push(Label { id: jid(t, "id"), name: jstr(t, "name"), emoji: Emoji { id: jid(t, "emoji_id"), name: jstr(t, "emoji_name") } }) }
     jeach(n, "permission_overwrites") { o =>

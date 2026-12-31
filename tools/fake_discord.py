@@ -79,7 +79,7 @@ def message(channel, who, text, at=None, **k):
     m = {"id": new_id(at), "channel_id": channel, "type": 0, "content": text, "author": who, "attachments": [], "embeds": [],
          "mentions": [], "mention_roles": [], "mention_everyone": False, "pinned": False,
          "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000000+00:00", time.gmtime(stamp)), "edited_timestamp": None}
-    if channel != DM:
+    if channel != DM and channel not in ASKS:
         m["guild_id"] = GUILD
     m.update(k)
     return m
@@ -92,6 +92,8 @@ def fill():
            "url": f"{BASE}/cdn/attachments/1/77/hill.png", "proxy_url": f"{BASE}/cdn/attachments/1/77/hill.png"}
     channels[PICS] = [message(PICS, ANA, "a hill", now - 500, attachments=[pic])]
     channels[DM] = [message(DM, ANA, "hi there", now - 300)]
+    for i, (u, _) in ASKS.items():
+        channels[i] = [message(i, u, f"hello from {u['username']}", now - 900)]
 
 
 def film(name):
@@ -134,7 +136,7 @@ def ready():
                                   {"id": "2100", "name": "Hosts", "permissions": "0", "position": 2, "color": 0x3E8FB0, "hoist": True, "mentionable": True}],
                         "channels": [ch(GENERAL, 0, "general", 0, topic="Talk"), ch(PICS, 0, "pictures", 1), ch(FORUM, 15, "questions", 2)] + ([ch("2004", 2, "Stairwell", 3)] if CALLS else []),
                         "members": [{"user": ME, "roles": []}, {"user": ANA, "roles": ["2100"]}], "emojis": [], "presences": [], "voice_states": [], "threads": []}] + crowd(),
-            "private_channels": [ch(DM, 1, "", 0, recipients=[ANA])],
+            "private_channels": [ch(DM, 1, "", 0, recipients=[ANA])] + [ch(i, 1, "", 0, recipients=[u], **k) for i, (u, k) in ASKS.items()],
             "read_state": [{"id": GENERAL, "last_message_id": channels[GENERAL][99]["id"], "mention_count": 0}],
             "relationships": [{"id": ANA["id"], "type": 1, "user": ANA}], "presences": [{"user": {"id": ANA["id"]}, "status": "online", "activities": []}]}
 
@@ -233,6 +235,9 @@ logins = []
 KEEPER = "keeper" in sys.argv
 # With "bot" it treats who comes as a bot: another token, servers one by one, less allowed.
 BOT = "bot" in sys.argv
+# Private conversations that strangers ask for: one is accepted and the other declined.
+ASKS = {"3101": (BEN, {"is_message_request": True, "is_message_request_timestamp": "2026-12-01T10:00:00+00:00", "is_spam": False}),
+        "3102": ({"id": "1000077", "username": "prizes", "global_name": "Prizes", "discriminator": "0", "avatar": None}, {"is_message_request": True, "is_spam": True})} if "asks" in sys.argv else {}
 # With "calls" there is a voice channel that all may use.
 CALLS = "calls" in sys.argv
 if "lose-script" in sys.argv:
@@ -749,6 +754,10 @@ class Handler(BaseHTTPRequestHandler):
         if p[-1] == "search":
             hits = [m for m in channels[GENERAL] if unquote(q.get("content", "")) in m["content"]]
             return self.answer(200, {"total_results": len(hits), "messages": [[m] for m in hits[:25]]})
+        if p[0] == "channels" and p[1] in ASKS and p[2:] == ["recipients", "@me"]:
+            c = {"id": p[1], "type": 1, "recipients": [ASKS[p[1]][0]], "last_message_id": channels[p[1]][-1]["id"], "is_message_request": False, "is_spam": False}
+            tell_all("CHANNEL_UPDATE" if verb == "PUT" else "CHANNEL_DELETE", c)
+            return self.answer(200, c)
         if p[-1] == "typing":
             return self.answer(204)
         if p[-1] == "profile":

@@ -93,7 +93,7 @@ class Run:
         os.makedirs(self.home)
         if before:
             before(self.home)
-        server = subprocess.Popen([sys.executable, f"{here}/fake_discord.py", str(self.port), self.log] + {"page": ["lose-script"], "bot": ["bot"], "keeper": ["keeper"], "fresh": ["newer"]}.get(name, []))
+        server = subprocess.Popen([sys.executable, f"{here}/fake_discord.py", str(self.port), self.log] + {"page": ["lose-script"], "bot": ["bot"], "keeper": ["keeper"], "fresh": ["newer"], "asks": ["asks"]}.get(name, []))
         try:
             for _ in range(100):
                 try:
@@ -907,7 +907,38 @@ def main():
             shot 3.png
         """, token="test-token", before=odd, again="wait 1500\nshot 4.png")
 
-    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, shift, fresh, dress, preview)]
+    def asks():
+        # Two strangers ask for a conversation. Nothing pops up for them, nothing can be written before the answer; one is accepted
+        # and then written to, the other declined.
+        out["asks"] = Run("asks", """
+            wait 1500
+            click 36 36
+            wait 600
+            shot 1.png
+            click 180 127
+            wait 500
+            shot 2.png
+            click 180 174
+            wait 1200
+            type too early
+            key enter
+            wait 400
+            shot 3.png
+            click 1162 743
+            wait 700
+            shot 4.png
+            click 700 743
+            type welcome
+            key enter
+            wait 500
+            click 180 174
+            wait 800
+            click 1062 743
+            wait 700
+            shot 5.png
+        """, token="test-token", controls=[(1.2, {"say": "please answer", "in": "3101", "with": {"author": {"id": "1000003", "username": "ben"}}})])
+
+    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, shift, fresh, dress, preview, asks)]
     if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
     # A slow machine is not given everything at once.
     few = len(all_) if SLOW == 1 else 2
@@ -1207,6 +1238,14 @@ def main():
         check("fresh: and one before the last opens in the browser", [l for l in c.called if "blood/releases" in l] == ["xdg-open|https://github.com/anomalyco/blood/releases/tag/v0.0.23|"], c.called)
         kept = json.load(open(f"{c.home}/config/bludcord/prefs.json"))
         check("fresh: it is remembered as told", (kept["newest"], kept["passed"]) == ("99.0.0", "99.0.0") and kept["asked"] > 0, kept)
+
+    if "asks" in out:
+        c = out["asks"]
+        does = [(l["rest"], l["path"].split("/", 3)[-1], (l["body"] or {}).get("content") or (l["body"] or {}).get("consent_status")) for l in c.lines
+                if l.get("rest") in ("PUT", "DELETE") or l.get("rest") == "POST" and l["path"].endswith("/messages")]
+        check("asks: nothing is written before the answer, one is accepted and the other declined",
+              does == [("PUT", "channels/3101/recipients/@me", 2), ("POST", "channels/3101/messages", "welcome"), ("DELETE", "channels/3102/recipients/@me", None)], does)
+        check("asks: who asks does not pop up on the desktop", not any("please answer" in x for x in c.called), c.called)
 
     if "wrong" in out:
         w = out["wrong"]

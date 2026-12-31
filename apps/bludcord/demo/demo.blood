@@ -91,6 +91,7 @@ pub fn demo_start(now: i64) -> Event {
             Channel { id: DIRECT + 1, kind: .Dm, people: [u[5].id], last: id_at(now - 3 * 3_600_000) }
             Channel { id: DIRECT + 2, kind: .Group, name: "Saturday crew", people: [u[2].id, u[3].id, u[6].id], last: id_at(now - DAY) }
             Channel { id: DIRECT + 3, kind: .Dm, people: [u[7].id], last: id_at(now - 4 * DAY) }
+            Channel { id: DIRECT + 4, kind: .Dm, people: [u[10].id], last: id_at(now - 40 * 60_000), request: true }
         ]
         people: u.clone()
         reads: [(SHIP, Read { last: id_at(now - 9 * 60_000) }), (8_000_003, Read { last: 1 }), (8_000_006, Read { last }), (DIRECT, Read { last: 1, pings: 2 }), (DIRECT + 1, Read { last }), (DIRECT + 2, Read { last }), (DIRECT + 3, Read { last }), (BOOKS + 2_000_000, Read { last: 1 }), (7_000_004 + 2_000_000, Read { last: 1, pings: 3 })]
@@ -140,6 +141,10 @@ pub fn demo_page(channel: u64, before: u64, now: i64) -> Vec<Message> {
     if before == 0 && channel == DIRECT {
         for (i, text) in [(4u64, "are you coming on saturday?"), (3u64, "Tadeo is bringing the big speakers, so bring earplugs too"), (1u64, "also I found your screwdriver 🪛 it was in the drum machine")] { out.push(Message { id: id_at(now - i.to_i64() * 120_000), channel, author: u[1].clone(), text: text.clone(), at: now - i.to_i64() * 120_000 }) }
         return out
+    }
+    if channel == DIRECT + 4 {
+        let at = now - 40 * 60_000
+        return if before == 0 { [Message { id: id_at(at), channel, author: u[10].clone(), text: "Hi! I saw your spring tank in the garage. Would you sell one of them?", at }] } else { [] }
     }
     if before == 0 && channel == PARTS { return demo_parts(now) }
     if channel == VENULE { return if before == 0 { demo_vein(now) } else { [] } }
@@ -331,7 +336,10 @@ pub fn demo_answer(j: Job, me: User, now: i64) -> Vec<News> {
             let from = (std.bytes.of_str(emoji.name)[std.bytes.of_str(emoji.name).len() - 1] % 5).to_u64()
             [.Reply(.Reactors { message, emoji: emoji.clone(), people: [u[1 + (from + i) % 8].clone() for i in 0..5] })]
         }
-        .Do(_) | .Fix { .. } | .Hush | .Crowd { .. } => []
+        .Do(_) => if j.path == "/channels/${DIRECT + 4}/recipients/@me" {
+            [.Event(if j.verb is .Put { .ChannelSet { channel: Channel { id: DIRECT + 4, kind: .Dm, people: [demo_people()[10].id], last: id_at(now - 40 * 60_000) }, people: [] } } else { .ChannelGone { id: DIRECT + 4 } })]
+        } else { [] }
+        .Fix { .. } | .Hush | .Crowd { .. } => []
     }
 }
 

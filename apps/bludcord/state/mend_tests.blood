@@ -694,3 +694,50 @@ test "a notification says which group or channel it came from, and only the name
     assert title_told(mut a, said(7002, 300, 2, "are you coming", "")) == "u2"
     assert title_told(mut a, said(7003, 203, 2, "are you coming", ",\"guild_id\":\"100\",\"mentions\":[{\"id\":\"1\",\"username\":\"me\"}]")).starts_with("Annie · #")
 }
+
+// ---- who asks for a conversation ----
+
+priv fn last_wish(a: App) -> Option<Job> {
+    let out: Option<Job> = .None
+    for w in a.wishes { if w is .Ask(j) { out = .Some(j.clone()) } }
+    out
+}
+
+/// Somebody unknown wrote, and another whom Discord takes for spam.
+priv fn asked_for() -> App {
+    let a = signed_in()
+    for (id, who, spam) in [(310u64, 7u64, false), (311, 8, true)] {
+        let _ = a.store.apply(ev("CHANNEL_CREATE", "{\"id\":\"$id\",\"type\":1,\"recipients\":[{\"id\":\"$who\",\"username\":\"u$who\"}],\"last_message_id\":\"${id + 6000}\",\"is_message_request\":true,\"is_spam\":$spam}", 1), 0)
+    }
+    a
+}
+
+test "who asks for a conversation is kept apart from the others" {
+    let a = asked_for()
+    assert a.store.talks() == [300]
+    // What may be spam comes last, although it is newer, and is not counted.
+    assert a.store.asks() == [310, 311]
+    assert a.store.new_asks() == 1
+    assert !a.store.can_send(310) && !a.store.can(310, REACT) && !a.can_join(310)
+    assert a.store.can_send(300) && a.can_join(300)
+}
+
+test "a request does not notify" {
+    let a = asked_for()
+    assert title_told(mut a, said(7001, 310, 7, "hello", "")) == ""
+    assert title_told(mut a, said(7002, 300, 2, "hello", "")) != ""
+    assert a.store.direct_pings() == a.store.pings(300)
+}
+
+test "a request is answered as Discord wants it, and is a conversation once Discord says so" {
+    let a = asked_for()
+    a.deed(.AcceptTalk { channel: 310 })
+    assert last_wish(a) is .Some(j) && j.verb is .Put && j.path == "/channels/310/recipients/@me" && j.body == "{\"consent_status\":2}"
+    assert a.store.is_request(310)
+    a.hear(.Event(ev("CHANNEL_UPDATE", "{\"id\":\"310\",\"type\":1,\"recipients\":[{\"id\":\"7\",\"username\":\"u7\"}],\"last_message_id\":\"6310\"}", 1)))
+    assert a.store.talks().contains(310) && a.store.can_send(310)
+    a.deed(.DeclineTalk { channel: 311 })
+    assert last_wish(a) is .Some(j) && j.verb is .Delete && j.path == "/channels/311/recipients/@me"
+    a.hear(.Event(ev("CHANNEL_DELETE", "{\"id\":\"311\",\"type\":1}", 1)))
+    assert a.store.asks().len() == 0 && a.asks_h() == 0.0
+}

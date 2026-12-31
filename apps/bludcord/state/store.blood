@@ -176,6 +176,8 @@ pub fn Store.bond(s: Store, user: u64) -> Bond { s.bonds.get_cloned(user) ?? .No
 
 pub fn Store.perms(s: Store, channel: u64) -> u64 {
     let .Some(c) = s.channels.get_view(channel) else { return 0 }
+    // Whoever asks for a conversation is answered with yes or no first.
+    if c.request { return VIEW | HISTORY }
     if c.guild == 0 { return ALL }
     let .Some(g) = s.guilds.get_view(c.guild) else { return 0 }
     // A thread has its parent's rights.
@@ -286,11 +288,28 @@ priv fn Store.add_lines(s: Store, mut out: Vec<Line>, id: u64, threads: Map<u64,
     s.voices.for_each { user, v => if v.channel == id { out.push(.Voice { user }) } }
 }
 
-/// Private conversations, the latest first.
+/// Private conversations, the latest first, without those that are only asked for.
 pub fn Store.talks(s: Store) -> Vec<u64> {
-    let out = s.direct.clone()
+    let out = [id for id in s.direct if !s.is_request(id)]
     out.sort_by_key { id => ALL - s.newest(id) }
     out
+}
+
+/// Private conversations somebody asks for, the latest first and what Discord takes for spam at the end.
+pub fn Store.asks(s: Store) -> Vec<u64> {
+    let out = [id for id in s.direct if s.is_request(id)]
+    out.sort_by_key { id => (if s.is_spam(id) { 1u64 } else { 0u64 }, ALL - s.newest(id)) }
+    out
+}
+
+pub fn Store.is_request(s: Store, id: u64) -> bool { if s.channels.get_view(id) is .Some(c) { c.request } else { false } }
+pub fn Store.is_spam(s: Store, id: u64) -> bool { if s.channels.get_view(id) is .Some(c) { c.spam } else { false } }
+
+/// How many of those the user has not looked at yet, spam aside.
+pub fn Store.new_asks(s: Store) -> u64 {
+    let n: u64 = 0
+    for id in s.direct { if s.is_request(id) && !s.is_spam(id) && s.newest(id) > (if s.reads.get_view(id) is .Some(r) { r.last } else { 0 }) { n += 1 } }
+    n
 }
 
 priv fn Store.newest(s: Store, id: u64) -> u64 {
@@ -334,13 +353,13 @@ pub fn Store.guild_news(s: Store, guild: u64) -> (bool, u64) {
 
 pub fn Store.direct_pings(s: Store) -> u64 {
     let n: u64 = 0
-    for id in s.direct { n += s.pings(id) }
+    for id in s.direct { if !s.is_request(id) { n += s.pings(id) } }
     n
 }
 
 pub fn Store.all_pings(s: Store) -> u64 {
     let n: u64 = 0
-    s.reads.for_each { id, r => if r.pings > 0 && s.channels.contains(id) { n += r.pings } }
+    s.reads.for_each { id, r => if r.pings > 0 && s.channels.contains(id) && !s.is_request(id) { n += r.pings } }
     n
 }
 
@@ -356,7 +375,7 @@ pub fn Store.mark_read(mut s: Store, channel: u64) -> bool {
 
 priv fn Store.addressed(s: Store, m: Message) -> bool {
     let .Some(c) = s.channels.get_view(m.channel) else { return false }
-    if c.guild == 0 { return !s.is_muted(m.channel) }
+    if c.guild == 0 { return !c.request && !s.is_muted(m.channel) }
     for u in m.mentions { if u.id == s.me.id { return true } }
     let hush = if s.quiet.get_view(c.guild) is .Some(q) { q.no_everyone } else { false }
     if m.everyone && !hush && !s.is_muted(m.channel) { return true }
@@ -385,6 +404,7 @@ pub fn Store.level(s: Store, channel: u64) -> u64 {
 }
 
 priv fn Store.is_loud(s: Store, channel: u64, ping: bool) -> bool {
+    if s.is_request(channel) { return false }
     let l = s.level(channel)
     if l == 2 || s.is_muted(channel) { return false }
     if let_guild_be(s, channel) { return false }

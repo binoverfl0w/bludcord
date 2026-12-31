@@ -282,6 +282,16 @@ pub fn draw_compose(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
     let y = a.log_top() + a.log_h
     draw_typists(a, s, mut v, h)
     let c = a.store.channels.get_cloned(a.open) ?? Channel { id: 0 }
+    if c.request {
+        put(mut v, "asked", 0, a.box_x(), h - FOOT - 8.0 - 46.0, w, 46.0, ui.Style { radius: if s.office { 4.0 } else { 13.0 }, bg: .Some(s.card) }) { mut v =>
+            icon(mut v, "i", 0, if c.spam { .Warn } else { .Chat }, 15.0, 14.0, 18.0, s.dim)
+            let line = cut(mut v, if c.spam { "Discord takes this for spam" } else { "${a.store.title(a.open)} would like to write to you" }, 14.0, 0, w - 254.0)
+            tell_line(mut v, a, line, 42.0, 0.0, w - 250.0, 46.0, Pen { size: 14.0, color: s.text })
+            word_button(mut v, s, "decline", 0, "Decline", w - 200.0, 6.0, 92.0, 34.0, s.raise, s.text, .Do(.DeclineTalk { channel: a.open }))
+            word_button(mut v, s, "accept", 0, "Accept", w - 100.0, 6.0, 92.0, 34.0, s.iris, s.on_fill(), .Do(.AcceptTalk { channel: a.open }))
+        }
+        return
+    }
     if !a.store.can_send(a.open) {
         put(mut v, "closed", 0, a.box_x(), h - FOOT - 8.0 - 46.0, w, 46.0, ui.Style { radius: 13.0, bg: .Some(s.card) }) { mut v =>
             icon(mut v, "i", 0, .Lock, 15.0, 14.0, 18.0, s.faint)

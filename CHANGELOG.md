@@ -39,6 +39,8 @@ What people who use bludcord will notice, newest first.
 - Posts in a forum that you have not opened yet stand on a ground with some of the look's accent.
 - On Wayland, Ctrl+V pastes a copied image without `wl-paste` being installed, and JPEG, WebP and GIF as well as PNG. Where
   nothing can be pasted, bludcord says so.
+- Message requests from people you do not know have a line of their own above the conversations, and do not notify. You read what
+  they wrote and accept or decline; until then nothing can be written.
 
 ## 0.3.2
 

@@ -96,7 +96,8 @@ priv fn gather(a: App, mut n: Needs) {
     // Beside the rail: conversations or channels.
     y = -a.slides[Pane.Side.ix()]
     if a.place == 0 {
-        y += 88.0
+        y += 88.0 + a.asks_h()
+        if a.asks_shown { for id in a.store.asks() { n.channel(a, id) } }
         for id in a.store.talks() { if y > 0.0 - a.talk_h() && y < a.h { n.channel(a, id) }; y += a.talk_h() }
     } else {
         n.text(a.store.guild_name(a.place))

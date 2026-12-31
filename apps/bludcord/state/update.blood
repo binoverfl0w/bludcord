@@ -534,6 +534,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             a.over = .View { shots: shots.clone(), at: next }
         }
         .ViewMenu { x, y } => a.menu_view(x, y)
+        .Asks => { a.asks_shown = !a.asks_shown }
         .Tab(t) => { a.tab = t; a.slides[Pane.Friends.ix()] = 0.0 }
         .FriendName(t) => a.friend_name = t.clone()
         .FriendGo => {
@@ -1316,7 +1317,7 @@ pub fn App.menu_message(mut a: App, id: u64, x: f32, y: f32, on: Option<u64>, li
         if m.is_talk() { all.push(Item { label: "Open chain", icon: .Chat, deed: .Chain { id } }) }
         if m.is_talk() && m.poll is .None { all.push(Item { label: "Forward", icon: .Forward, deed: .List(.Forward { channel: here, id }) }) }
         if mine && m.is_talk() { all.push(Item { label: "Edit", icon: .Edit, deed: .Edit { id } }) }
-        if rule || dm { all.push(Item { label: if m.pinned { "Unpin" } else { "Pin" }, icon: .Pin, deed: .Pin { id, on: !m.pinned } }) }
+        if rule { all.push(Item { label: if m.pinned { "Unpin" } else { "Pin" }, icon: .Pin, deed: .Pin { id, on: !m.pinned } }) }
         if !dm && m.thread is .None && a.store.can(here, PUBLIC_THREADS) { all.push(Item { label: "Start a thread", icon: .Thread, deed: .Thread { id } }) }
         all.push(Item { label: "Mark unread from here", icon: .Bell, deed: .Unread { id } })
         if m.text != "" { all.push(Item { label: "Copy text", icon: .Copy, deed: .CopyText { id } }) }
@@ -1446,7 +1447,10 @@ priv fn App.menu_for(mut a: App, what: Target, x: f32, y: f32) {
             }
             if c.guild != 0 { all.push(Item { label: "Copy link", icon: .Link, deed: .Copy("https://discord.com/channels/${c.guild}/$id") }) }
             all.push(Item { label: "Copy id", icon: .Copy, deed: .CopyId { id } })
-            if c.kind is .Dm { all.push(Item { label: "Close", icon: .Cross, deed: .CloseTalk { channel: id } }) }
+            if c.request {
+                all.push(Item { label: "Accept", icon: .Check, deed: .AcceptTalk { channel: id } })
+                all.push(Item { label: "Decline", icon: .Cross, deed: .DeclineTalk { channel: id }, hot: true })
+            } else if c.kind is .Dm { all.push(Item { label: "Close", icon: .Cross, deed: .CloseTalk { channel: id } }) }
             if c.kind is .Group { all.push(Item { label: "Leave the group", icon: .Leave, hot: true, deed: sure("Leave ${a.store.title(id)}?", "Someone in it has to bring you back.", "Leave", .CloseTalk { channel: id }) }) }
         }
         .Add => {
@@ -1576,6 +1580,9 @@ pub fn App.deed(mut a: App, d: Deed) {
         .ReadAll { channel } => a.read_channel(channel)
         .ReadGuild { guild: g } => for id in a.store.inside.get_cloned(g) ?? [] { if a.store.unread(id) { a.read_channel(id) } }
         .CopyId { id } => { a.wish(.Clip("$id")); a.say("Copied", false) }
+        // The conversation changes, or goes, once Discord says so.
+        .AcceptTalk { channel } => a.wish(.Ask(Job { tag: .Do("The request could not be accepted"), verb: .Put, path: "/channels/$channel/recipients/@me", body: "{\"consent_status\":2}" }))
+        .DeclineTalk { channel } => a.wish(.Ask(Job { tag: .Do("The request could not be declined"), verb: .Delete, path: "/channels/$channel/recipients/@me" }))
         .CloseTalk { channel } => a.wish(.Ask(Job { tag: .Do("The conversation could not be closed"), verb: .Delete, path: "/channels/$channel" }))
         .LeaveGuild { guild: g } => a.over = .Ask { title: "Leave ${a.store.guild_name(g)}?", text: "You need a new invitation to come back.", yes: "Leave", then: [.LeaveGuildNow { guild: g }] }
         .LeaveGuildNow { guild: g } => a.wish(.Ask(Job { tag: .Do("The server could not be left"), verb: .Delete, path: "/users/@me/guilds/$g" }))

@@ -20,7 +20,7 @@ pub fn App.home_calls(a: App) -> u64 {
     let n = a.store.direct_pings()
     for id in a.faces { n -= std.num.min(a.store.pings(id), n) }
     a.store.bonds.for_each { _, b => if b is .Asking { n += 1 } }
-    n
+    n + a.store.new_asks()
 }
 
 /// Someone's face, or a group's sign, `size` across.

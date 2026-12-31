@@ -93,6 +93,9 @@ pub enum Deed {
     Each(Vec<Deed>)
     CopyId { id: u64 }
     CloseTalk { channel: u64 }
+    /// The answer to somebody who asks for a conversation.
+    AcceptTalk { channel: u64 }
+    DeclineTalk { channel: u64 }
     LeaveGuild { guild: u64 }
     LeaveGuildNow { guild: u64 }
     Talk { user: u64 }
@@ -251,6 +254,8 @@ pub enum Msg {
     Turn { by: i64 }
     ViewMenu { x: f32, y: f32 }
     Tab(Tab)
+    /// Shows or hides those who ask for a conversation.
+    Asks
     FriendName(str)
     FriendGo
     Accept { user: u64 }
@@ -659,6 +664,8 @@ pub struct App {
     pub friend_name: str = ""
     pub posts: Vec<Post> = []
     pub posts_of: u64 = 0
+    /// Those who ask for a conversation are listed, and not only counted.
+    pub asks_shown: bool = false
     /// The first posts of forums that were open before, to be there at once when one is opened again.
     pub forums: Map<u64, Vec<Post>> = Map.new()
     pub reach: Reach = Reach {}
@@ -1108,7 +1115,7 @@ priv fn App.arrange_hits(mut a: App) needs { Meter } {
 /// Lets each scrolling list know how long it is.
 priv fn App.arrange_slides(mut a: App) {
     let side: f32 = 16.0
-    if a.place == 0 { side += a.store.direct.len().to_f32() * a.talk_h() + 92.0 } else { side += a.side_lead(); for l in a.list { side += line_h(l) } }
+    if a.place == 0 { side += a.store.talks().len().to_f32() * a.talk_h() + a.asks_h() + 92.0 } else { side += a.side_lead(); for l in a.list { side += line_h(l) } }
     a.carry_scroll()
     a.limit(.Rail, 80.0 + a.faces.len().to_f32() * RUNG + a.rail.len().to_f32() * 54.0 + 54.0 + 20.0, a.h - 8.0)
     if a.over is .Shelf { a.limit(.Shelf, a.shelf.tall, a.shelf_room()) }
@@ -1156,6 +1163,12 @@ priv fn App.rail_marks(a: App) -> Vec<Rung> {
 
 const TALK_H: f32 = 46.0
 pub fn App.talk_h(a: App) -> f32 { if a.office() { 32.0 } else { TALK_H } }
+/// The line that stands for all who ask for a conversation, and how much it takes together with them when they are shown.
+pub fn App.ask_line(a: App) -> f32 { if a.office() { 38.0 } else { 46.0 } }
+pub fn App.asks_h(a: App) -> f32 {
+    let n = a.store.asks().len()
+    if n == 0 { 0.0 } else { a.ask_line() + if a.asks_shown { n.to_f32() * a.talk_h() + 6.0 } else { 0.0 } }
+}
 /// The room above what a search found: its field, and the words that narrow it.
 pub const FIND_TOP: f32 = 86.0
 pub fn line_h(l: Line) -> f32 { match l { .Group { .. } => 34.0, .Item { deep, .. } => if deep { 30.0 } else { 34.0 }, .Voice { .. } => 28.0 } }

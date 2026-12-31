@@ -328,6 +328,17 @@ pub fn office_talks(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) {
         }
         y += 38.0
     }
+    let asks = a.store.asks()
+    if asks.len() > 0 {
+        let fresh = a.store.new_asks()
+        tap(mut v, "asks", 0, 8.0, y, w - 16.0, 32.0, row_style(s, false), .Asks) { mut v =>
+            icon(mut v, "i", 0, .Chat, 23.0, 5.0, 22.0, s.dim)
+            say(mut v, "Message requests (${asks.len()})", 52.0, 0.0, 180.0, 32.0, Pen { size: 14.0, face: if fresh > 0 { ui.FACE_BOLD } else { 0 }, color: s.text })
+            call_mark(mut v, s, fresh, w - 28.0, 32.0)
+        }
+        if a.asks_shown { for i in 0..asks.len() { office_talk(a, s, mut v, asks[i], y + a.ask_line() + i.to_f32() * a.talk_h()) } }
+        y += a.asks_h()
+    }
     say(mut v, "Chats", INSET, y + 2.0, 160.0, 24.0, Pen { size: 13.0, color: s.lesser() })
     y += 30.0
     for id in a.store.talks() {
@@ -376,7 +387,7 @@ pub fn office_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
         tap(mut v, "fold", 0, 20.0, y, 32.0, 32.0, ui.Style { radius: if c.guild == 0 { 16.0 } else { 6.0 }, bg: .Some(s.pale()), hover_bg: .Some(s.paler()) }, .Fold) { mut v => icon(mut v, "i", 0, channel_icon(a, a.open), 6.0, 6.0, 20.0, s.iris) }
     }
     let threads = c.kind is .Text | .News
-    let phone = c.kind is .Dm | .Group && !a.store.bot && !a.in_call(c.id)
+    let phone = c.kind is .Dm | .Group && !a.store.bot && a.can_join(c.id) && !a.in_call(c.id)
     let away = !(a.call.state is .Off) && a.call.channel != a.open && a.prefs.folded
     // From the right end inwards.
     let right = w - 46.0
