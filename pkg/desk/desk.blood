@@ -21,6 +21,8 @@ pub shareable service Desk {
     fn pick_files(title: str) -> Vec<str> fails { Error }
     /// The picture on the clipboard, as a PNG. Fails where nothing can look for one.
     fn picture_held() -> Option<Vec<u8>> fails { Error }
+    /// The files that were copied, on Windows.
+    fn files_held() -> Vec<str>
     /// Puts a PNG on the clipboard. Fails where that can not be done.
     fn hold_picture(png: [u8]) fails { Error }
     /// Keeps a secret in the desktop's keyring, the Keychain, or the Credential Manager. False when there is none.
@@ -74,7 +76,20 @@ pub layer Desk.Live: Desk needs { std.sys.Process, std.sys.Fs, Native, ui.deskto
             if !able { fail .Cannot("Pasting an image under X11 needs xclip") }
             return .None
         }
-        ui.desktop.clipboard_read_png() catch { _ => .None }
+        let got = ui.desktop.clipboard_read_png() catch { _ => .None }
+        // Print Screen and many programs copy no PNG.
+        if got is .None && std.os.target() is .Windows {
+            let n = Native.picture_make()
+            if n > 0 {
+                let png: Vec<u8> = Vec.filled(n, 0)
+                if Native.picture_take(mut png) == n { return .Some(png) }
+            }
+        }
+        got
+    }
+
+    fn files_held() -> Vec<str> {
+        match std.os.target() { .Windows => ui.desktop.clipboard_read_files() catch { _ => [] }, _ => [] }
     }
 
     fn hold_picture(png: [u8]) fails { Error } {

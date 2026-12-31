@@ -455,7 +455,7 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
                 .Paste => {
                     let got = ""
                     // Some file managers hand over the files they copied only as such, and no text.
-                    let files: Vec<str> = if ui.held(known, .Files) is .At(fd) { ui.file_list(desk.drained(fd, 300)) } else { [] }
+                    let files: Vec<str> = if ui.held(known, .Files) is .At(fd) { ui.file_list(desk.drained(fd, 300)) } else { desk.Desk.files_held() }
                     if files.len() == 0 {
                         let _ = r.with_window(FAR) { mut win => got = win.clipboard_read() ?? "" }
                         files = ui.file_list(got)
