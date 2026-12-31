@@ -9,11 +9,58 @@ test "file names that every folder can have" {
     assert safe_name_in(.Windows, "NUL.txt") == "_NUL.txt" && safe_name_in(.Windows, "com1") == "_com1" && safe_name_in(.Windows, "comet") == "comet"
 }
 
+test "scratch files go to the temporary folder on Windows" {
+    assert scratch_of(.Windows, "/run/user/1", "C:\\Users\\Jöhn\\AppData\\Local\\Temp") == "C:\\Users\\Jöhn\\AppData\\Local\\Temp"
+    assert scratch_of(.Linux, "/run/user/1", "/tmp") == "/run/user/1"
+    assert scratch_of(.Linux, "", "/tmp") == "/tmp"
+    assert scratch_of(.MacOs, "", "/var/folders/t") == "/var/folders/t"
+}
+
 test "folders that the user has named" {
     let text = "# made by xdg-user-dirs-update\nXDG_DESKTOP_DIR=\"$$HOME/Desk\"\nXDG_DOWNLOAD_DIR=\"$$HOME/In\"\nXDG_MUSIC_DIR=\"/data/music\"\nXDG_VIDEOS_DIR=\"$$HOME/\"\n"
     assert named_dir(text, "XDG_DOWNLOAD_DIR", "/home/a") == .Some("/home/a/In")
     assert named_dir(text, "XDG_MUSIC_DIR", "/home/a") == .Some("/data/music")
     assert named_dir(text, "XDG_VIDEOS_DIR", "/home/a") is .None && named_dir(text, "XDG_PICTURES_DIR", "/home/a") is .None
+}
+
+test "closing keeps the program only on Windows with the setting on and an icon beside the clock" {
+    assert closes_to_tray(true, .Windows, true)
+    assert !closes_to_tray(false, .Windows, true)
+    assert !closes_to_tray(true, .Linux, true) && !closes_to_tray(true, .MacOs, true)
+    assert !closes_to_tray(true, .Windows, false)
+}
+
+test "the icon beside the clock is there only where it can be" {
+    assert tray_mode(.Windows, false, false, false, false)
+    assert !tray_mode(.Linux, false, false, false, false) && !tray_mode(.MacOs, false, false, false, false)
+    assert !tray_mode(.Windows, true, false, false, false) && !tray_mode(.Windows, false, true, false, false)
+    assert !tray_mode(.Windows, false, false, true, false) && tray_mode(.Windows, false, false, true, true)
+}
+
+test "the menu beside the clock follows the call" {
+    assert tray_menu(false, false) == ["Open bludcord", "Quit bludcord"]
+    assert tray_menu(true, false) == ["Open bludcord", "Mute", "Leave the call", "Quit bludcord"]
+    assert tray_menu(true, true) == ["Open bludcord", "Unmute", "Leave the call", "Quit bludcord"]
+    assert tray_menu_text(true, false) == "Open bludcord\nMute\nLeave the call\nQuit bludcord"
+}
+
+test "the tip beside the clock counts the mentions" {
+    assert tray_tip(0) == "bludcord"
+    assert tray_tip(1) == "bludcord (1)" && tray_tip(23) == "bludcord (23)"
+}
+
+test "browsers are named, and only the steerable ones are chosen" {
+    assert browser_title("C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe") == "Microsoft Edge"
+    assert browser_title("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe") == "Google Chrome"
+    assert browser_title("C:\\Program Files\\Mozilla Firefox\\firefox.exe") == "Firefox"
+    assert browser_title("/usr/bin/microsoft-edge-stable") == "/usr/bin/microsoft-edge-stable"
+    for p in ["chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "chromium.exe"] {
+        assert browser_steerable("C:\\at\\$p") && browser_title("C:\\at\\$p") != "C:\\at\\$p"
+    }
+    assert !browser_steerable("C:\\Program Files\\Mozilla Firefox\\firefox.exe") && !browser_steerable("C:\\at\\opera.exe")
+    assert browser_note("C:\\at\\firefox.exe", "C:\\at\\msedge.exe") == "Your default browser is Firefox, which cannot be steered, so bludcord opened Microsoft Edge instead."
+    assert browser_note("C:\\at\\msedge.exe", "C:\\at\\msedge.exe") == "" && browser_note("", "C:\\at\\msedge.exe") == ""
+    assert browser_note("C:\\at\\firefox.exe", "C:\\at\\firefox.exe") == ""
 }
 
 test "a program is spoken to" {

@@ -9,7 +9,7 @@
 
 `SHA256SUMS.txt` has the sums of the three.
 
-- **Calls, screen sharing and voice messages work on Linux only** for now; films open in the browser on the others.
+- **Calls, screen sharing and voice messages work on Linux and Windows** for now; films open in the browser on macOS.
 - The Linux and Windows builds need a processor with AVX2 (Intel from 2013, AMD from 2015; not every Pentium or Celeron).
 - The macOS and Windows builds are new. They are built and drawn once with the demo account by a machine, but nobody has used
   them for a day yet: signing in, notifications and choosing files are the first things to try there.

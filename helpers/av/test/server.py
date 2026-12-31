@@ -395,8 +395,9 @@ class Server(asyncio.DatagramProtocol):
                 c.repaired = getattr(c, "repaired", 0) + 1
             c.cache[seq] = (p[:clear], body, ext)
             if len(c.cache) > 3000: del c.cache[next(iter(c.cache))]
-        s = c.stats.setdefault(ssrc, {"first": seq, "last": seq, "got": 0, "before": (0, 0), "have": set()})
+        s = c.stats.setdefault(ssrc, {"first": seq, "last": seq, "got": 0, "frames": 0, "before": (0, 0), "have": set()})
         s["got"] += 1
+        if kind != 120 and p[1] & 128: s["frames"] += 1
         s["have"].add(seq)
         if kind != 120 and (seq - s["last"]) & 0xFFFF in range(2, 200):
             gone = [(s["last"] + 1 + i) & 0xFFFF for i in range(((seq - s["last"]) & 0xFFFF) - 1)]

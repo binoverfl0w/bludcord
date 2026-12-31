@@ -1,0 +1,23 @@
+namespace bludcord
+
+/// A desktop whose keyring fails the test as soon as it is asked for anything.
+layer NoSecrets: desk.Desk {
+    fn browse(_: str) -> bool { false }
+    fn notify(_: str, _: str, _: str) {}
+    fn pick_files(_: str) -> Vec<str> fails { desk.Error } { fail desk.Error.Cannot("none") }
+    fn picture_held() -> Option<Vec<u8>> { .None }
+    fn hold_picture(_: [u8]) fails { desk.Error } { fail desk.Error.Cannot("none") }
+    fn keep_secret(_: str, _: str) -> bool { assert false; false }
+    fn read_secret(_: str) -> str { assert false; "" }
+    fn forget_secret(_: str) { assert false }
+}
+
+test "a test server stays away from the Credential Manager" {
+    if std.os.target() is .Windows { return }
+    let home = Home { near: true, config: "/dev/null/bludcord-nothing" }
+    provide { std.sys.Host, desk.Desk = NoSecrets } {
+        let _ = load_token(home)
+        forget_token(home)
+        assert save_token(home, "test-token") is .Nowhere
+    }
+}

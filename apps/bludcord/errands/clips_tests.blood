@@ -65,6 +65,24 @@ test "what cannot be played is not tried again and again" {
     assert clip_lines(mut b, "play") == 0
 }
 
+test "without the helper a film opens where it is and the helper is not tried again" {
+    let f = File { id: 5, name: "film.mp4", mime: "video/mp4", url: "https://cdn.discordapp.com/attachments/1/5/film.mp4" }
+    let a = looker([f.clone()], [])
+    a.av("devices", "")
+    let _ = a.heard_av(.Gone)
+    assert a.helper is .Missing
+    let said = a.toasts.len()
+    a.wishes.clear()
+    a.play_file(6000, 0)
+    let opened = false
+    let asked = false
+    for w in a.wishes {
+        if w is .Browse(url) { if url == f.url { opened = true } }
+        if w is .Av(_) { asked = true }
+    }
+    assert opened && !asked && a.reel.id == "" && a.toasts.len() == said
+}
+
 test "a window left alone lets go of what played" {
     let a = looker([], [cat_embed()])
     a.focused = false

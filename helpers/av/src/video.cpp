@@ -1,6 +1,7 @@
 #include "video.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 extern "C" {
@@ -162,13 +163,41 @@ void Watcher::run()
 
 // ---- our own
 
-Share::Share(Plan plan, Send send, std::function<void()> began, std::function<void(std::string)> ended)
-  : plan_(std::move(plan)), send_(std::move(send)), began_(std::move(began)), ended_(std::move(ended)), newest_(av_frame_alloc())
+static void normalize(Share::Plan& plan)
 {
-    plan_.w = std::clamp(plan_.w, 64, 3840) / 2 * 2;
-    plan_.h = std::clamp(plan_.h, 64, 2160) / 2 * 2;
-    plan_.fps = std::clamp(plan_.fps, 1, 60);
+    if (plan.w > 0) plan.w = std::clamp(plan.w, 64, 3840) / 2 * 2;
+    else plan.w = 0;  // as large as the source is
+    if (plan.h > 0) plan.h = std::clamp(plan.h, 64, 2160) / 2 * 2;
+    else plan.h = 0;
+    plan.fps = std::clamp(plan.fps, 1, 60);
+}
+
+int share_top_rate(int w, int h, int fps)
+{
+    // About 0.07 bits for a pixel at 30 pictures a second; more pictures cost less each.
+    double most = 0.07 * double(std::max(1, w)) * double(std::max(1, h)) * std::pow(fps / 30.0, 0.7) * 30;
+    return int(std::clamp(most, 300000.0, 16000000.0));
+}
+
+Share::Share(Plan plan, Send send, std::function<void()> began, std::function<void(std::string)> ended,
+             std::function<void(std::string)> renewed)
+  : plan_(std::move(plan)), send_(std::move(send)), began_(std::move(began)), ended_(std::move(ended)),
+    renewed_(std::move(renewed)), newest_(av_frame_alloc())
+{
+    normalize(plan_);
+    next_plan_ = plan_;
     thread_ = std::thread([this] { run(); });
+}
+
+void Share::change(Plan plan)
+{
+    normalize(plan);
+    std::lock_guard lock(m_);
+    if (plan_.what != "screen" || plan.what != "screen") return;
+    if (screen_asks()) plan.source = plan_.source;  // the desktop asks itself; the source is ignored
+    next_plan_ = std::move(plan);
+    change_pending_ = true;
+    wake_.notify_all();
 }
 
 Share::~Share()
@@ -234,13 +263,13 @@ static void encoder_rate(AVCodecContext* c, int rate)
     c->rc_buffer_size = rate / 2;
 }
 
-bool Share::open_encoder(int w, int h)
+bool Share::open_encoder(int w, int h, int fps)
 {
     close_encoder();
-    // About 0.07 bits for a pixel at 30 pictures a second; more pictures cost less each.
-    double most = 0.07 * w * h * std::pow(plan_.fps / 30.0, 0.7) * 30;
-    most_ = int(std::clamp(most, 300000.0, 8000000.0));
-    if (!rate_ || rate_ > most_) rate_ = most_;
+    most_ = share_top_rate(w, h, fps);
+    if (!rate_ || most_ > old_most_ || rate_ > most_) rate_ = most_;
+    old_most_ = most_;
+    int cores = std::max(2, int(std::thread::hardware_concurrency()));
     for (auto name : {"libx264", "libopenh264"}) {
         auto codec = avcodec_find_encoder_by_name(name);
         if (!codec) continue;
@@ -249,10 +278,10 @@ bool Share::open_encoder(int w, int h)
         c->height = h;
         c->pix_fmt = AV_PIX_FMT_YUV420P;
         c->time_base = {1, 1000};
-        c->framerate = {plan_.fps, 1};
-        c->gop_size = plan_.fps * 60;
+        c->framerate = {fps, 1};
+        c->gop_size = fps * 60;
         c->max_b_frames = 0;
-        c->thread_count = w * h > 1000000 ? 4 : 2;
+        c->thread_count = w * h > 1000000 ? std::min(8, cores) : 2;
         c->colorspace = AVCOL_SPC_BT709;
         c->color_primaries = AVCOL_PRI_BT709;
         c->color_trc = AVCOL_TRC_BT709;
@@ -260,10 +289,15 @@ bool Share::open_encoder(int w, int h)
         encoder_rate(c, rate_);
         AVDictionary* o = nullptr;
         if (!strcmp(name, "libx264")) {
-            av_dict_set(&o, "preset", w * h * plan_.fps > 1280 * 720 * 45 ? "superfast" : "veryfast", 0);
+            av_dict_set(&o, "preset", w * h * fps > 1280 * 720 * 45 ? "superfast" : "veryfast", 0);
             av_dict_set(&o, "tune", "zerolatency", 0);
             av_dict_set(&o, "profile", "baseline", 0);
             av_dict_set(&o, "forced-idr", "1", 0);
+        }
+        else {
+            // OpenH264's default is quality mode, which ignores the bitrate the line can take.
+            av_dict_set(&o, "rc_mode", "bitrate", 0);
+            av_dict_set(&o, "allow_skip_frames", "0", 0);
         }
         int r = avcodec_open2(c, codec, &o);
         av_dict_free(&o);
@@ -289,42 +323,76 @@ void Share::run()
     name_thread("av-share");
     bool over = false;
     std::string over_why;
-    bool first = true;
-    auto got = [this, &first](AVFrame* f) {
-        if (std::exchange(first, false)) began_();
-        {
-            std::lock_guard lock(mirror_m_);
-            if (mirror_) mirror_->offer(f, 0);
+    bool tell_renewed = false;
+    std::atomic<bool> first{true};
+    std::atomic<int> gen{0};
+    // What a new source says before it takes over: a window in which nothing moves has only one picture to give.
+    AVFrame* early = av_frame_alloc();
+    bool early_over = false;
+    std::string early_why;
+    Plan plan;
+    {
+        std::lock_guard lock(m_);
+        plan = plan_;
+    }
+    std::unique_ptr<Camera> source;
+    auto make = [&](const Plan& cfg, int my, std::string& why) -> std::unique_ptr<Camera> {
+        auto got = [&, my](AVFrame* f) {
+            {
+                std::lock_guard lock(m_);
+                if (my > gen.load()) {
+                    av_frame_unref(early);
+                    av_frame_ref(early, f);
+                    return;
+                }
+                if (my < gen.load()) return;
+            }
+            if (first.exchange(false)) began_();
+            {
+                std::lock_guard lock(mirror_m_);
+                if (mirror_) mirror_->offer(f, 0);
+            }
+            std::lock_guard lock(m_);
+            if (gen.load() != my) return;
+            av_frame_unref(newest_);
+            if (av_frame_ref(newest_, f) == 0) fresh_ = true;
+            wake_.notify_all();
+        };
+        auto gone = [&, my](std::string reason) {
+            std::lock_guard lock(m_);
+            if (my > gen.load()) {
+                early_over = true;
+                early_why = std::move(reason);
+                return;
+            }
+            if (my < gen.load()) return;
+            over = true;
+            over_why = std::move(reason);
+            wake_.notify_all();
+        };
+        // Opening a portal may wait for the person to choose a window; the destructor waits with us then.
+        if (cfg.what == "camera") return open_camera(cfg.device, cfg.w, cfg.h, cfg.fps, std::move(got), std::move(gone), why);
+        return open_screen(cfg.source, cfg.fps, std::move(got), std::move(gone), why, [this] {
+            std::lock_guard lock(m_);
+            return stop_;
+        });
+    };
+    {
+        int my = ++gen;
+        std::string why;
+        source = make(plan, my, why);
+        if (!source) {
+            std::lock_guard lock(m_);
+            if (!stop_) {
+                over = true;
+                over_why = std::move(why);
+            }
         }
-        std::lock_guard lock(m_);
-        av_frame_unref(newest_);
-        if (av_frame_ref(newest_, f) == 0) fresh_ = true;
-        wake_.notify_all();
-    };
-    auto gone = [&](std::string why) {
-        std::lock_guard lock(m_);
-        over = true;
-        over_why = std::move(why);
-        wake_.notify_all();
-    };
-    std::string why;
-    // Opening may wait for the person to choose a window; the destructor waits with us then.
-    auto source = plan_.what == "camera" ? open_camera(plan_.device, plan_.w, plan_.h, plan_.fps, got, gone, why)
-                                         : open_screen(plan_.fps, got, gone, why, [this] {
-                                               std::lock_guard lock(m_);
-                                               return stop_;
-                                           });
-    if (!source) {
-        std::unique_lock lock(m_);
-        bool asked = stop_;
-        lock.unlock();
-        if (!asked) ended_(why);
-        return;
     }
     auto yuv = av_frame_alloc();
     auto src = av_frame_alloc();
     auto pkt = av_packet_alloc();
-    int64_t step = 1000000 / plan_.fps, next = now_us(), began = next, last_key = 0, last_sent = 0;
+    int64_t step = 1000000 / plan.fps, next = now_us(), began = next, last_key = 0, last_sent = 0;
     int still = 0;
     int w = 0, h = 0;
     std::unique_lock lock(m_);
@@ -338,10 +406,73 @@ void Share::run()
             lock.lock();
             continue;
         }
+        if (std::exchange(change_pending_, false)) {
+            Plan target = next_plan_;
+            bool moved = target.source != plan.source;
+            lock.unlock();
+            if (!moved) {
+                {
+                    std::lock_guard l(m_);
+                    plan_ = target;
+                }
+                plan = target;
+                step = 1000000 / plan.fps;
+                last_key = 0;
+                key_ = true;
+                tell_renewed = true;
+                lock.lock();
+                continue;
+            }
+            std::string why;
+            int candidate = gen.load() + 1;
+            auto next_source = make(target, candidate, why);
+            if (!next_source) {
+                // The old source was never touched; it goes on and the person is told why not the new one.
+                if (why.empty()) why = "The screen could not be captured.";
+                if (renewed_) renewed_(why);
+                lock.lock();
+                av_frame_unref(early);
+                early_over = false;
+                continue;
+            }
+            AVFrame* seen = nullptr;
+            {
+                std::lock_guard l(m_);
+                plan_ = target;
+                gen.store(candidate);
+                av_frame_unref(newest_);
+                fresh_ = early->width > 0;
+                if (fresh_) {
+                    seen = av_frame_clone(early);
+                    av_frame_move_ref(newest_, early);
+                }
+                if (early_over) {
+                    over = true;
+                    over_why = std::move(early_why);
+                }
+            }
+            if (seen) {
+                if (first.exchange(false)) began_();
+                std::lock_guard mirror_lock(mirror_m_);
+                if (mirror_) mirror_->offer(seen, 0);
+            }
+            av_frame_free(&seen);
+            source.reset();
+            source = std::move(next_source);
+            plan = target;
+            step = 1000000 / plan.fps;
+            still = 0;
+            last_key = 0;
+            next = now_us();
+            key_ = true;
+            tell_renewed = true;
+            lock.lock();
+            continue;
+        }
         // New pictures are sent as they come; one that stays is sent again a few times to make it
         // sharp, then once a second, so that nobody takes the silence for a broken line.
         bool have = newest_->width > 0 && quality_ > 0;
-        bool due = have && (fresh_ || key_ || still < plan_.fps || now_us() - last_sent > 1000000);
+        bool due = have && (fresh_ || key_ || still < plan.fps || now_us() - last_sent > 1000000);
         int64_t now = now_us();
         if (!due) {
             if (have) wake_.wait_for(lock, std::chrono::milliseconds(1000));
@@ -349,7 +480,8 @@ void Share::run()
             continue;
         }
         if (now < next) {
-            wake_.wait_for(lock, std::chrono::microseconds(next - now), [&] { return stop_ || over || mirror_poked_; });
+            wake_.wait_for(lock, std::chrono::microseconds(next - now),
+                           [&] { return stop_ || over || mirror_poked_ || change_pending_; });
             continue;
         }
         next = std::max(next + step, now - step);
@@ -360,13 +492,15 @@ void Share::run()
         lock.unlock();
 
         double shrink = 1;
+        int box_w = plan.w > 0 ? plan.w : std::min(src->width, 3840);
+        int box_h = plan.h > 0 ? plan.h : std::min(src->height, 2160);
         if (double p = pixels_; p > 0) {
-            double k = std::sqrt(p / (double(plan_.w) * plan_.h));
+            double k = std::sqrt(p / (double(box_w) * box_h));
             shrink = k > 0.75 ? 1 : k > 0.5 ? 0.75 : k > 0.3 ? 0.5 : 0.3;
         }
         if (quality_ <= 50) shrink = std::min(shrink, 0.5);
         int nw, nh;
-        fit(src->width, src->height, int(plan_.w * shrink), int(plan_.h * shrink), nw, nh);
+        fit(src->width, src->height, int(box_w * shrink), int(box_h * shrink), nw, nh);
         if (nw != w || nh != h || !enc_) {
             w = nw;
             h = nh;
@@ -376,7 +510,7 @@ void Share::run()
             yuv->height = h;
             yuv->colorspace = AVCOL_SPC_BT709;
             yuv->color_range = AVCOL_RANGE_MPEG;
-            if (av_frame_get_buffer(yuv, 0) < 0 || !open_encoder(w, h)) {
+            if (av_frame_get_buffer(yuv, 0) < 0 || !open_encoder(w, h, plan.fps)) {
                 lock.lock();
                 over = true;
                 over_why = "There is no H.264 encoder on this computer.";
@@ -407,6 +541,7 @@ void Share::run()
                 while (avcodec_receive_packet(enc_, pkt) == 0) {
                     send_(pkt->data, size_t(pkt->size), pkt->flags & AV_PKT_FLAG_KEY, at);
                     av_packet_unref(pkt);
+                    if (std::exchange(tell_renewed, false) && renewed_) renewed_(std::string());
                 }
         }
         lock.lock();
@@ -418,5 +553,6 @@ void Share::run()
     av_packet_free(&pkt);
     av_frame_free(&yuv);
     av_frame_free(&src);
+    av_frame_free(&early);
     if (told) ended_(over_why);
 }

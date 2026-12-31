@@ -1,0 +1,13 @@
+namespace bludcord
+
+test "the words for no browser name the other ways in" {
+    assert no_browser_message("") == "No Chrome, Edge, Brave, Vivaldi or Chromium was found. Use the QR code or a token instead."
+    assert no_browser_message("C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe") == "No Chrome, Edge, Brave, Vivaldi or Chromium was found. Use the QR code or a token instead."
+    let firefox = no_browser_message("C:\\Program Files\\Mozilla Firefox\\firefox.exe")
+    assert firefox == "Firefox cannot be steered and no other browser was found. Use the QR code or a token instead."
+    assert firefox.contains("QR code") && firefox.contains("token")
+}
+
+test "the words for browsers that left name them" {
+    assert no_page_message(["Opera", "Microsoft Edge"]) == "Discord's page could not be shown. Tried: Opera, Microsoft Edge. Use the QR code or a token instead."
+}

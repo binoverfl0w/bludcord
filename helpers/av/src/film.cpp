@@ -10,34 +10,106 @@
 extern "C" {
 #include <libavutil/pixdesc.h>
 }
+
+#ifdef _WIN32
+#include <sodium.h>
+
+#include "win/win.hpp"
+#include <sddl.h>
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 #include "json.hpp"
-#include "util.hpp"
 #include "util.hpp"
 
 namespace {
 std::mutex all_m;    // taken before a Film's own
 std::mutex files_m;  // taken after
 std::map<std::string, Film*> all;
+#ifdef _WIN32
+std::map<std::string, HANDLE> files;  // the mapping of each name stays alive until forgotten
+#else
 std::set<std::string> files;
+#endif
 
 std::string new_path()
 {
     static std::atomic<int> count{0};
+#ifdef _WIN32
+    uint8_t r[8];
+    randombytes_buf(r, sizeof r);
+    static const char* const hex = "0123456789abcdef";
+    std::string tail;
+    for (uint8_t b : r) {
+        tail += hex[b >> 4];
+        tail += hex[b & 15];
+    }
+    return "Local\\bludcord-av-" + std::to_string(process_id()) + "-" + std::to_string(++count) + "-" + tail;
+#else
     const char* dir = getenv("XDG_RUNTIME_DIR");
-    return std::string(dir && *dir ? dir : "/tmp") + "/bludcord-av-" + std::to_string(getpid()) + "-" + std::to_string(++count) + ".film";
+    return std::string(dir && *dir ? dir : "/tmp") + "/bludcord-av-" + std::to_string(process_id()) + "-" + std::to_string(++count) + ".film";
+#endif
 }
 
 void forget(const std::string& path)
 {
     if (path.empty()) return;
+#ifdef _WIN32
+    HANDLE h = nullptr;
+    {
+        std::lock_guard lock(files_m);
+        auto it = files.find(path);
+        if (it != files.end()) {
+            h = it->second;
+            files.erase(it);
+        }
+    }
+    if (h) CloseHandle(h);
+#else
     unlink(path.c_str());
     std::lock_guard lock(files_m);
     files.erase(path);
+#endif
 }
+
+#ifdef _WIN32
+// Only the person running this helper may open the pictures of their own screen.
+HANDLE make_mapping(const std::string& path, size_t size)
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return nullptr;
+    DWORD need = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &need);
+    std::vector<uint8_t> buf(need);
+    HANDLE mapping = nullptr;
+    if (need && GetTokenInformation(token, TokenUser, buf.data(), need, &need)) {
+        auto user = reinterpret_cast<TOKEN_USER*>(buf.data());
+        wchar_t* sid = nullptr;
+        if (ConvertSidToStringSidW(user->User.Sid, &sid)) {
+            std::wstring sddl = L"D:P(A;;GA;;;" + std::wstring(sid) + L")";
+            LocalFree(sid);
+            PSECURITY_DESCRIPTOR sd = nullptr;
+            if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &sd, nullptr)) {
+                SECURITY_ATTRIBUTES sa{sizeof sa, sd, FALSE};
+                SetLastError(0);
+                HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, DWORD(uint64_t(size) >> 32),
+                                              DWORD(uint64_t(size)), wide(path).c_str());
+                if (h && GetLastError() == ERROR_ALREADY_EXISTS) {
+                    CloseHandle(h);
+                    h = nullptr;
+                }
+                mapping = h;
+                LocalFree(sd);
+            }
+        }
+    }
+    CloseHandle(token);
+    return mapping;
+}
+#endif
 } // namespace
 
 void fit(int w, int h, int box_w, int box_h, int& out_w, int& out_h)
@@ -64,7 +136,11 @@ Film::~Film()
         if (it != all.end() && it->second == this) all.erase(it);
     }
     if (told_) emit(Obj().s("on", "dark").s("key", key_).done());
+#ifdef _WIN32
+    if (map_) UnmapViewOfFile(map_);
+#else
     if (map_) munmap(map_, map_size_);
+#endif
     forget(path_);
     forget(old_path_);
     av_frame_free(&last_);
@@ -74,7 +150,12 @@ Film::~Film()
 void Film::sweep()
 {
     std::lock_guard lock(files_m);
+#ifdef _WIN32
+    for (auto& [name, h] : files) CloseHandle(h);
+    files.clear();
+#else
     for (auto& f : files) unlink(f.c_str());
+#endif
 }
 
 void Film::seen(const std::string& key)
@@ -133,6 +214,23 @@ bool Film::grow(size_t bytes)
     if (map_ && bytes <= room_) return true;
     size_t room = (bytes + 4095) / 4096 * 4096, size = 4096 + 2 * room;
     std::string path = new_path();
+#ifdef _WIN32
+    HANDLE h = make_mapping(path, size);
+    if (!h) return false;
+    void* p = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, size);
+    if (!p) {
+        CloseHandle(h);
+        return false;
+    }
+    {
+        std::lock_guard lock(files_m);
+        files[path] = h;
+    }
+    if (map_) UnmapViewOfFile(map_);
+    std::string stale = std::exchange(old_path_, std::exchange(path_, path));
+    forget(stale);
+    map_ = static_cast<uint8_t*>(p);
+#else
     int fd = open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return false;
     // Reserved now, for a full disk would otherwise end us on the first write.
@@ -151,6 +249,7 @@ bool Film::grow(size_t bytes)
     }
     if (!stale.empty()) unlink(stale.c_str());
     map_ = static_cast<uint8_t*>(p);
+#endif
     map_size_ = size;
     room_ = room;
     auto word = reinterpret_cast<uint32_t*>(map_);
