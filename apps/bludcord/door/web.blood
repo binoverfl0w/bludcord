@@ -31,7 +31,10 @@ const PHONE_AGAIN: str = "Discord dropped that code. Scan the new one in the win
 const PHONE_REFUSED: str = "Discord takes no code now. Use e-mail and password in that window."
 
 /// How long a browser may take to answer on the pipe before it is taken as unable to be steered.
-const STARTUP_PATIENCE: u64 = 20_000_000_000
+const STARTUP_PATIENCE: u64 = 60_000_000_000
+
+/// How many folders are tried for the browser.
+const PROFILES: u64 = 9
 
 /// A browser that is gone within so many milliseconds is started once more.
 const QUICK: u64 = 15_000
@@ -58,6 +61,17 @@ priv fn quiet_profile(dir: str) -> bool needs { std.sys.Fs } {
     } catch { _ => false }
 }
 
+/// Whether the page has only just come, so that loading it again loses nothing. It has not come yet while `came_at` is 0.
+fn early(came_at: u64, now: u64) -> bool { came_at == 0 || now < came_at + EARLY }
+
+/// Whether Discord's sign-in page itself has arrived, and not a page within it such as a captcha's.
+pub fn page_came(n: std.json.DocNode, web: str) -> bool {
+    if jstr(n, "method") != "Network.responseReceived" { return false }
+    let .Some(p) = jget(n, "params") else { return false }
+    let .Some(r) = jget(p, "response") else { return false }
+    jstr(p, "type") == "Document" && jstr(r, "url").starts_with("$web/login")
+}
+
 /// Opens Discord's sign-in page and waits until someone is in, the window is closed, or the
 /// person goes back.
 fn visit_page(site: Site, home: Home, knocks: std.sync.Channel<Knock>, news: std.sync.Channel<News>) -> Visit needs {
@@ -69,8 +83,8 @@ fn visit_page(site: Site, home: Home, knocks: std.sync.Channel<Knock>, news: std
     if !made { return .Failed("No folder could be made for the browser window. Use the QR code or paste a token instead.") }
     // The notes are about one try to sign in.
     std.sys.Fs.write_atomic("$dir.txt", std.bytes.of_str("")) catch { _ => {} }
-    let end = browse(dir, site, home, knocks, news)
-    clear_profile(dir)
+    let end = browse(cache, site, home, knocks, news)
+    let _ = clear_profiles(cache, if end is .Left { 1 } else { 30 })
     end
 }
 
@@ -114,35 +128,51 @@ priv fn browser_words(browser: str, dir: str, offscreen: bool) -> Vec<str> {
 }
 
 /// An empty profile for a browser, also after one that left or a run that ended badly.
-priv fn fresh_profile(dir: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    clear_profile(dir)
-    let made = try { std.sys.Fs.create_dir_mode(dir, 0o700)?; true } catch { _ => false }
-    made && quiet_profile(dir)
+/// A new folder for the browser. Windows keeps a folder for as long as a browser that is leaving has a file of it open,
+/// so the next name is taken then.
+fn fresh_profile(cache: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    for n in 1..PROFILES + 1 {
+        let dir = profile_at(cache, n)
+        let _ = clear_profile(dir, if n == 1 { 30 } else { 1 })
+        let made = try { std.sys.Fs.create_dir_mode(dir.clone(), 0o700)?; true } catch { _ => false }
+        if made && quiet_profile(dir) { return .Some(dir) }
+    }
+    .None
+}
+
+priv fn profile_at(cache: str, n: u64) -> str { if n == 1 { "$cache/sign-in" } else { "$cache/sign-in-$n" } }
+
+/// Removes every folder a browser was given. Says whether none is left.
+fn clear_profiles(cache: str, tries: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let clean = true
+    for n in 1..PROFILES + 1 { if !clear_profile(profile_at(cache, n), tries) { clean = false } }
+    clean
 }
 
 /// A browser's last helpers may still be writing after it is gone.
-priv fn clear_profile(dir: str) needs { std.sys.Fs, std.sys.Clock } {
-    for _ in 0..30 {
+priv fn clear_profile(dir: str, tries: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..tries {
         let gone = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => !(std.sys.Fs.exists(dir) catch { _ => false }) }
-        if gone { break }
+        if gone { return true }
         std.sys.Clock.sleep(std.time.millis(100))
     }
+    false
 }
 
 /// Tries one browser after the other until one shows a page. A browser may leave at once although nothing is wrong with
 /// it: with an update waiting it changes itself for the new one and starts anew, out of reach of this program. The second
 /// time it stays.
-priv fn browse(dir: str, site: Site, home: Home, knocks: std.sync.Channel<Knock>, news: std.sync.Channel<News>) -> Visit needs {
+priv fn browse(cache: str, site: Site, home: Home, knocks: std.sync.Channel<Knock>, news: std.sync.Channel<News>) -> Visit needs {
     std.sys.Fs, std.sys.Clock, desk.Native,
 } {
-    let log = "$dir.txt"
+    let log = "$cache/sign-in.txt"
     let missing: Vec<str> = []
     let tried: Vec<str> = []
     let token = ""
     for browser in home.browsers {
         let name = desk.browser_title(browser)
         for turn in 0..2 {
-            if !fresh_profile(dir) {
+            let .Some(dir) = fresh_profile(cache) else {
                 note_down(log, "The browser profile could not be prepared, so no browser was started.")
                 return .Failed("The browser window could not be prepared. Use the QR code or paste a token instead.")
             }
@@ -200,6 +230,7 @@ priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.
     let asked: u64 = 0
     let lost: Option<u64> = .None
     let reloads: u64 = 0
+    let came_at: u64 = 0
     let guise: Option<Guise> = .None
     let notes = try { std.sys.Fs.read_text(log)? } catch { _ => "" }
     let refused = ""
@@ -218,7 +249,7 @@ priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.
         } else {
             if wants_out(knocks) { return .Left }
             if !seen && now > born + STARTUP_PATIENCE {
-                note_down(log, "The browser did not answer on its control pipe within 20 seconds. Edge and Chrome refuse remote debugging when they cannot find the local app data folder.")
+                note_down(log, "The browser did not answer on its control pipe within ${STARTUP_PATIENCE / 1_000_000_000} seconds. Edge and Chrome refuse remote debugging when they cannot find the local app data folder.")
                 return .Failed("The browser did not answer. Use the QR code or a token instead.")
             }
             if now > born + PATIENCE {
@@ -226,6 +257,7 @@ priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.
                 return .Failed("Nobody signed in for 15 minutes, so the window was closed. Use the QR code or a token instead.")
             }
             if lost is .Some(at) && now > at + SETTLED {
+                came_at = 0
                 lost = .None
                 reloads += 1
                 count += 1
@@ -260,6 +292,7 @@ priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.
             }
             // How Discord's page describes the browser, for bludcord to look the same afterwards.
             if page_guise(doc.root(), site.api) is .Some(g) { guise = .Some(g) }
+            if page_came(doc.root(), site.web) { came_at = now }
             match page_news(doc.root(), site.api) {
                 .Page(session) => if !done {
                     seen = true
@@ -280,7 +313,7 @@ priv fn watch_page(c: desk.Child, site: Site, home: Home, log: str, knocks: std.
                     done_at = now + TOKEN_SETTLE
                 }
                 .Lost => if !done {
-                    if reloads < RELOADS && now < born + EARLY { lost = .Some(now) }
+                    if reloads < RELOADS && early(came_at, now) { lost = .Some(now) }
                 }
                 .Answer { id, path, status } => {
                     notes = "$notes${(std.sys.Clock.now() - born) / 1_000_000_000} s  $path  $status\n"
