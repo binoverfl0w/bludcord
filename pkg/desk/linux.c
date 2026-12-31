@@ -3,6 +3,8 @@
 #define _GNU_SOURCE
 #endif
 #include "desk.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -10,11 +12,14 @@
 #include <hb-ft.h>
 #include <hb.h>
 #include <malloc.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/prctl.h>
+#include <time.h>
+#include <unistd.h>
 
 // The C libraries here, the graphics driver first among them, free much of what they take while
 // starting. By default most of that stays with the program: every thread has a heap of its own, and
@@ -208,4 +213,62 @@ uint64_t desk_emoji(const uint8_t *text, uint64_t len, uint64_t size, uint8_t *o
     }
     pthread_mutex_unlock(&mu);
     return ok;
+}
+
+// ---- what another program hands over ----
+
+static uint64_t drain_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+
+/// The next of what comes: how many bytes, 0 at its end, -1 when nothing came for `ms`.
+static ssize_t drain_some(int fd, uint8_t *out, size_t cap, uint64_t ms) {
+    for (uint64_t end = drain_now() + ms;;) {
+        uint64_t      now = drain_now();
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        int           r = now >= end ? 0 : poll(&p, 1, (int)(end - now));
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return -1;
+        ssize_t n = read(fd, out, cap);
+        if (n >= 0 || (errno != EINTR && errno != EAGAIN)) return n;
+    }
+}
+
+uint64_t desk_drain(uint64_t fd, uint8_t *out, uint64_t cap, uint64_t ms) {
+    uint64_t n = 0;
+    ssize_t  got = -1;
+    while (n < cap && (got = drain_some((int)fd, out + n, cap - n, ms)) > 0) n += (uint64_t)got;
+    close((int)fd);
+    return got == 0 ? n : 0;
+}
+
+uint64_t desk_drain_to(uint64_t fd, const uint8_t *path, uint64_t len, uint64_t most, uint64_t ms) {
+    char    name[4096];
+    uint8_t part[65536];
+    int     to = -1;
+    if (len < sizeof name) {
+        memcpy(name, path, len);
+        name[len] = 0;
+        to = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    }
+    uint64_t all = 0;
+    ssize_t  got = -1;
+    while (to >= 0 && (got = drain_some((int)fd, part, sizeof part, ms)) > 0) {
+        all += (uint64_t)got;
+        ssize_t put = 0;
+        for (ssize_t at = 0; at < got && all <= most; at += put) {
+            put = write(to, part + at, (size_t)(got - at));
+            if (put < 0 && errno == EINTR) put = 0;
+            if (put < 0) break;
+        }
+        if (put < 0 || all > most) { got = -1; break; }
+    }
+    close((int)fd);
+    if (to < 0) return 0;
+    if (close(to) != 0) got = -1;
+    if (got == 0 && all > 0) return all;
+    unlink(name);
+    return 0;
 }

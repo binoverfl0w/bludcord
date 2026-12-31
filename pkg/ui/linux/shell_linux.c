@@ -2761,6 +2761,7 @@ void blood_ui_wait(uint64_t wait_ms) {
 
 #ifndef UI_LINUX_SHELL_UNITY
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
+UI_LINUX_INTERNAL uint64_t wayland_held_open(LinuxShell *s, uint64_t kind);
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
 UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
 UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
@@ -2775,6 +2776,14 @@ uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
     if (s->kind == UI_SURFACE_WAYLAND) return wayland_clipboard_read(s, out, cap);
     if (s->kind == UI_SURFACE_XCB) return x11_clipboard_read(s, out, cap);
     return 0uLL;
+}
+
+// Files or a picture that were copied, `ui.held` has the rest. X11 has no pipe to give: UINT64_MAX says so.
+uint64_t blood_ui_held_open(uint64_t host, uint64_t kind) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead) return 0uLL;
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_held_open(s, kind);
+    return s->kind == UI_SURFACE_XCB ? UINT64_MAX : 0uLL;
 }
 
 uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {
@@ -3083,6 +3092,8 @@ uint64_t blood_ui_show_alert(
     return 0uLL;
 }
 void blood_ui_wait(uint64_t wait_ms) { (void)wait_ms; }
+uint64_t blood_ui_held_open(uint64_t host, uint64_t kind) { (void)host; (void)kind; return 0uLL; }
+
 uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
     (void)host; (void)out; (void)cap;
     errno = ENOSYS;

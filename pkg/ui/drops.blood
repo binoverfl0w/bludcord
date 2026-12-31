@@ -1,4 +1,4 @@
-/// Files dragged onto a window from other programs.
+/// Files dragged onto a window from other programs, and files and pictures that were copied in them.
 namespace ui
 
 /// What `ui_drops.c` keeps of them. Only for the thread that has the window.
@@ -9,6 +9,8 @@ pub extern service FileDrops {
     fn over() -> u64 = "blood_ui_drops_over"
     fn size() -> u64 = "blood_ui_drops_size"
     fn take(mut out: [u8]) -> u64 = "blood_ui_drops_take"
+    @target(os = "linux")
+    fn held_open(host: u64, kind: u64) -> u64 = "blood_ui_held_open"
 }
 
 /// The paths of the files that were let go of since the last time; none if there were none.
@@ -18,6 +20,33 @@ pub fn dropped_files() -> Vec<str> needs { FileDrops } {
     let room: Vec<u8> = Vec.filled(n, 0u8)
     let got = FileDrops.take(mut room)
     file_list(std.text.from_utf8_lossy(room.view_of()[0u64..got]))
+}
+
+/// What a program can have copied besides text.
+@derive(Eq, Show)
+pub enum Held { Files, Png, Jpeg, Webp, Gif }
+
+/// Where to read what is asked for from.
+@derive(Eq, Show)
+pub enum HeldAt {
+    /// Nothing of the kind was copied.
+    Nowhere
+    /// This descriptor, on any thread; who has it closes it.
+    At(u64)
+    /// The window system has no such way.
+    Untold
+}
+
+/// Asks for what was copied, on Wayland. Only for the thread that has the window.
+pub fn held(host: u64, what: Held) -> HeldAt needs { FileDrops } {
+    match std.os.target() {
+        .Linux => match FileDrops.held_open(host, match what { .Files => 0, .Png => 1, .Jpeg => 2, .Webp => 3, .Gif => 4 }) {
+            0 => .Nowhere
+            0xffff_ffff_ffff_ffff => .Untold
+            n => .At(n - 1)
+        }
+        _ => .Untold
+    }
 }
 
 /// The paths in a `text/uri-list`, which is also how a file manager copies files; none if the text is anything else.

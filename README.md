@@ -187,8 +187,8 @@ On a Mac it is Cmd instead of Ctrl.
 
 It takes Blood 0.0.28 (any `blood` that is installed offers to get it) and `clang` 19 or newer (`BLOOD_CC=clang-20`
 where it has a number); on Linux also the headers of Wayland, xkbcommon, xcb, FreeType, HarfBuzz and fontconfig. At run
-time a browser signs you in. On Linux `zenity` chooses files, `wl-paste` pastes pictures and `wl-copy` (`xclip` under
-X11) copies them, `notify-send` notifies.
+time a browser signs you in. On Linux `zenity` chooses files, `wl-copy` copies pictures (under X11 `xclip` does, and
+pastes them as well), `notify-send` notifies.
 
 `bludcord-av` needs a C++20 compiler and the headers of opus, libpulse, PipeWire, FFmpeg, libsodium, OpenSSL, libcurl (with
 WebSockets), libsystemd, webrtc-audio-processing and rnnoise. `build.sh` fetches Discord's own

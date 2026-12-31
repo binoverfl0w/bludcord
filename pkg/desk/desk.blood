@@ -19,8 +19,8 @@ pub shareable service Desk {
     fn notify(app: str, title: str, body: str)
     /// Lets the user choose files; none of them when they thought better of it. Fails where that can not be asked.
     fn pick_files(title: str) -> Vec<str> fails { Error }
-    /// The picture on the clipboard, as a PNG.
-    fn picture_held() -> Option<Vec<u8>>
+    /// The picture on the clipboard, as a PNG. Fails where nothing can look for one.
+    fn picture_held() -> Option<Vec<u8>> fails { Error }
     /// Puts a PNG on the clipboard. Fails where that can not be done.
     fn hold_picture(png: [u8]) fails { Error }
     /// Keeps a secret in the desktop's keyring, the Keychain, or the Credential Manager. False when there is none.
@@ -60,15 +60,18 @@ pub layer Desk.Live: Desk needs { std.sys.Process, std.sys.Fs, Native, ui.deskto
         got ?? []
     }
 
-    fn picture_held() -> Option<Vec<u8>> {
+    fn picture_held() -> Option<Vec<u8>> fails { Error } {
         if std.os.target() is .Linux {
+            let able = false
             let ways: Vec<Vec<str>> = [["wl-paste", "--no-newline", "--type", "image/png"], ["xclip", "-selection", "clipboard", "-t", "image/png", "-o"]]
             for words in ways {
                 let cmd = command_of(words)
                 std.sys.timeout(mut cmd, 5_000_000_000)
-                let got: Vec<u8> = try { std.sys.run_bytes(cmd, PNG_MOST)?.stdout } catch { _ => continue }
+                let got: Vec<u8> = try { std.sys.run_bytes(cmd, PNG_MOST)?.stdout } catch { _ => { able = able || installed(words[0]); continue } }
+                able = true
                 if got.len() > 8 && got[1] == 'P' && got[2] == 'N' { return .Some(got) }
             }
+            if !able { fail .Cannot("Pasting an image under X11 needs xclip") }
             return .None
         }
         ui.desktop.clipboard_read_png() catch { _ => .None }
@@ -134,6 +137,23 @@ priv fn icon_of(app: str) -> str needs { Native, std.sys.Fs } {
     if path.starts_with("/") { path } else { app.clone() }
 }
 
+/// Reads a short text from a descriptor and closes that; "" when it does not come within `ms`.
+pub fn drained(fd: u64, ms: u64) -> str needs { Native } {
+    match std.os.target() {
+        .Linux => {
+            let room: Vec<u8> = Vec.filled(262_144, 0)
+            let n = Native.drain(fd, mut room, ms)
+            std.text.from_utf8_lossy(room.view_of()[0..n])
+        }
+        _ => ""
+    }
+}
+
+/// Writes what comes from a descriptor to a new file, and closes the descriptor. False when it does not come whole.
+pub fn drained_to(fd: u64, path: str) -> bool needs { Native } {
+    match std.os.target() { .Linux => Native.drain_to(fd, std.bytes.of_str(path), PNG_MOST, 10_000) != 0, _ => false }
+}
+
 /// Text without the markup that a notification's words can have on Linux.
 pub fn bare(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
@@ -185,6 +205,9 @@ pub fn safe_name_in(flavor: std.path.PathFlavor, name: str) -> str {
 }
 
 // ---- running programs ----
+
+/// Whether a program is there to be started.
+priv fn installed(name: str) -> bool needs { std.sys.Process } { ran(["sh", "-c", "command -v \"$$0\"", name.clone()]) }
 
 priv fn command_of(words: Vec<str>) -> std.sys.Command {
     let cmd = std.sys.command(words[0])

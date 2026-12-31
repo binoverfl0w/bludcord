@@ -37,6 +37,8 @@ What people who use bludcord will notice, newest first.
 - A forum shows its posts at once: those Discord has already told of, or those that were there the last time. What each begins
   with follows when Discord answers, and where Discord asks for a moment's patience, bludcord no longer waits longer than told.
 - Posts in a forum that you have not opened yet stand on a ground with some of the look's accent.
+- On Wayland, Ctrl+V pastes a copied image without `wl-paste` being installed, and JPEG, WebP and GIF as well as PNG. Where
+  nothing can be pasted, bludcord says so.
 
 ## 0.3.2
 

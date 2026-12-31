@@ -43,6 +43,19 @@ pub fn box_id() -> ui.Id {
     ui.key("all").child("main").index(0).child("in").child("compose").index(0).child("in").child("boxhold").index(0).child("box")
 }
 
+/// How to get at the picture that was copied, in the first of the forms that keep it best.
+priv fn copied_picture(host: u64) -> Chore needs { ui.FileDrops } {
+    let all: Vec<(ui.Held, str)> = [(ui.Held.Png, "png"), (ui.Held.Jpeg, "jpg"), (ui.Held.Webp, "webp"), (ui.Held.Gif, "gif")]
+    for (what, ending) in all {
+        match ui.held(host, what) {
+            .Nowhere => {}
+            .Untold => return .PastePicture { from: .Untold, ending: "png" }
+            .At(fd) => return .PastePicture { from: .At(fd), ending: ending.clone() }
+        }
+    }
+    .PastePicture { from: .Nowhere, ending: "png" }
+}
+
 /// What the window is a window to.
 pub enum World {
     Discord
@@ -441,9 +454,13 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
                 .CopyPicture(from) => { let _ = k.chores.try_send(.CopyPicture(from.clone())) }
                 .Paste => {
                     let got = ""
-                    let _ = r.with_window(FAR) { mut win => got = win.clipboard_read() ?? "" }
-                    let files = ui.file_list(got)
-                    if files.len() > 0 { a.hear(.Picked { paths: files }) } else if got != "" { if a.form.hold is .Some(n) && a.over is .Form { a.form.entries[n].edit.write(got.replace("\r", "")) } else { a.pasted(got) } } else if !(a.over is .Form) { let _ = k.chores.try_send(.PastePicture) }
+                    // Some file managers hand over the files they copied only as such, and no text.
+                    let files: Vec<str> = if ui.held(known, .Files) is .At(fd) { ui.file_list(desk.drained(fd, 300)) } else { [] }
+                    if files.len() == 0 {
+                        let _ = r.with_window(FAR) { mut win => got = win.clipboard_read() ?? "" }
+                        files = ui.file_list(got)
+                    }
+                    if files.len() > 0 { a.hear(.Picked { paths: files }) } else if got != "" { if a.form.hold is .Some(n) && a.over is .Form { a.form.entries[n].edit.write(got.replace("\r", "")) } else { a.pasted(got) } } else if !(a.over is .Form) { let _ = k.chores.try_send(copied_picture(known)) }
                 }
                 .PickFiles => { let _ = k.chores.try_send(.PickFiles) }
                 .Notify { title, body } => { let _ = k.chores.try_send(.Notify { title: title.clone(), body: body.clone() }) }

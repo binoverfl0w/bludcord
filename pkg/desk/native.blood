@@ -35,6 +35,13 @@ pub shareable extern service Native {
     /// The newest picture: its size as `w << 32 | h`, or 0. With room for it in `out`, also what is on it.
     fn film_frame(slot: u64, mut out: [u8]) -> u64 = "desk_film_frame"
 
+    /// Reads a descriptor to its end and closes it: into `out`, or into a new file. How much that was; 0 when
+    /// it did not end within `ms` of silence or would not fit.
+    @target(os = "linux")
+    priv fn drain(fd: u64, mut out: [u8], ms: u64) -> u64 = "desk_drain"
+    @target(os = "linux")
+    priv fn drain_to(fd: u64, path: [u8], most: u64, ms: u64) -> u64 = "desk_drain_to"
+
     @target(os = "windows")
     priv fn secret_keep(name: [u8], secret: [u8]) -> u64 = "desk_secret_keep"
     @target(os = "windows")

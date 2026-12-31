@@ -73,6 +73,7 @@ typedef struct WlClipOffer {
     struct wl_data_offer *offer;
     char                  mime[WL_CLIP_MIME_CAP];
     int                   rank;
+    uint32_t              held;
     uint64_t              self_token;
 } WlClipOffer;
 
@@ -89,6 +90,7 @@ typedef struct WlClipState {
     struct wl_data_offer          *sel_offer;
     char                           sel_mime[WL_CLIP_MIME_CAP];
     int                            sel_rank;
+    uint32_t                       sel_held;
     struct wl_data_offer          *dnd_offer;
     bool                           dnd_files;
     WlClipOffer                    pending_offers[WL_CLIP_PENDING_CAP];
@@ -204,6 +206,15 @@ static int wl_clip_mime_rank(const char *mime) {
     if (strcmp(mime, "UTF8_STRING") == 0) return 2;
     if (strcmp(mime, "text/plain") == 0) return 1;
     return 0;
+}
+
+// What can be copied besides text, each by the number `ui.Held` has for it.
+static const char *const wl_clip_held[] = { UI_DROP_MIME, "image/png", "image/jpeg", "image/webp", "image/gif" };
+#define WL_CLIP_HELD (sizeof wl_clip_held / sizeof wl_clip_held[0])
+
+static uint32_t wl_clip_held_bit(const char *mime) {
+    for (uint32_t i = 0u; i < WL_CLIP_HELD; i++) if (strcmp(mime, wl_clip_held[i]) == 0) return 1u << i;
+    return 0u;
 }
 
 static uint64_t wl_clip_copy_out(const uint8_t *src, size_t slen, uint8_t *out, uint64_t cap) {
@@ -357,6 +368,7 @@ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *m
     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
         if (cs->pending_offers[i].offer == offer) {
             if (strcmp(mime, UI_DROP_MIME) == 0) cs->pending_offers[i].files = true;
+            cs->pending_offers[i].held |= wl_clip_held_bit(mime);
             if (tok != 0uLL) cs->pending_offers[i].self_token = tok;
             else wl_clip_record_mime(
                 cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime
@@ -365,6 +377,7 @@ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *m
         }
     }
     if (cs->sel_offer == offer) {
+        cs->sel_held |= wl_clip_held_bit(mime);
         if (tok != 0uLL) cs->sel_token = tok;
         else wl_clip_record_mime(cs->sel_mime, WL_CLIP_MIME_CAP, &cs->sel_rank, mime);
     }
@@ -494,9 +507,13 @@ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_
     cs->sel_offer = NULL;
     cs->sel_mime[0] = '\0';
     cs->sel_rank = 0;
+    cs->sel_held = 0u;
     cs->sel_token = 0uLL;
     if (id) {
         cs->sel_offer = id;
+        for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
+            if (cs->pending_offers[i].offer == id) cs->sel_held = cs->pending_offers[i].held;
+        }
         (void)wl_clip_take_pending(cs, id, cs->sel_mime, &cs->sel_rank, &cs->sel_token);
     }
     pthread_mutex_lock(&g_wl_clip_mu);
@@ -2041,6 +2058,29 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, u
     uint64_t ret = wl_clip_copy_out(tmp, got_len, out, cap);
     free(tmp);
     return ret;
+}
+
+// Asks the program that something was copied in for it as `kind`. It is read from what is given back, one
+// more than the descriptor, on any thread: a large picture may take that program a while. 0 when there is none.
+UI_LINUX_INTERNAL uint64_t wayland_held_open(LinuxShell *s, uint64_t kind) {
+    if (!s || !s->wl_dpy || kind >= WL_CLIP_HELD) return 0uLL;
+    if (wl_display_get_error(s->wl_dpy) != 0) { shell_die(s); return 0uLL; }
+    WlClipState *cs = wl_clip_find(s);
+    if (!cs) return 0uLL;
+    if (!wl_clip_dispatch_src_pending(s) || wl_display_dispatch_pending(s->wl_dpy) < 0 ||
+        !wayland_wait(s, 0, 0) ||
+        !wl_clip_dispatch_src_pending(s) || wl_display_dispatch_pending(s->wl_dpy) < 0) {
+        shell_die(s);
+        return 0uLL;
+    }
+    if (cs->owns_sel || !cs->sel_offer || !(cs->sel_held & (1u << kind))) return 0uLL;
+    int fds[2];
+    if (pipe(fds) != 0) return 0uLL;
+    for (int i = 0; i < 2; i++) (void)fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+    wl_data_offer_receive(cs->sel_offer, wl_clip_held[kind], fds[1]);
+    close(fds[1]);
+    if (!wl_clip_flush_receive(s, fds[0])) return 0uLL;
+    return (uint64_t)fds[0] + 1uLL;
 }
 
 #else
