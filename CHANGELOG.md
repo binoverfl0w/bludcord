@@ -2,7 +2,7 @@
 
 What people who use bludcord will notice, newest first.
 
-## Not released yet
+## 0.3.4
 
 - Glass keeps server folders inside the rail. On Windows and macOS, where what is behind a pane is not always blurred, such panes
   and menus are denser, so that the chat no longer shows through what is written on them.
