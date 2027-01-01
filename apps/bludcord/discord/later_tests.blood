@@ -1,0 +1,39 @@
+namespace bludcord
+
+priv fn held(verb: Verb, path: str) -> Later { queued(Job { tag: .Do("No"), verb, path: path.clone() }, 1) }
+
+test "what waits for Discord lets everything else pass, and messages to one channel keep their order" {
+    let g = Gauge {}
+    let all: Vec<Later> = [held(.Post, "/channels/201000/messages"), held(.Post, "/channels/201000/messages"), held(.Post, "/channels/202000/messages")]
+    assert next_pick(all, g, 100) == .Ask(0)
+    all[0].due = 5 * SECOND
+    assert next_pick(all, g, 100) == .Ask(2)
+    let _ = all.remove(2)?
+    assert next_pick(all, g, 4 * SECOND) == .Rest(SECOND)
+    assert next_pick(all, g, 5 * SECOND) == .Ask(0)
+    // What changes one thing keeps its order too, but waits for no message.
+    all.push(held(.Put, "/channels/201000/messages/300000/reactions/a/@me"))
+    all.push(held(.Delete, "/channels/201000/messages/300000/reactions/a/@me"))
+    assert next_pick(all, g, 0) == .Ask(2)
+    g.until.insert(all[2].route.clone(), 3 * SECOND)
+    assert next_pick(all, g, 2 * SECOND + 1) == .Rest(SECOND - 1)
+    // Reading has no order.
+    all.push(held(.Get, "/channels/201000/messages?limit=50"))
+    assert next_pick(all, g, 0) == .Ask(4)
+    g.until.insert("", 2 * SECOND)
+    assert next_pick(all, g, 0) == .Rest(SECOND)
+}
+
+test "nobody is kept waiting for more than a minute, but is told how long it takes" {
+    let g = Gauge {}
+    let all: Vec<Later> = [held(.Post, "/channels/201000/messages")]
+    all[0].due = 60 * SECOND
+    assert next_pick(all, g, 0) == .Rest(SECOND)
+    all[0].due = 7200 * SECOND
+    assert next_pick(all, g, 0) == .Give { at: 0, left: 7200 * SECOND }
+    all[0].job.tag = .Hush
+    all[0].due = 600 * SECOND
+    assert next_pick(all, g, 0) == .Rest(SECOND)
+    assert [put_off(true, s * SECOND) for s in [61u64, 540, 7201, 7140]] == ["Slow mode: the next message can go in 61 s", "Slow mode: the next message can go in 9 min", "Slow mode: the next message can go in 2 h", "Slow mode: the next message can go in 1 h 59 min"]
+    assert put_off(false, 600 * SECOND) == "Discord wants this to wait for 10 min"
+}

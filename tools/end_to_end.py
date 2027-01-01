@@ -987,6 +987,44 @@ def main():
                                                   "members": [{"user": {"id": "1000001", "username": "me", "global_name": "Me", "discriminator": "0", "avatar": None}, "roles": []}], "emojis": [], "presences": [], "voice_states": [], "threads": []}}),
             (2.8, {"say": "are you there", "in": "3001"})])
 
+    def queue():
+        # Slow mode of three seconds: what has to wait goes by itself, in order, and holds nothing else back. Then one of two
+        # hours, which is said at once, and is over as soon as somebody ends it.
+        out["queue"] = Run("queue", """
+            wait 1500
+            click 40 105
+            wait 1000
+            type one
+            key enter
+            wait 300
+            type two
+            key enter
+            wait 200
+            type three
+            key enter
+            wait 300
+            key ctrl+k
+            wait 300
+            type pict
+            wait 200
+            key enter
+            wait 700
+            type elsewhere
+            key enter
+            wait 9000
+            type four
+            key enter
+            wait 400
+            type five
+            key enter
+            wait 700
+            shot 1.png
+            wait 400
+            type six
+            key enter
+            wait 700
+        """, token="test-token", controls=[(2.0, {"do": "slow", "in": "2001", "for": 3 * SLOW}), (11.5, {"do": "slow", "in": "2002", "for": 7200}), (15.95, {"do": "slow", "in": "2002", "for": 0})])
+
     def glass():
         # The demo has a folder with two servers. The smaller window lets its rail scroll.
         Run("glass", """
@@ -1371,7 +1409,7 @@ def main():
             shot 5.png
         """, token="test-token", controls=[(1.2, {"say": "please answer", "in": "3101", "with": {"author": {"id": "1000003", "username": "ben"}}})])
 
-    all_ = (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, glass, folders, keybinds, voice_keys, shift, fresh, dress, preview, asks)
+    all_ = (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, glass, folders, keybinds, voice_keys, queue, shift, fresh, dress, preview, asks)
     if only:
         cases = locals()
         all_ = [cases[name] for name in only]
@@ -1630,6 +1668,15 @@ def main():
         check("and shows it before Discord answers", dark_share(f"{shots}/names-3.png") < 0.97, dark_share(f"{shots}/names-3.png") if os.path.exists(f"{shots}/names-3.png") else "no picture")
         check("signing out takes it away", not os.path.exists(n.past), n.past)
 
+    if "queue" in out:
+        posts = [(l["path"].split("/")[-2], l["body"]["content"]) for l in out["queue"].rest("POST", "/messages")]
+        first = lambda what: next((i for i, x in enumerate(posts) if x[1] == what), 99)
+        last = lambda what: max((i for i, x in enumerate(posts) if x[1] == what), default=99)
+        check("queue: slow mode in one channel holds back no message in another", first("elsewhere") < last("two"), posts)
+        check("queue: what waits for slow mode goes by itself, in the order it was written",
+              last("one") < last("two") < last("three") and posts.count(("2001", "two")) == 2 and posts.count(("2001", "three")) == 2, posts)
+        check("queue: a long slow mode is asked about once, and holds nothing back when it has ended",
+              posts.count(("2002", "five")) == 1 and posts.count(("2002", "six")) == 1, posts)
     if "chain" in out:
         c = out["chain"]
         sent = [l["body"] for l in c.rest("POST", "/channels/2001/messages")]

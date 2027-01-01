@@ -48,7 +48,7 @@ def share(path, colour, box=None):
 class Run:
     """One run of the program with servers of its own. `told` answers what it says to the gateway."""
 
-    def __init__(self, name, play, told=None, media=None, ears=None, dave=1):
+    def __init__(self, name, play, told=None, media=None, ears=None, dave=1, keys=None):
         self.name, self.checks = name, []
         self.port, self.log = free_port(), os.path.join(work.name, f"{name}.log")
         self.home = os.path.join(work.name, name)
@@ -61,6 +61,8 @@ class Run:
         self.heard = os.path.join(self.home, "heard.f32")
         open(self.heard, "wb").close()
         prefs = {"ears": {"input": "tone:440", "output": "raw:" + self.heard, "gate": 1, "clean": False, "echo": False, **(ears or {})}}
+        if keys:
+            prefs["keys"] = keys
         if WINDOWS:
             prefs["notify"] = False
         json.dump(prefs, open(os.path.join(self.home, "config", "bludcord", "prefs.json"), "w"))
@@ -238,7 +240,7 @@ def voice():
         r.weigh("talking")
         a.do("camera", id="c", on=True, device="", w=640, h=360, fps=30)
         r.place(ANA, self_video=True)
-        until(lambda: len([d for d in r.said(4) if d["self_mute"]]) > 0, 15)
+        r.check("the mute shortcut changes the voice state", until(lambda: any(d["self_mute"] for d in r.said(4)), 15), r.said(4))
         time.sleep(0.5)
         try:
             av.hears(a); good = True
@@ -273,7 +275,7 @@ def voice():
         click 785 358
         wait 700
         shot 5.png
-    """, told).go(during)
+    """, told, keys={"mute": {"key": ord("m"), "mods": 9}}).go(during)
     return r
 
 

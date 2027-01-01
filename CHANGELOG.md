@@ -22,6 +22,9 @@ What people who use bludcord will notice, newest first.
   a shared screen, calls, pinned messages and members are new. Holding one down no longer repeats it.
 - When Discord asks bludcord to wait, a late reply can no longer shorten the wait. This also works
   when Discord gives the delay only in the body of its reply.
+- Slow mode in one channel no longer holds back messages in all others. Up to a minute is waited for and the message goes by
+  itself; of a longer wait you are told at once, with how long it takes.
+- A limit from Discord of an hour or more is no longer ignored.
 
 ## 0.3.3
 
