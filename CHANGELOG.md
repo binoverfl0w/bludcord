@@ -4,7 +4,9 @@ What people who use bludcord will notice, newest first.
 
 ## Not released yet
 
-- Glass keeps server folders inside the rail and keeps chat text from obscuring the channel controls and settings.
+- Glass keeps server folders inside the rail. On Windows and macOS, where what is behind a pane is not always blurred, such panes
+  and menus are denser, so that the chat no longer shows through what is written on them.
+- What is behind an open server folder is of one piece in every look.
 - Settings has a Keybinds page for changing or clearing the shortcut that toggles microphone mute while bludcord is focused.
 
 ## 0.3.3

@@ -411,9 +411,17 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
             word_button(mut v, s, "out", 0, "Sign out", w - 48.0 - 104.0, 13.0, 92.0, 34.0, s.fade(s.love, 0.18), s.love, .Do(.SignOut))
         }
         let newer = a.newer()
-        if newer == "" { say(mut v, "bludcord ${VERSION}, written in Blood. Not affiliated with Discord.", 24.0, h - 46.0, w - 52.0, 26.0, Pen { size: 12.0, color: s.faint }) } else {
+        // Up to the buttons. In a narrow window the line is broken in two.
+        let room = w - 24.0 - 274.0 - 8.0
+        let made = "bludcord ${VERSION}, written in Blood."
+        let whose = "Not affiliated with Discord."
+        let small = Pen { size: 12.0, color: s.faint }
+        if newer == "" && width_of(mut v, "$made $whose", 12.0, 0) <= room { say(mut v, "$made $whose", 24.0, h - 46.0, room, 26.0, small) } else if newer == "" {
+            say(mut v, made, 24.0, h - 50.0, room, 17.0, small)
+            say(mut v, whose, 24.0, h - 33.0, room, 17.0, small)
+        } else {
             say(mut v, "bludcord ${VERSION}", 24.0, h - 46.0, 100.0, 26.0, Pen { size: 12.0, color: s.faint })
-            word_button(mut v, s, "newer", 0, "$newer is out: what is new", 124.0, h - 50.0, 216.0, 34.0, s.fade(s.iris, 0.18), s.iris, .PassRelease { look: true })
+            word_button(mut v, s, "newer", 0, if room < 316.0 { "$newer is out" } else { "$newer is out: what is new" }, 124.0, h - 50.0, std.num.min(216.0, room - 100.0), 34.0, s.fade(s.iris, 0.18), s.iris, .PassRelease { look: true })
         }
         word_button(mut v, s, "keys", 0, "Keybinds", w - 274.0, h - 50.0, 94.0, 34.0, s.raise, s.text, .Keybinds)
         if !a.store.bot { word_button(mut v, s, "sound", 0, "Sound and camera", w - 26.0 - 146.0, h - 50.0, 146.0, 34.0, s.raise, s.text, .Do(.Fill(.Sound))) }

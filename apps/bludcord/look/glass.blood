@@ -45,12 +45,22 @@ pub fn glass_fill(s: Skin, f: Fill) -> ui.Color {
 pub const RIM: f32 = 8.0
 pub const GLASS_RAIL_EDGE: f32 = 6.0
 pub const GLASS_RAIL_RADIUS: f32 = 30.0
-pub const GLASS_CONTROL_OPACITY: f32 = 0.97
+/// Whether a system blurs what is behind a pane: Linux does it for all, the Mac for those on a layer of their own (`over`),
+/// Windows for none.
+pub fn blurs(os: std.os.Os, over: bool) -> bool { match os { .Windows => false, .MacOs => over, _ => true } }
 
-/// A pane of glass. `held` is how dense it is at least, for what has to be read over anything.
-pub fn pane(s: Skin, radius: f32, held: f32) -> ui.Style {
+/// How dense a pane is: as much as it is `held`, and more where what is behind it stays sharp. Light letters show through a
+/// dark pane sooner than dark ones through a light pane.
+pub fn density(dark: bool, held: f32, blurred: bool) -> f32 {
+    let least = std.num.max(if dark { 0.38 } else { 0.42 }, held)
+    if blurred { least } else { std.num.max(least, if dark { 0.96 } else { 0.93 }) }
+}
+
+/// A pane of glass. `held` is how dense it is at least, for what has to be read over anything; `over` is whether it lies on
+/// a layer of its own.
+pub fn pane(s: Skin, radius: f32, held: f32, over: bool = false) -> ui.Style {
     let white = hue(0xffffff)
-    let thick = std.num.max(if s.dark { 0.38 } else { 0.42 }, held)
+    let thick = density(s.dark, held, blurs(std.os.target(), over))
     ui.Style { radius, squircle: false, blocks_input: false
         bg: .Some(if s.dark { fade(mix(s.ground, white, 0.11), thick) } else { fade(mix(s.ground, white, 0.8), thick) })
         glass: .Surface, frost: 1.0, border: .Some(fade(white, if s.dark { 0.75 } else { 1.0 }))
@@ -103,14 +113,13 @@ pub fn draw_panes(a: App, s: Skin, mut v: ui.View<Msg>) {
     }
     if !paged { return }
     let (name, tools) = head_parts(a, s, mut v, w)
-    // Keep the chat visible as it passes beneath the controls without obscuring their text.
-    lay(mut v, "namepane", x + 6.0, 12.0, name, 44.0, pane(s, 22.0, GLASS_CONTROL_OPACITY))
-    lay(mut v, "toolpane", x + w - tools, 12.0, tools, 44.0, pane(s, 22.0, GLASS_CONTROL_OPACITY))
+    lay(mut v, "namepane", x + 6.0, 12.0, name, 44.0, pane(s, 22.0, 0.0))
+    lay(mut v, "toolpane", x + w - tools, 12.0, tools, 44.0, pane(s, 22.0, 0.0))
     if a.stage_h > 0.0 { lay(mut v, "stagepane", x + 6.0, 8.0 + HEAD + 4.0, a.log_w - 12.0, a.stage_h - 8.0, pane(s, 26.0, 0.0)) }
     if a.panel_now() is .None {} else { let pw = a.panel_w(); lay(mut v, "listpane", x + w - pw + 6.0, HEAD + 12.0, pw - 6.0, a.h - HEAD - 20.0, pane(s, 26.0, 0.0)) }
     if a.store.can_send(a.open) && !(a.stage_big && a.stage_h > 0.0) {
         let high = a.box_h + a.compose_more()
-        lay(mut v, "boxpane", x + a.box_x(), 8.0 + a.log_top() + a.log_h, a.log_w - a.box_x() * 2.0, high, pane(s, std.num.min(high * 0.5, 24.0), GLASS_CONTROL_OPACITY))
+        lay(mut v, "boxpane", x + a.box_x(), 8.0 + a.log_top() + a.log_h, a.log_w - a.box_x() * 2.0, high, pane(s, std.num.min(high * 0.5, 24.0), 0.0))
     }
 }
 

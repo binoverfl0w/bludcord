@@ -60,7 +60,7 @@ pub fn Skin.afloat(s: Skin, what: Float) -> ui.Style {
     let comes = what is .Note | .Sheet
     if what is .Tip { return ui.Style { bg: .Some(s.text), radius: 8.0, overlay: true, blocks_input: false, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.25 } }
     // Only on a layer of its own is what lies right behind it blurred.
-    if s.glass { return ui.Style { blocks_input: true, overlay: !(what is .Tools), fade_enter: comes, ..pane(s, if what is .Sheet { 26.0 } else { 18.0 }, if what is .List { 0.72 } else if what is .Sheet { GLASS_CONTROL_OPACITY } else if s.dark { 0.5 } else { 0.58 }) } }
+    if s.glass { return ui.Style { blocks_input: true, overlay: !(what is .Tools), fade_enter: comes, ..pane(s, if what is .Sheet { 26.0 } else { 18.0 }, if what is .List { 0.72 } else if s.dark { 0.5 } else { 0.58 }, !(what is .Tools)) } }
     let radius: f32 = match what { .Tools => 11.0, .Sheet => if s.vein { 18.0 } else { 12.0 }, _ => if s.vein { 16.0 } else { 12.0 } }
     let (blur, down): (f32, f32) = match what { .Tools => (12.0, 3.0), .Sheet => (28.0, 10.0), _ => (22.0, 6.0) }
     let line = if s.office { s.tone(0xe0e0e0, s.text, 0.16) } else if s.clear || what is .Tools { s.raise } else { s.faint }

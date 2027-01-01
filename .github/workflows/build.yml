@@ -89,7 +89,7 @@ jobs:
         part: [names phone stickers day, left page gone files pictures, acts wrong chain, shaky bot plays bots keeper, rail fresh, apps preview]
         # What came later. The names of these jobs are what the rules of `main` wait for, so they stay as they are.
         include:
-          - { part: rail fresh, more: shift dress glass keybinds }
+          - { part: rail fresh, more: shift dress glass folders keybinds }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }

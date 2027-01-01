@@ -218,12 +218,7 @@ priv fn rail_rows(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) -> (u64, str, f3
         if y > up - 60.0 && y < up + h {
             match k {
                 .Guild { id, inside } => {
-                    if inside {
-                        if s.glass {
-                            let last = n == a.rail.len() || !(a.rail[n] is .Guild { inside: true, .. })
-                            glass_folder_row(s, mut v, n, y, 0.0, if last { 18.0 } else { 0.0 })
-                        } else { plate(mut v, 9.0, y - 4.0, 54.0, 54.0, if s.clear { 16.0 } else { 0.0 }, s.fade(s.text, 0.045)) }
-                    }
+                    if inside { rail_folder_row(s, mut v, n, y, false, a.folder_ends(n)) }
                     if a.store.guilds.get_view(id) is .Some(g) { if server(a, s, mut v, n, y, id, g.name, g.icon, g.up) { named = id; beside = y - up } }
                 }
                 .Folder { id, open } => for f in a.store.folders { if f.id == id { if folder(a, s, mut v, n, y, f, open) { shut = a.folder_name(f); beside = y - up } } }
@@ -287,9 +282,7 @@ priv fn folder(a: App, s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, f: Folder, 
     let here = false
     for g in f.guilds { let (x, p) = a.store.guild_news(g); news = news || x; pings += p; if g == a.place { here = true } }
     let tint = if f.color != 0 { hue(f.color) } else { s.iris }
-    if !open { pip(s, mut v, n, y, here, over, news) }
-    else if s.glass { glass_folder_row(s, mut v, n, y, 18.0, 0.0) }
-    else { plate(mut v, 9.0, y - 4.0, 54.0, 54.0, if s.vein { 27.0 } else { 18.0 }, s.fade(s.text, 0.045)) }
+    if !open { pip(s, mut v, n, y, here, over, news) } else { rail_folder_row(s, mut v, n, y, true, a.folder_ends(n)) }
     tap_in(mut v, "folder", n, 13.0 - rail_edge(s), y, 46.0, 46.0, ui.Style { radius: if s.vein { 23.0 } else { 15.0 }, radii: if s.glass { .Some(ui.CornerRadii.new(13.0, 13.0, 13.0, 13.0)) } else { .None }, bg: .Some(mix(s.card, tint, if over { 0.38 } else { 0.24 })), clip_children: true, opacity: if a.carried(what) { 0.3 } else { 1.0 } }, .Folder { id: f.id }, { move ev => rung_reply(a, what, move ev) }) { mut v =>
         if open { icon(mut v, "i", 0, .Folder, 12.0, 12.0, 22.0, mix(tint, s.text, 0.3)); return }
         for i in 0..std.num.min(f.guilds.len(), 4) {
@@ -305,12 +298,19 @@ priv fn folder(a: App, s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, f: Folder, 
     over
 }
 
-/// The rail group stays within the glass pane and ends with its last member.
-priv fn glass_folder_row(s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, top: f32, bottom: f32) {
-    put(mut v, "folder row", n, 9.0 - rail_edge(s), y - 4.0, 54.0, 54.0, ui.Style {
-        radii: .Some(ui.CornerRadii.new(top, top, bottom, bottom)),
-        bg: .Some(fade(s.text, 0.09)), blocks_input: false
-    }) { mut _ => }
+/// Whether what is behind an open folder ends with the `n`th of the rail, counted from one.
+pub fn App.folder_ends(a: App, n: u64) -> bool { n >= a.rail.len() || !(a.rail[n] is .Guild { inside: true, .. }) }
+
+/// A row of what is behind an open folder and its servers: one piece, round only where it begins and ends.
+pub fn folder_row(mut v: ui.View<Msg>, n: u64, x: f32, y: f32, w: f32, radius: f32, first: bool, last: bool, fill: ui.Color) {
+    let round = if look_in(v.look) == BLOODY { 0.0 } else { radius }
+    let top: f32 = if first { round } else { 0.0 }
+    let bottom: f32 = if last { round } else { 0.0 }
+    put(mut v, "folder row", n, x, y, w, RUNG, ui.Style { radii: .Some(ui.CornerRadii.new(top, top, bottom, bottom)), bg: .Some(fill), blocks_input: false }) { mut _ => }
+}
+
+priv fn rail_folder_row(s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, first: bool, last: bool) {
+    folder_row(mut v, n, 9.0 - rail_edge(s), y - 4.0, 54.0, if s.vein { 27.0 } else { 18.0 }, first, last, if s.glass { fade(s.text, 0.09) } else { s.fade(s.text, 0.045) })
 }
 
 /// A label to the right of what it names, over everything.
