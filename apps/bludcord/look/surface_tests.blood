@@ -37,3 +37,14 @@ test "a label goes above what it names where the list ends below" {
     assert label_y(40.0, 27.0, 200.0) == 72.0
     assert label_y(40.0, 27.0, 97.0) == 72.0 && label_y(40.0, 27.0, 96.0) == 10.0
 }
+
+test "glass is dense wherever what is behind it stays sharp, and thin where it is blurred" {
+    assert !blurs(.Windows, true) && !blurs(.Windows, false)
+    assert blurs(.MacOs, true) && !blurs(.MacOs, false)
+    assert blurs(.Linux, true) && blurs(.Linux, false)
+    for dark in [true, false] {
+        assert density(dark, 0.0, true) < 0.5 && density(dark, 0.72, true) == 0.72
+        for held in [0.0f32, 0.5, 0.72] { assert density(dark, held, false) >= 0.9 }
+        assert density(dark, 0.99, false) == 0.99
+    }
+}
