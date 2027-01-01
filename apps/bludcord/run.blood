@@ -236,8 +236,6 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
     chosen(mut r, Letters {}, lettered)
     a.scratch = desk.scratch_dir()
     let helper = std.sys.Env.var_non_empty("BLUDCORD_AV") ?? desk.beside("bludcord-av")
-    // macOS has no helper yet: said at once then, and films are opened in the browser.
-    if real && !has_helper(std.os.target()) { a.helper = .Missing }
     a.tell_time()
     let first = ui.Size { w: 1240.0, h: 800.0 }
     let least = ui.Size { w: 760.0, h: 480.0 }

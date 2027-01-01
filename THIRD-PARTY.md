@@ -21,7 +21,14 @@ letters beside the letters.
 |---|---|---|
 | [ThorVG](https://github.com/thorvg/thorvg) | `bludcord-sticker` | MIT |
 | [wgpu-native](https://github.com/gfx-rs/wgpu-native) | `bludcord` on Linux | MIT or Apache 2.0 |
-| [libdave](https://github.com/discord/libdave), by Discord, with mlspp, BoringSSL and nlohmann/json | `libdave.so`, `libdave.dll` | MIT, and theirs |
+| [libdave](https://github.com/discord/libdave), by Discord, with mlspp, BoringSSL and nlohmann/json | `libdave.so`, `libdave.dylib`, `libdave.dll` | MIT, and theirs |
+
+## Linked into the macOS download
+
+`tools/release/macos-libs.sh` builds FFmpeg (LGPL 2.1 or later), dav1d (BSD 2-clause), Opus,
+RNNoise and WebRTC audio processing (BSD 3-clause), Abseil and OpenSSL (Apache 2.0), curl (curl licence)
+and libsodium (ISC). Apple’s VideoToolbox encodes H.264. The licences are in `Contents/Resources/licenses`.
+To relink with a changed FFmpeg, install it into `.libs/macos/out` and run `helpers/av/build-macos.sh build`.
 
 ## Linked into the Linux download
 

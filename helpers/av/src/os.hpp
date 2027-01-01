@@ -1,4 +1,4 @@
-// What differs between Linux and Windows, in one place for the files both share.
+// What differs between Linux, macOS and Windows, in one place for the files they share.
 #pragma once
 #include <cstdint>
 #include <cstdio>
@@ -20,6 +20,10 @@ FILE* open_file(const std::string& path, const char* mode);
 // Creates the file a recording goes to: on Windows only a new .ogg directly in the temporary folder.
 FILE* open_recording(const std::string& path);
 void remove_file(const std::string& path);
+#ifndef _WIN32
+// Where pictures for the parent go: $XDG_RUNTIME_DIR, else the system's folder for such files.
+std::string runtime_dir();
+#endif
 
 // One item for poll_sockets(): same layout as pollfd, with a socket-wide descriptor.
 struct Poll {
@@ -50,6 +54,9 @@ class Wake {
 
   private:
     SocketId fd_;
+#ifdef __APPLE__
+    SocketId ring_;  // the end of the pipe that is written to
+#endif
 };
 
 // Rings when the main thread should look round again; it sleeps for good otherwise.
@@ -61,7 +68,7 @@ void write_stderr(const char* data, size_t size);
 void name_thread(const char* name);
 
 // Commands, one JSON object per line. On Windows a thread reads standard input, for a pipe cannot be
-// polled with sockets; on Linux the main loop polls input_fd() itself.
+// polled with sockets; elsewhere the main loop polls input_fd() itself.
 void input_start();
 SocketId input_fd();
 bool input_read(std::string& out);  // one chunk, without waiting
@@ -82,6 +89,9 @@ const char* ca_file();
 #ifdef _WIN32
 inline constexpr const char* kUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 inline constexpr const char* kNoSoundServer = "Windows' sound service does not answer.";
+#elif defined(__APPLE__)
+inline constexpr const char* kUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";
+inline constexpr const char* kNoSoundServer = "macOS' sound service does not answer.";
 #else
 inline constexpr const char* kUserAgent = "Mozilla/5.0 (X11; Linux x86_64)";
 inline constexpr const char* kNoSoundServer = "There is no sound server (PipeWire or PulseAudio).";

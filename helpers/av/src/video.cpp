@@ -270,7 +270,7 @@ bool Share::open_encoder(int w, int h, int fps)
     if (!rate_ || most_ > old_most_ || rate_ > most_) rate_ = most_;
     old_most_ = most_;
     int cores = std::max(2, int(std::thread::hardware_concurrency()));
-    for (auto name : {"libx264", "libopenh264"}) {
+    for (auto name : {"h264_videotoolbox", "libx264", "libopenh264"}) {
         auto codec = avcodec_find_encoder_by_name(name);
         if (!codec) continue;
         auto c = avcodec_alloc_context3(codec);
@@ -288,7 +288,12 @@ bool Share::open_encoder(int w, int h, int fps)
         c->color_range = AVCOL_RANGE_MPEG;
         encoder_rate(c, rate_);
         AVDictionary* o = nullptr;
-        if (!strcmp(name, "libx264")) {
+        if (!strcmp(name, "h264_videotoolbox")) {
+            av_dict_set(&o, "realtime", "1", 0);
+            av_dict_set(&o, "allow_sw", "1", 0);
+            av_dict_set(&o, "profile", "baseline", 0);
+        }
+        else if (!strcmp(name, "libx264")) {
             av_dict_set(&o, "preset", w * h * fps > 1280 * 720 * 45 ? "superfast" : "veryfast", 0);
             av_dict_set(&o, "tune", "zerolatency", 0);
             av_dict_set(&o, "profile", "baseline", 0);

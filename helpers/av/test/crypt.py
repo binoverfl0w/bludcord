@@ -3,6 +3,10 @@ or, where there is no libsodium (Windows), written out here."""
 import ctypes, ctypes.util, functools, glob, hmac, os, struct, sys, threading
 
 def _crypto_library():
+    if sys.platform == "darwin":
+        import subprocess
+        root = subprocess.check_output(["brew", "--prefix", "openssl"], text=True).strip()
+        return ctypes.CDLL(os.path.join(root, "lib", "libcrypto.dylib"))
     name = ctypes.util.find_library("crypto")
     if name:
         try:
@@ -22,7 +26,8 @@ def _crypto_library():
 def _sodium_library():
     if os.name == "nt":
         return None                       # nothing installs it here; the pure Python below is enough
-    return ctypes.CDLL(ctypes.util.find_library("sodium"))
+    name = ctypes.util.find_library("sodium")
+    return ctypes.CDLL(name) if name else None
 
 _c = _crypto_library()
 _s = _sodium_library()
@@ -34,7 +39,9 @@ for name, res, args in [
     ("EVP_EncryptInit_ex", I, [P, P, P, P, P]), ("EVP_DecryptInit_ex", I, [P, P, P, P, P]),
     ("EVP_EncryptUpdate", I, [P, P, P, P, I]), ("EVP_DecryptUpdate", I, [P, P, P, P, I]),
     ("EVP_EncryptFinal_ex", I, [P, P, P]), ("EVP_DecryptFinal_ex", I, [P, P, P]),
-    ("EVP_CIPHER_CTX_ctrl", I, [P, I, I, P]), ("EVP_PKEY_Q_keygen", P, None),
+    ("EVP_CIPHER_CTX_ctrl", I, [P, I, I, P]),
+    # Apple Silicon passes variadic arguments differently from the fixed prefix.
+    ("EVP_PKEY_Q_keygen", P, [P, ctypes.c_char_p, ctypes.c_char_p]),
     ("EVP_PKEY_get_octet_string_param", I, [P, ctypes.c_char_p, P, S, P]),
     ("EVP_MD_CTX_new", P, []), ("EVP_sha256", P, []), ("EVP_MD_CTX_free", None, [P]),
     ("EVP_DigestSignInit", I, [P, P, P, P, P]), ("EVP_DigestSign", I, [P, P, P, P, S]),

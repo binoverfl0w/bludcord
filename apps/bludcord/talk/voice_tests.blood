@@ -1,10 +1,9 @@
 namespace bludcord
 
 test "without the helper each system says what is missing" {
-    assert has_helper(.Linux) && has_helper(.Windows) && !has_helper(.MacOs)
     assert no_av(.Linux, "Calls") == "Calls need bludcord-av, which is missing beside bludcord or does not start"
     assert no_av(.Windows, "Calls") == "Calls need bludcord-av.exe, which is missing beside bludcord or does not start"
-    assert no_av(.MacOs, "Calls") == "Calls work only on Linux and Windows so far"
+    assert no_av(.MacOs, "Calls") == no_av(.Linux, "Calls")
 }
 
 test "a film in Windows memory keeps the name it was given" {

@@ -5,6 +5,7 @@ from helper import Fail, Helper, tone, mapping_exists
 from files import SECRET, SECRET_URL
 
 WINDOWS = os.name == "nt"
+MAC = sys.platform == "darwin"
 for _stream in (sys.stdout, sys.stderr):
     try: _stream.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError, OSError): pass
@@ -751,7 +752,7 @@ def screen_share():
 def tools():
     """The small C programs the tests need, built beside the results."""
     here, out = os.path.dirname(os.path.abspath(__file__)), os.path.dirname(MEDIA)
-    if not WINDOWS:
+    if not WINDOWS and not MAC:
         flags = subprocess.run(["pkg-config", "--cflags", "--libs", "libpipewire-0.3", "libsystemd"], capture_output=True, text=True, check=True).stdout.split()
         for made, cmd in {"portal": ["c++", "-std=c++20", "-O1", "-w", here + "/portal.cpp", "-pthread", *flags],
                           "camera.so": ["cc", "-shared", "-fPIC", "-O1", "-w", here + "/camera.c"]}.items():
@@ -1493,14 +1494,14 @@ def without_the_test_doors():
     lines = [{"do": "play", "id": "p", "url": w.url + "tone.ogg"}, {"do": "record", "path": home}, {"do": "sound", "url": w.url + "tone.ogg", "gain": 100},
              {"do": "call", "id": "far", "kind": "voice", "endpoint": "ws://192.0.2.1", "server": "1", "channel": "1", "user": "1", "session": "s", "token": "tok-1"},
              {"do": "call", "id": "near", "kind": "voice", "endpoint": s.endpoint, "server": "1", "channel": "1", "user": "1", "session": "s", "token": "tok-1"}]
-    if WINDOWS:
-        # A voice call opens the microphone unless muted; on Windows that would be the real one.
+    if WINDOWS or MAC:
+        # Never open a real microphone.
         lines.insert(0, {"do": "mute", "on": True})
     p = subprocess.Popen([BINARY], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     p.stdin.write(b"".join(json.dumps(x).encode() + b"\n" for x in lines)); p.stdin.flush()
     time.sleep(4)
     if WINDOWS: windows_sandbox_checks(p.pid)
-    else: status = open(f"/proc/{p.pid}/status").read()
+    elif not MAC: status = open(f"/proc/{p.pid}/status").read()
     out, err = p.communicate(timeout=10); said = [json.loads(x) for x in out.splitlines()]
     ok([e for e in said if e["on"] == "end" and e["why"]], "played from http", said); ok(not w.asked, w.asked)
     ok(not os.path.exists(home), "wrote where it must not")
@@ -1508,7 +1509,7 @@ def without_the_test_doors():
     ok([e for e in said if e["on"] == "call" and e["id"] == "near" and e["state"] == "up"], said)
     ok(not [e for e in said if e.get("id") == "far" and e.get("state") == "up"])
     ok(err == b"" and p.returncode == 0, err, p.returncode)
-    if WINDOWS:
+    if WINDOWS or MAC:
         ok(not [e for e in said if e["on"] == "level"], "the microphone was opened", said)
     else:
         ok("NoNewPrivs:\t1" in status)
@@ -1560,7 +1561,8 @@ def ends_with_its_parent():
     for _ in range(40):
         time.sleep(0.1)
         try:
-            if open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] == "Z": return
+            if MAC: os.kill(pid, 0)
+            elif open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] == "Z": return
         except OSError: return
     os.kill(pid, 9)
     raise Fail("still there")
@@ -1582,7 +1584,7 @@ def main():
     global BINARY, FOLDER, MEDIA
     BINARY, top = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     MEDIA = os.path.join(top, "media")
-    if WINDOWS:
+    if WINDOWS or MAC:
         skip.update({"sound_server": "needs Linux's desktop (PulseAudio and PipeWire)",
                      "screen_and_its_sound": "needs Linux's desktop (portal, PipeWire and PipeWire-Pulse)",
                      "screen_not_chosen": "needs Linux's desktop (the portal asks)",
@@ -1590,6 +1592,9 @@ def main():
                      "try_mic_desk": "needs Linux's desktop (PulseAudio)",
                      "real_cameras": "needs Linux's desktop (V4L2 cameras and LD_PRELOAD)",
                      "asks": "needs Linux's desktop (the portal asks)"})
+    if MAC:
+        skip["screen_refused"] = "needs the Linux desktop portal"
+    if WINDOWS:
         tests["screen_refused"] = screen_refused_windows
         tests["window_silent"] = window_silent
         tests["window_share"] = window_share
