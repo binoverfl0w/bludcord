@@ -4,7 +4,7 @@
 # With --fetch, only gets what `blood test .` needs. With --install, also links it into ~/.local/bin and adds it to the desktop's menu.
 set -eu
 cd "$(dirname "$0")"
-PATH="$HOME/.blood/bin:$PATH"
+PATH="$PATH:$HOME/.blood/bin"
 out=build
 os=$(uname -s)
 
