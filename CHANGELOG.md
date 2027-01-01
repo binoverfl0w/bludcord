@@ -8,6 +8,8 @@ What people who use bludcord will notice, newest first.
   and menus are denser, so that the chat no longer shows through what is written on them.
 - What is behind an open server folder is of one piece in every look.
 - Settings has a Keybinds page for changing or clearing the shortcut that toggles microphone mute while bludcord is focused.
+- When Discord asks bludcord to wait, a late reply can no longer shorten the wait. This also works
+  when Discord gives the delay only in the body of its reply.
 
 ## 0.3.3
 

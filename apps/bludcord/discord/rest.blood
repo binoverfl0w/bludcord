@@ -98,7 +98,11 @@ pub struct Gauge { until: Map<str, u64> = Map.new() }
 
 priv fn Gauge.note(mut g: Gauge, move route: str, until: u64, now: u64) {
     if g.until.len() > 200 { g.until.retain { _, t => t > now } }
-    g.until.insert(move route, until)
+    if until > (g.until.get_cloned(route) ?? 0) { g.until.insert(move route, until) }
+}
+
+priv fn Gauge.deadline(g: Gauge, route: str) -> u64 {
+    std.num.max(g.until.get_cloned("") ?? 0, g.until.get_cloned(route) ?? 0)
 }
 
 pub fn all_digits(s: str) -> bool {
@@ -127,13 +131,13 @@ pub fn rest_worker(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, jar: 
         let pass = key.with_mutex { mut p => p.clone() }
         // Left over from an account that has signed out.
         if pass.token == "" { continue }
-        let r = run_job(site, pass, jar, j, gauge)
+        let r = run_job(site, key, pass, jar, j, gauge)
         if refused(r) {
             // Discord may have given the account a new token while this one was on its way.
             let now = key.with_mutex { mut p => p.clone() }
             if now.turn == pass.turn && now.token != "" && now.token != pass.token {
                 pass = now
-                r = run_job(site, pass, jar, j, gauge)
+                r = run_job(site, key, pass, jar, j, gauge)
             }
         }
         if refused(r) {
@@ -152,7 +156,7 @@ pub fn rest_worker(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, jar: 
 
 priv fn refused(r: Option<Reply>) -> bool { if r is .Some(.Failed { status, .. }) { status == 401 } else { false } }
 
-priv fn run_job(site: Site, pass: Pass, jar: std.sync.Shared<std.sync.Mutex<http.CookieJar>>, j: Job, gauge: std.sync.Shared<std.sync.Mutex<Gauge>>) -> Option<Reply> needs {
+priv fn run_job(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, pass: Pass, jar: std.sync.Shared<std.sync.Mutex<http.CookieJar>>, j: Job, gauge: std.sync.Shared<std.sync.Mutex<Gauge>>) -> Option<Reply> needs {
     http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, desk.Native,
 } {
     let token = pass.token.clone()
@@ -162,6 +166,9 @@ priv fn run_job(site: Site, pass: Pass, jar: std.sync.Shared<std.sync.Mutex<http
     let why = "No connection to Discord"
     for turn in 0..5 {
         hold(gauge, route)
+        // A cooldown may have outlived the login that requested this action.
+        let active = key.with_mutex { mut p => p.turn == pass.turn && p.token != "" }
+        if !active { return .None }
         let req = request(url, pass, crumbs(jar, url, pass), j) catch { _ => return failed(j, 0, if j.files.len() + j.arts.len() > 0 { "The file could not be read" } else { "The request could not be made" }) }
         let resp = http.Client.execute(req) catch { _ => {
             // Asking twice could write twice, so only reading is tried again.
@@ -169,7 +176,8 @@ priv fn run_job(site: Site, pass: Pass, jar: std.sync.Shared<std.sync.Mutex<http
             std.sys.Clock.sleep(std.time.millis(600))
             continue
         } }
-        note_limits(gauge, route, resp)
+        let challenged = note_limits(gauge, route, resp)
+        if challenged { return failed(j, 403, "Discord requires verification. Check your account in Discord before trying again.") }
         if !is_bot(token) { keep_crumbs(jar, url, resp) }
         if resp.status == 429 { continue }
         // Discord is still sorting what is searched; it says for how long.
@@ -195,7 +203,7 @@ priv fn failed(j: Job, status: u16, why: str) -> Option<Reply> {
 
 priv fn hold(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str) needs { std.sys.Clock } {
     loop {
-        let until = gauge.with_mutex { mut g => std.num.max(g.until.get_cloned("") ?? 0, g.until.get_cloned(route) ?? 0) }
+        let until = gauge.with_mutex { mut g => g.deadline(route) }
         let now = std.sys.Clock.now()
         if now >= until { return }
         std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(until - now, SECOND).to_i64() })
@@ -205,8 +213,11 @@ priv fn hold(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str) needs { 
 priv fn wait_in(text: Option<str>) -> u64 {
     let .Some(t) = text else { return 0 }
     let v = std.num.parse_f64(t) catch { _ => return 0 }
-    if v > 0.0 && v < 3600.0 { (v * 1_000_000_000.0).to_u64() } else { 0 }
+    wait_seconds(v)
 }
+
+/// A wait of an hour or more is not kept to: it would hold up all that goes through the same worker.
+priv fn wait_seconds(v: f64) -> u64 { if v > 0.0 && v < 3600.0 { (v * 1_000_000_000.0).to_u64() } else { 0 } }
 
 /// How long to wait before asking again for what Discord is still sorting, `told` being its own wish. Mostly it is done at once.
 fn sorting_wait(turn: u64, told: u64) -> u64 { std.num.min(std.num.max(told, 400_000_000u64 << std.num.min(turn, 3)), 5_000_000_000) }
@@ -215,19 +226,55 @@ fn sorting_wait(turn: u64, told: u64) -> u64 { std.num.min(std.num.max(told, 400
 fn told_wait(body: [u8]) -> u64 {
     let doc = std.json.Doc.parse_bytes(body) catch { _ => return 0 }
     let v = if jget(doc.root(), "retry_after") is .Some(n) { n.as_f64() ?? 0.0 } else { 0.0 }
-    if v > 0.0 && v < 3600.0 { (v * 1_000_000_000.0).to_u64() } else { 0 }
+    wait_seconds(v)
 }
 
-priv fn note_limits(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str, resp: http.ClientResponse) needs { std.sys.Clock } {
+/// Read a 429 body once. The longer of the header and JSON delays wins.
+priv fn rate_limit(header: u64, global: bool, body: [u8]) -> (u64, bool, bool) {
+    let ns = std.num.max(header, 300_000_000)
+    let doc = std.json.Doc.parse_bytes(body) catch { _ => return (ns, global, false) }
+    let n = doc.root()
+    if jget(n, "retry_after") is .Some(delay) { ns = std.num.max(ns, wait_seconds(delay.as_f64() ?? 0.0)) }
+    let challenge = jget(n, "captcha_key") is .Some(_) || jnum(n, "code") == 40002
+    (ns, global || jbool(n, "global"), challenge)
+}
+
+priv fn note_limits(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str, resp: http.ClientResponse) -> bool needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     if resp.status == 429 {
-        let ns = std.num.max(wait_in(resp.header("retry-after")), 300_000_000)
-        let all = (resp.header("x-ratelimit-global") ?? "") == "true"
-        gauge.with_mutex { mut g => g.note(if all { "" } else { route.clone() }, now + ns, now) }
-    } else if (resp.header("x-ratelimit-remaining") ?? "") == "0" {
+        let ns = std.num.max(wait_in(resp.header("retry-after")), wait_in(resp.header("x-ratelimit-reset-after")))
+        let all = (resp.header("x-ratelimit-global") ?? "") == "true" || (resp.header("x-ratelimit-scope") ?? "") == "global"
+        let (delay, shared, challenge) = rate_limit(ns, all, resp.body)
+        gauge.with_mutex { mut g => g.note(if shared { "" } else { route.clone() }, now + delay, now) }
+        return challenge
+    }
+    if (resp.header("x-ratelimit-remaining") ?? "") == "0" {
         let ns = wait_in(resp.header("x-ratelimit-reset-after"))
         if ns > 0 { gauge.with_mutex { mut g => g.note(route.clone(), now + ns, now) } }
     }
+    false
+}
+
+test "a global cooldown covers other routes and a late response cannot shorten it" {
+    let g = Gauge {}
+    g.note("messages", 100, 0)
+    assert g.deadline("members") == 0
+    g.note("", 200, 1)
+    g.note("", 60, 2)
+    assert g.deadline("messages") == 200 && g.deadline("members") == 200
+    g.note("messages", 300, 3)
+    assert g.deadline("messages") == 300 && g.deadline("members") == 200
+}
+
+test "a 429 honors either source of delay and never retries a verification challenge" {
+    assert rate_limit(0, false, std.bytes.of_str("{\"global\":true,\"retry_after\":2.75}")) == (2_750_000_000, true, false)
+    assert rate_limit(SECOND, true, std.bytes.of_str("{\"retry_after\":0.6}")) == (SECOND, true, false)
+    assert rate_limit(0, false, std.bytes.of_str("busy")) == (300_000_000, false, false)
+    assert rate_limit(0, false, std.bytes.of_str("{\"captcha_key\":[]}")).2
+    assert rate_limit(0, false, std.bytes.of_str("{\"code\":40002}")).2
+    // An hour or more counts for nothing, wherever it is said.
+    assert wait_in(.Some("3599")) == 3599 * SECOND && wait_in(.Some("3600")) == 0
+    assert rate_limit(0, false, std.bytes.of_str("{\"retry_after\":7200}")) == (300_000_000, false, false)
 }
 
 priv fn request(url: str, pass: Pass, cookie: str, j: Job) -> http.ClientRequest needs { std.sys.Fs, std.sys.Random } fails { http.InvalidHeader, std.sys.IoError, std.os.Errno } {
