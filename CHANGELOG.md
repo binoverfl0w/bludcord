@@ -2,6 +2,16 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- On macOS 26 and later, films and sounds play in the window. Calls, camera, screen sharing and voice messages are
+  experimental there.
+- On a Mac, the window's buttons stand above Home without a bar of their own. The drop in the menu bar keeps calls going
+  after the window is closed, the Dock counts unread mentions, and a click on a notification brings the window back.
+- Option with the arrows moves by word on a Mac and Cmd to the ends of the line, a held key's accent replaces its letter,
+  and Cmd+V attaches files copied in Finder.
+- Messages follow a trackpad exactly, with the system's own momentum.
+
 ## 0.3.3
 
 - `bludcord --preview reply.json --shot reply.png` draws what a bot sends, without Discord or an account, for people and agents

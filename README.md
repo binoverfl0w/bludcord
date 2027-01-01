@@ -204,7 +204,7 @@ The Dock icon counts unread mentions and clears when you read the last one.
 On Apple Silicon, install Xcode Command Line Tools, `meson`, `ninja` and `pkgconf`. The first build
 fetches and builds the media libraries in `.libs/macos`. Run the app bundle for the Mac permission prompts.
 
-It takes Blood 0.0.30 (any `blood` that is installed offers to get it) and `clang` 19 or newer (`BLOOD_CC=clang-20`
+It takes Blood 0.0.28 (any `blood` that is installed offers to get it) and `clang` 19 or newer (`BLOOD_CC=clang-20`
 where it has a number); on Linux also the headers of Wayland, xkbcommon, xcb, FreeType, HarfBuzz and fontconfig. At run
 time a browser signs you in. On Linux `zenity` chooses files, `wl-copy` copies pictures (under X11 `xclip` does, and
 pastes them as well), `notify-send` notifies.
