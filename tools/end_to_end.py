@@ -1003,7 +1003,8 @@ def main():
             wait 500
             shot open.png
             size 760 300
-            wait 500
+            move 400 55
+            wait 700
             shot top.png
             wheel 36 287 350
             wait 400
@@ -1023,7 +1024,8 @@ def main():
             wheel 36 287 -350
             wait 200
             wheel 36 287 -350
-            wait 400
+            move 400 55
+            wait 700
             shot home.png
         """, demo=True)
         names = ("open", "top", "first", "second", "last", "limit", "back", "home")

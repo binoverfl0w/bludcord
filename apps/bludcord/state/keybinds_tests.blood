@@ -15,6 +15,16 @@ test "shortcuts are off until they are turned on, and what was turned on or chan
     assert back.chord(.Camera) is .None
 }
 
+test "a legacy custom mute binding is retained for opt-in" {
+    let custom = prefs_of("{\"mute_key\":{\"key\":74,\"mods\":9}}")
+    assert custom.keys_of(.Mute) == held('j')
+    assert custom.chord(.Mute) is .None
+    let cleared = prefs_of("{\"keys\":{},\"mute_key\":{\"key\":74,\"mods\":9}}")
+    assert cleared.keys.len() == 0
+    assert prefs_of("{\"mute_key\":{\"key\":109,\"mods\":9}}").keys.len() == 0
+    assert prefs_of("{\"mute_key\":false}").keys.len() == 0
+}
+
 test "a bare backslash can be recorded for deafen and restored from preferences" {
     provide { Meter.Fixed } {
         let a = App { signed: true }
