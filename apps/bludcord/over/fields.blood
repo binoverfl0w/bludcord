@@ -98,19 +98,13 @@ pub fn App.tall_input(mut a: App, n: u64, ev: ui.InputEvent) needs { Meter } {
         .Up { .. } | .Cancel | .Leave => a.form.drag = false
         .Key { key, .. } => if e.draft == "" {
             let m = ev.mods
-            match key {
+            if !e.navigate(lines, ui.edit_key(key, m)) { match key {
                 .Space if !m.cmd => e.write(" ")
                 .Escape => { a.over = .None; a.wish(.FocusBox); return }
                 .Enter if m.cmd => { a.submit(); return }
                 .Enter => e.write("\n")
-                .Backspace => e.erase(false, m.cmd)
-                .Delete => e.erase(true, m.cmd)
-                .Left => e.left(m.cmd, m.shift)
-                .Right => e.right(m.cmd, m.shift)
                 .Up => { let _ = e.climb(mut a.widths, lines, -1, z.write.size, m.shift) }
                 .Down => { let _ = e.climb(mut a.widths, lines, 1, z.write.size, m.shift) }
-                .Home => e.edge(lines, false, m.shift)
-                .End => e.edge(lines, true, m.shift)
                 .Char { ch } if m.cmd => match ch {
                     'a' | 'A' => e.all()
                     'c' | 'C' => if e.chosen() != "" { a.wish(.Clip(e.chosen())) }
@@ -121,7 +115,7 @@ pub fn App.tall_input(mut a: App, n: u64, ev: ui.InputEvent) needs { Meter } {
                     _ => {}
                 }
                 _ => {}
-            }
+            } }
         }
         _ => {}
     }

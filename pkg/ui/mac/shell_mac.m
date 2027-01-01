@@ -1,6 +1,5 @@
 // In-process native macOS Shell for ui (pkg/ui/mac/shell_mac.m):
-// - Real NSWindow (fullSizeContentView, unified transparent titlebar, native traffic lights, native
-//   full screen) titled with the caller's title, or a borderless non-activating floating NSPanel
+// - Real NSWindow with native traffic lights over full-size content, or a borderless non-activating NSPanel.
 // - Carbon system-wide hotkeys, delivered as UI_EV_HOTKEY events
 // - Real NSVisualEffectView behind the leading `sidebar_w` points the host presents with (none at 0)
 // - Native glass behind the whole window (blood_ui_set_glass): NSGlassEffectView on macOS 26 and
@@ -1781,8 +1780,19 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 // --- NSTextInputClient (CJK / dead-key IME; queries read committed s->ime_cursor snapshot) ---
+// Press-and-hold replaces the base letter already committed just before the caret.
+// Select it through the editor so the replacement is a single undoable write.
+static bool replaces_previous_letter(UiImeCursor cursor, NSRange range) {
+    return cursor.active && cursor.sel_start == cursor.sel_end && range.length == 1 &&
+           range.location != NSNotFound && range.location + 1 == cursor.sel_start;
+}
+
+static void select_previous_letter_locked(MacShell *s, uint64_t ts) {
+    // Shift-Left, using the same key and hardware codes as a physical arrow.
+    inbox_push_locked(s, (HostEvent){ .kind = 7u, .mods = 2u, .a = NSLeftArrowFunctionKey, .b = 123, .t_ns = ts });
+}
+
 - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
-    (void)replacementRange;
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return;
     NSString *str = plain_string_from_ime(string);
@@ -1809,11 +1819,12 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
         if (queued > 0u) {
             inbox_drop_stale_preedit_locked(s);
             bool need_clear = had_preedit && !inbox_tail_is_preedit_clear_locked(s);
-            uint32_t want = need_clear ? 2u : 1u;
+            bool replace = !composed && replaces_previous_letter(s->ime_cursor, replacementRange);
+            uint32_t want = (need_clear || replace) ? 2u : 1u;
             while (inbox_free_locked(s) < want) {
                 if (!ui_inbox_evict_one(s->inbox, INBOX_CAP, s->inbox_head, &s->inbox_tail)) break;
             }
-            if (inbox_free_locked(s) == 0u) {
+            if (inbox_free_locked(s) < (replace ? 2u : 1u)) {
                 ui_ime_commit_queue_unpush(&s->ime_commits);
             } else {
                 if (need_clear && inbox_free_locked(s) >= 2u &&
@@ -1822,6 +1833,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
                     })) {
                     pushed = true;
                 }
+                if (replace) select_previous_letter_locked(s, ts);
                 uint32_t mods = (composed ? UI_COMMIT_COMPOSED : 0u)
                               | (repeat ? UI_MOD_REPEAT : 0u);
                 if (inbox_push_locked(s, (HostEvent){
@@ -1882,7 +1894,6 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
-    (void)replacementRange;
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return;
     NSString *str = plain_string_from_ime(string);
@@ -1909,6 +1920,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
     }
     uint64_t ts = shell_now_ns(s);
     pthread_mutex_lock(&s->mu);
+    bool replace = !s->ime_preedit.len && raw_len && replaces_previous_letter(s->ime_cursor, replacementRange);
     if (!ui_ime_buf_set(&s->ime_preedit, utf8, raw_len)) {
         s->ime_handled_key = false;
         pthread_mutex_unlock(&s->mu);
@@ -1926,6 +1938,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
     if (inbox_tail_is_preedit_clear_locked(s)) {
         s->inbox_tail = (s->inbox_tail + INBOX_CAP - 1u) % INBOX_CAP;
     }
+    if (replace && inbox_free_locked(s) >= 2u) select_previous_letter_locked(s, ts);
     bool pushed = inbox_push_locked(s, (HostEvent){
         .kind = UI_EV_PREEDIT,
         .mods = copy_len,

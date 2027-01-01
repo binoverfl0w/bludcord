@@ -1068,16 +1068,11 @@ pub fn App.box_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool needs { Meter } 
     }
     if a.global_key(k, m) { return false }
     let size = a.hand()
+    if a.edit.navigate(a.lines, ui.edit_key(k, m)) { a.suggest(); return false }
     match k {
         .Enter => if m.shift || m.opt { a.typed("\n") } else { a.send() }
-        .Backspace => { a.edit.erase(false, m.cmd); a.suggest() }
-        .Delete => { a.edit.erase(true, m.cmd); a.suggest() }
-        .Left => { a.edit.left(m.cmd, m.shift); a.suggest() }
-        .Right => { a.edit.right(m.cmd, m.shift); a.suggest() }
         .Up => if a.edit.text == "" && !m.shift { if !a.side { a.edit_last() } } else if !a.edit.climb(mut a.widths, a.lines, -1, size, m.shift) { a.edit.at = 0; if !m.shift { a.edit.mark = 0 } }
         .Down => if !a.edit.climb(mut a.widths, a.lines, 1, size, m.shift) { a.edit.at = a.edit.text.len(); if !m.shift { a.edit.mark = a.edit.at } }
-        .Home => a.edit.edge(a.lines, false, m.shift)
-        .End => a.edit.edge(a.lines, true, m.shift)
         .Char { ch } if m.cmd => match ch {
             'a' | 'A' => a.edit.all()
             'c' | 'C' => {

@@ -276,7 +276,7 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
     let saved = prefs_json(a.prefs)
     // Whether it is known how high the font stands that the user chose.
     let settled = false
-    let told: Option<(f32, f32)> = .None
+    let told = ui.ImeCursor.inactive()
     // Starting, and an account's first message, take much memory for a moment.
     let trim_at = a.tick + TRIM_AFTER
     let drops: u64 = 0
@@ -555,6 +555,17 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
                 last_tip = tip.clone()
                 last_menu = menu.clone()
             }
+            let calling = !(a.call.state is .Off)
+            let muted = calling && (a.prefs.ears.muted || a.prefs.ears.deaf)
+            if a.tray && (!tray_started || last_tray != (count, calling, muted)) {
+                let tip = desk.tray_tip(count)
+                let menu = desk.tray_menu_text(calling, muted)
+                if tray_started { desk.tray_set(tip, menu) } else {
+                    tray_started = desk.tray_start(tip, menu)
+                    if !tray_started { a.tray = false }
+                }
+                last_tray = (count, calling, muted)
+            }
         }
         if drops >= TRIM_DROPS && trim_at == 0 { trim_at = a.tick + TRIM_AFTER; drops = 0 }
         if fresh && !a.hidden {
@@ -570,9 +581,12 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
                 a.paint_nap()
                 let _ = r.with_window(FAR) { mut win => a.nap.image = win.replace_image(a.nap.image, a.nap.rgba, a.nap.w, a.nap.h) }
             }
-            if a.caret_spot != told {
-                // The toolkit looks after its own fields; this box is ours.
-                let spot = if a.caret_spot is .Some(at) { ui.ImeCursor.at(ui.Rect { x: at.0, y: at.1 + a.barred, w: 2.0, h: LINE }, 0, 0) } else { ui.ImeCursor.inactive() }
+            let spot = ui.ImeCursor.inactive()
+            if a.caret_spot is .Some(at) {
+                let rect = ui.Rect { x: at.0, y: at.1 + a.barred, w: 2.0, h: LINE }
+                spot = if a.chain.desk.on && a.beside() { a.chain.desk.edit.ime_spot(rect) } else { a.edit.ime_spot(rect) }
+            }
+            if spot != told {
                 if a.caret_spot is .Some(_) || a.wants_field == 0 { let _ = r.with_window(FAR) { mut win => let _ = win.set_ime_cursor(spot) } }
                 told = a.caret_spot
             }

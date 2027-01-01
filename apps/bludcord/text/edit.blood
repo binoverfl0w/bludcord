@@ -245,10 +245,59 @@ pub fn Edit.climb(mut e: Edit, mut c: Widths, rows: Vec<Row>, by: i64, size: f32
     true
 }
 
+/// Use the same platform chords as single-line fields, but respect visual line breaks.
+pub fn Edit.navigate(mut e: Edit, rows: Vec<Row>, action: ui.EditKey) -> bool {
+    match action {
+        .Move { unit, right, extend } => {
+            if unit is .Line { e.edge(rows, right, extend) }
+            else if right { e.right(unit is .Word, extend) }
+            else { e.left(unit is .Word, extend) }
+        }
+        .Delete { unit, right } => {
+            if unit is .Line && e.at == e.mark {
+                e.edge(rows, right, true)
+                if e.at == e.mark { return true }
+            }
+            e.erase(right, unit is .Word)
+        }
+        _ => return false
+    }
+    true
+}
+
+pub fn Edit.ime_spot(e: Edit, rect: ui.Rect) -> ui.ImeCursor {
+    let (lo, hi) = e.span()
+    let bytes = std.bytes.of_str(e.text)
+    let start = ui.edit_utf16(bytes, 0, lo, lo)
+    ui.ImeCursor.at(rect, start, if lo == hi { start } else { start + ui.edit_utf16(bytes, lo, hi - lo, hi - lo) })
+}
+
 pub fn Edit.edge(mut e: Edit, rows: Vec<Row>, end: bool, select: bool) {
     let r = rows[row_at(rows, e.at)]
     e.goal = .None
     e.go(if end { r.to } else { r.from }, select)
+}
+
+test "Mac Option moves by word, Command by row, and Shift extends the selection" {
+    let e = Edit.of("one\ntwo three")
+    let rows: Vec<Row> = [Row { from: 0, to: 3 }, Row { from: 4, to: 13 }]
+    assert e.navigate(rows, ui.edit_key_on(.Left, ui.Mods { opt: true }, true)) && e.at == 8
+    assert e.navigate(rows, ui.edit_key_on(.Right, ui.Mods { opt: true }, true)) && e.at == 13
+    assert e.navigate(rows, ui.edit_key_on(.Left, ui.Mods { cmd: true }, true)) && e.at == 4
+    assert e.navigate(rows, ui.edit_key_on(.Right, ui.Mods { cmd: true, shift: true }, true))
+    assert e.chosen() == "two three"
+    assert e.navigate(rows, ui.edit_key_on(.Delete, ui.Mods {}, true)) && e.text == "one\n"
+}
+
+test "Mac accent replacement uses UTF-16 offsets and replaces only the held letter" {
+    let e = Edit.of("ş𐐀e")
+    let cursor = e.ime_spot(ui.Rect { x: 0.0, y: 0.0, w: 2.0, h: 16.0 })
+    assert cursor.sel_start == 4 && cursor.sel_end == 4
+    e.left(false, true)
+    e.write("é")
+    assert e.text == "ş𐐀é"
+    e.back()
+    assert e.text == "ş𐐀e"
 }
 
 /// What is being typed for the list of suggestions: the sign that starts it, where it starts, and

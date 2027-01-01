@@ -11,6 +11,7 @@ put in and what it has by then left out:
 | A frame that Wayland gave no picture for is painted again | #12363 |
 | `ui.desktop`'s services are `shareable`, so that a task can use them | #12364 |
 | `WindowHost.is_fullscreen` tells whether the window fills the screen, whoever asked for that | |
+| Mac press-and-hold honors the replacement range for the previous letter (`mac/shell_mac.m`) | |
 | A view carries a number for the program (`View.look`), by which bludcord tells its looks apart where it draws | |
 | Each font is opened once, for drawing and measuring alike (`linux/faces_linux.c`); the sheet for the letters starts at 512 pixels and grows to 2048; wgpu is asked for Vulkan alone. Less memory, and a quicker start | |
 
