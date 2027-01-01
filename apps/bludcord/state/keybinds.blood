@@ -38,6 +38,11 @@ pub fn Shortcut.ix(k: Shortcut) -> u64 {
     for i in 0..SHORTCUTS.len() { if SHORTCUTS[i] == k { return i } }
     0
 }
+/// Those for calls also work on Windows while another program is in front. The others show something in the window, and
+/// their keys, such as Ctrl+S, mean something else in other programs.
+pub fn Shortcut.for_calls(k: Shortcut) -> bool {
+    match k { .Mute | .Deafen | .Camera | .Screen | .Hang | .Answer | .Decline => true, _ => false }
+}
 pub fn Shortcut.key(k: Shortcut) -> str { k.told().0 }
 pub fn Shortcut.label(k: Shortcut) -> str { k.told().1 }
 pub fn Shortcut.first(k: Shortcut) -> ui.KeyChord {
@@ -128,11 +133,14 @@ pub fn Prefs.has_chord(p: Prefs, chord: ui.KeyChord) -> Option<Shortcut> {
 /// What stands after the words of a tip: the shortcut, if there is one.
 pub fn App.key_tip(a: App, what: Shortcut) -> str { if a.prefs.chord(what) is .Some(c) { "  ${chord_words(c, " ")}" } else { "" } }
 
+/// Whether the system tells of this shortcut, so that the window must not act on its keys as well.
+pub fn App.by_system(a: App, what: Shortcut) -> bool { a.system_shortcuts && what.for_calls() }
+
 /// What a key does, if it is a shortcut that is on.
 pub fn App.shortcut_of(a: App, key: ui.KeyIn, mods: ui.Mods) -> Option<Shortcut> {
-    if a.system_shortcuts { return .None }
     let .Some(chord) = chord_of(key, mods) else { return .None }
-    a.prefs.has_chord(chord)
+    let .Some(what) = a.prefs.has_chord(chord) else { return .None }
+    if a.by_system(what) { .None } else { .Some(what) }
 }
 
 /// Gives a shortcut these keys, and turns it on or off. Two that are on never share their keys.

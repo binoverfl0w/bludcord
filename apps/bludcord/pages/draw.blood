@@ -41,14 +41,13 @@ pub fn draw_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Close)
     if !a.signed { v.key(.Enter, ui.Mods {}, .TokenGo); return }
     if a.over is .Keybinds { recording: .Some(_) } { return }
-    if !a.system_shortcuts {
-        for what in SHORTCUTS {
-            let .Some(chord) = a.prefs.chord(what) else { continue }
-            let key = chord_key(chord)
-            let mods = chord_mods(chord)
-            v.key_once(key, mods, .PressKey(what))
-            if key is .Char { ch } && ch >= 'a' && ch <= 'z' { v.key_once(.Char { ch: ch - 32u32 }, mods, .PressKey(what)) }
-        }
+    for what in SHORTCUTS {
+        if a.by_system(what) { continue }
+        let .Some(chord) = a.prefs.chord(what) else { continue }
+        let key = chord_key(chord)
+        let mods = chord_mods(chord)
+        v.key_once(key, mods, .PressKey(what))
+        if key is .Char { ch } && ch >= 'a' && ch <= 'z' { v.key_once(.Char { ch: ch - 32u32 }, mods, .PressKey(what)) }
     }
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings)
     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)

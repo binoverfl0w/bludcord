@@ -1,23 +1,23 @@
 namespace bludcord
 
-priv fn held(ch: u32) -> ui.KeyChord { ui.KeyChord { key_code: ch, mods: (ui.tokens.MOD_SUPER | ui.tokens.MOD_SHIFT).to_u16() } }
+priv fn ctrl_shift(ch: u32) -> ui.KeyChord { ui.KeyChord { key_code: ch, mods: (ui.tokens.MOD_SUPER | ui.tokens.MOD_SHIFT).to_u16() } }
 
 test "shortcuts are off until they are turned on, and what was turned on or changed is saved" {
     let old = prefs_of("{}")
     for what in SHORTCUTS { assert old.chord(what) is .None; assert old.keys_of(what) == what.first() }
     for what in SHORTCUTS { assert chord_of(chord_key(what.first()), chord_mods(what.first())) == .Some(what.first()) }
     for i in 0..SHORTCUTS.len() { for j in 0..i { assert SHORTCUTS[i].first() != SHORTCUTS[j].first() } }
-    let p = Prefs { keys: [KeySet { what: .Mute, chord: held('j') }, KeySet { what: .Deafen, chord: held('9'), on: false }] }
+    let p = Prefs { keys: [KeySet { what: .Mute, chord: ctrl_shift('j') }, KeySet { what: .Deafen, chord: ctrl_shift('9'), on: false }] }
     let back = prefs_of(prefs_json(p))
-    assert back.chord(.Mute) == .Some(held('j'))
+    assert back.chord(.Mute) == .Some(ctrl_shift('j'))
     assert back.chord(.Deafen) is .None
-    assert back.keys_of(.Deafen) == held('9')
+    assert back.keys_of(.Deafen) == ctrl_shift('9')
     assert back.chord(.Camera) is .None
 }
 
 test "a legacy custom mute binding is retained for opt-in" {
     let custom = prefs_of("{\"mute_key\":{\"key\":74,\"mods\":9}}")
-    assert custom.keys_of(.Mute) == held('j')
+    assert custom.keys_of(.Mute) == ctrl_shift('j')
     assert custom.chord(.Mute) is .None
     let cleared = prefs_of("{\"keys\":{},\"mute_key\":{\"key\":74,\"mods\":9}}")
     assert cleared.keys.len() == 0
@@ -39,6 +39,9 @@ test "a bare backslash can be recorded for deafen and restored from preferences"
         assert a.shortcut_of(key, mods) == .Some(.Deafen)
         a.system_shortcuts = true
         assert a.shortcut_of(key, mods) is .None
+        // Ctrl+K belongs to whichever program is in front, so it stays with the window.
+        let _ = a.update(.FlipKey(.Quick))
+        assert a.shortcut_of(.Char { ch: 'k' }, ui.Mods { cmd: true }) == .Some(.Quick)
         let _ = a.update(.PressKey(.Deafen))
         assert a.prefs.ears.deaf
     }
@@ -58,20 +61,20 @@ test "turning one on or off keeps its keys, and all of them go on and off togeth
         // The keys of one that is off are free, and then it cannot be turned on with them.
         let _ = a.update(.RecordKey(.Mute))
         let _ = a.update(.KeyGiven { key: .Char { ch: 'd' }, mods: ui.Mods { cmd: true, shift: true } })
-        assert a.prefs.chord(.Mute) == .Some(held('d'))
+        assert a.prefs.chord(.Mute) == .Some(ctrl_shift('d'))
         let _ = a.update(.FlipKey(.Deafen))
         assert a.prefs.chord(.Deafen) is .None
         let _ = a.update(.FlipKey(.Mute))
-        assert a.prefs.keys_of(.Mute) == held('d')
+        assert a.prefs.keys_of(.Mute) == ctrl_shift('d')
         let _ = a.update(.FlipKey(.Deafen))
-        assert a.prefs.chord(.Deafen) == .Some(held('d'))
+        assert a.prefs.chord(.Deafen) == .Some(ctrl_shift('d'))
     }
 }
 
 test "keys that cannot be a shortcut are left out of the preferences, and no two shortcuts share one" {
     assert prefs_of("{\"keys\":{\"mute\":{\"key\":65,\"mods\":8}}}").keys.len() == 0
     let p = prefs_of("{\"keys\":{\"mute\":{\"key\":106,\"mods\":9},\"deafen\":{\"key\":106,\"mods\":9}}}")
-    assert p.chord(.Mute) == .Some(held('j'))
+    assert p.chord(.Mute) == .Some(ctrl_shift('j'))
     assert p.chord(.Deafen) is .None
     assert chord_of(.Char { ch: 'j' }, ui.Mods {}) is .None
     assert chord_of(.Char { ch: 'v' }, ui.Mods { cmd: true, shift: true }) is .None

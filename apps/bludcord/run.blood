@@ -329,7 +329,7 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
         known = handle
         if !hid && !a.bare && std.os.target() is .Windows {
             let next: Vec<u64> = if a.signed && !(a.over is .Keybinds { recording: .Some(_) }) {
-                [if a.prefs.chord(what) is .Some(c) { windows_shortcut(c) } else { 0u64 } for what in SHORTCUTS]
+                [if what.for_calls() && a.prefs.chord(what) is .Some(c) { windows_shortcut(c) } else { 0u64 } for what in SHORTCUTS]
             } else { [] }
             if next != shortcuts {
                 shortcuts = move next

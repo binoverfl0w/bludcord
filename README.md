@@ -174,8 +174,8 @@ else speaks meanwhile. The bell says whether they are pinged. Escape closes the 
 ## Keys
 
 Turn on the shortcuts below in **Settings → Keybinds**, individually or all at once. You can give them other keys there,
-including a backslash on its own. Use Cmd in place of Ctrl on macOS. Enabled shortcuts work in the background on Windows
-and while bludcord is focused on macOS and Linux.
+including a backslash on its own. Use Cmd in place of Ctrl on macOS. They work while bludcord is focused. On Windows,
+those for calls, from mute to decline, also work while another program is in front.
 
 | | |
 |---|---|

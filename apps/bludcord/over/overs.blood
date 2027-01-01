@@ -437,7 +437,7 @@ priv fn draw_keybinds(a: App, s: Skin, mut v: ui.View<Msg>, recording: Option<Sh
     floating(mut v, s, "keybinds", (a.w - w) * 0.5, (a.h - h) * 0.5, w, h, .Sheet, { move ev => still(move ev) }) { mut v =>
         say(mut v, s.head("Keybinds"), 24.0, 14.0, 300.0, 36.0, Pen { size: s.head_size(28.0), face: FACE_TALL, color: s.text })
         let told = if recording is .Some(_) { "Press the new keys. Esc cancels." }
-            else if std.os.target() is .Windows { "Click a shortcut to change it. Enabled shortcuts also work in the background." }
+            else if std.os.target() is .Windows { "Click a shortcut to change it. Those for calls also work in the background." }
             else { "Click a shortcut to change it. Enabled shortcuts work while bludcord is focused." }
         say(mut v, told, 24.0, 48.0, w - 48.0, 22.0, Pen { size: 13.0, color: s.dim })
         for i in 0..SHORTCUTS.len() {
