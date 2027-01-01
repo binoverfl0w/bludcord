@@ -1027,6 +1027,7 @@ def main():
 
     def glass():
         # The demo has a folder with two servers. The smaller window lets its rail scroll.
+        # Each picture waits for the rail to stop, however slowly it is drawn.
         Run("glass", """
             wait 1000
             key ctrl+,
@@ -1043,28 +1044,35 @@ def main():
             size 760 300
             move 400 55
             wait 700
+            rest
             shot top.png
             wheel 36 287 350
             move 400 55
             wait 700
+            rest
             shot first.png
             wheel 36 287 350
             wait 400
+            rest
             shot second.png
             wheel 36 287 350
             wait 400
+            rest
             shot last.png
             wheel 36 287 350
             wait 400
+            rest
             shot limit.png
             wheel 36 287 -350
             wait 400
+            rest
             shot back.png
             wheel 36 287 -350
             wait 200
             wheel 36 287 -350
             move 400 55
             wait 700
+            rest
             shot home.png
         """, demo=True)
         names = ("open", "top", "first", "second", "last", "limit", "back", "home")
