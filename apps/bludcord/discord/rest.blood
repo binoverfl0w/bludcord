@@ -165,7 +165,7 @@ priv fn run_job(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, pass: Pa
     let url = "${site.api}/$version${j.path}"
     let why = "No connection to Discord"
     for turn in 0..5 {
-        if !hold(gauge, route) { return failed(j, 429, "Discord asked us to wait. Try again later.") }
+        hold(gauge, route)
         // A cooldown may have outlived the login that requested this action.
         let active = key.with_mutex { mut p => p.turn == pass.turn && p.token != "" }
         if !active { return .None }
@@ -183,7 +183,6 @@ priv fn run_job(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, pass: Pa
         // Discord is still sorting what is searched; it says for how long.
         if resp.status == 202 && j.tag is .Find { .. } | .Threads { .. } | .Stock { .. } | .Index { .. } && turn < 4 {
             let ns = sorting_wait(turn, std.num.max(wait_in(resp.header("retry-after")), told_wait(resp.body)))
-            if ns > MAX_HOLD { return failed(j, 202, "Discord is still indexing. Try again later.") }
             desk.stamp("Discord is still sorting; asked again in ${ns / 1_000_000} ms")
             std.sys.Clock.sleep(std.time.Duration { ns: ns.to_i64() })
             continue
@@ -202,15 +201,11 @@ priv fn failed(j: Job, status: u16, why: str) -> Option<Reply> {
     if j.tag is .Hush | .Note { .. } { .None } else { .Some(.Failed { tag: j.tag.clone(), status, why: why.clone() }) }
 }
 
-// Leave longer cooldowns in the shared gauge instead of tying up every worker.
-const MAX_HOLD: u64 = 10 * SECOND
-
-priv fn hold(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str) -> bool needs { std.sys.Clock } {
+priv fn hold(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str) needs { std.sys.Clock } {
     loop {
         let until = gauge.with_mutex { mut g => g.deadline(route) }
         let now = std.sys.Clock.now()
-        if now >= until { return true }
-        if until - now > MAX_HOLD { return false }
+        if now >= until { return }
         std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(until - now, SECOND).to_i64() })
     }
 }
@@ -221,12 +216,11 @@ priv fn wait_in(text: Option<str>) -> u64 {
     wait_seconds(v)
 }
 
-priv fn wait_seconds(v: f64) -> u64 {
-    if v > 0.0 { (std.num.min(v, 86_400.0) * 1_000_000_000.0).to_u64() } else { 0 }
-}
+/// A wait of an hour or more is not kept to: it would hold up all that goes through the same worker.
+priv fn wait_seconds(v: f64) -> u64 { if v > 0.0 && v < 3600.0 { (v * 1_000_000_000.0).to_u64() } else { 0 } }
 
 /// How long to wait before asking again for what Discord is still sorting, `told` being its own wish. Mostly it is done at once.
-fn sorting_wait(turn: u64, told: u64) -> u64 { std.num.max(told, 400_000_000u64 << std.num.min(turn, 3)) }
+fn sorting_wait(turn: u64, told: u64) -> u64 { std.num.min(std.num.max(told, 400_000_000u64 << std.num.min(turn, 3)), 5_000_000_000) }
 
 /// How long an answer itself says to wait.
 fn told_wait(body: [u8]) -> u64 {
@@ -278,7 +272,9 @@ test "a 429 honors either source of delay and never retries a verification chall
     assert rate_limit(0, false, std.bytes.of_str("busy")) == (300_000_000, false, false)
     assert rate_limit(0, false, std.bytes.of_str("{\"captcha_key\":[]}")).2
     assert rate_limit(0, false, std.bytes.of_str("{\"code\":40002}")).2
-    assert wait_in(.Some("3600")) > MAX_HOLD
+    // An hour or more counts for nothing, wherever it is said.
+    assert wait_in(.Some("3599")) == 3599 * SECOND && wait_in(.Some("3600")) == 0
+    assert rate_limit(0, false, std.bytes.of_str("{\"retry_after\":7200}")) == (300_000_000, false, false)
 }
 
 priv fn request(url: str, pass: Pass, cookie: str, j: Job) -> http.ClientRequest needs { std.sys.Fs, std.sys.Random } fails { http.InvalidHeader, std.sys.IoError, std.os.Errno } {
