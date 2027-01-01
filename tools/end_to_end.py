@@ -1013,7 +1013,7 @@ def main():
             type six
             key enter
             wait 700
-        """, token="test-token", controls=[(2.0, {"do": "slow", "in": "2001", "for": 3}), (11.5, {"do": "slow", "in": "2002", "for": 7200}), (15.95, {"do": "slow", "in": "2002", "for": 0})])
+        """, token="test-token", controls=[(2.0, {"do": "slow", "in": "2001", "for": 3 * SLOW}), (11.5, {"do": "slow", "in": "2002", "for": 7200}), (15.95, {"do": "slow", "in": "2002", "for": 0})])
 
     def glass():
         # The demo has a folder with two servers. The smaller window lets its rail scroll.
