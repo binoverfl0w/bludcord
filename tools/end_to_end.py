@@ -1009,7 +1009,8 @@ def main():
 
     def folders():
         # The same folder in every other look, and Settings in a small window.
-        looks = {"vein": 353, "blood": 551, "teams": 617, "clear": 485}
+        # Teams comes last: its Settings sit elsewhere, so nothing is clicked there.
+        looks = {"vein": 353, "blood": 551, "clear": 485, "teams": 617}
         Run("folders", "wait 1000\nclick 36 208\nwait 500\n" + "".join(f"""
             key ctrl+,
             wait 500
@@ -1018,18 +1019,22 @@ def main():
             key esc
             wait 500
             shot {name}.png
-        """ for name, x in looks.items()) + """
+        """ + ("""
             size 640 480
             wait 500
             key ctrl+,
             wait 700
             shot small.png
-        """, demo=True)
+            key esc
+            size 1240 800
+            wait 500
+        """ if name == "clear" else "") for name, x in looks.items()), demo=True)
         there = all(os.path.exists(f"{shots}/folders-{n}.png") for n in (*looks, "small"))
         check("folders: opens the demo folder in every look", there)
         if not there:
             return
         from calls import pixels
+        check("folders: and no two of them are alike", len({open(f"{shots}/folders-{n}.png", "rb").read() for n in looks}) == len(looks))
         for name in looks:
             _, _, at = pixels(f"{shots}/folders-{name}.png")
             # Down the left edge of what is behind the folder, where one row meets the next. Teams has nothing behind the folder itself.
