@@ -218,7 +218,7 @@ priv fn unopened_of(a: App) -> Vec<u64> { [p.channel for p in a.posts if a.unope
 
 test "what Discord is still sorting is asked for again soon" {
     assert [sorting_wait(i, 0) / 1_000_000 for i in 0u64..4] == [400, 800, 1600, 3200]
-    assert sorting_wait(0, 2_000_000_000) == 2_000_000_000 && sorting_wait(3, 60_000_000_000) == 5_000_000_000
+    assert sorting_wait(0, 2_000_000_000) == 2_000_000_000 && sorting_wait(3, 60_000_000_000) == 60_000_000_000
     assert told_wait(std.bytes.of_str("{\"code\":110000,\"retry_after\":1.5}")) == 1_500_000_000 && told_wait(std.bytes.of_str("busy")) == 0
 }
 
