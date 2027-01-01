@@ -98,7 +98,12 @@ pub struct Gauge { until: Map<str, u64> = Map.new() }
 
 priv fn Gauge.note(mut g: Gauge, move route: str, until: u64, now: u64) {
     if g.until.len() > 200 { g.until.retain { _, t => t > now } }
-    g.until.insert(move route, until)
+    if until > (g.until.get_cloned(route) ?? 0) { g.until.insert(move route, until) }
+}
+
+/// When a route may be used again.
+fn Gauge.deadline(g: Gauge, route: str) -> u64 {
+    std.num.max(g.until.get_cloned("") ?? 0, g.until.get_cloned(route) ?? 0)
 }
 
 pub fn all_digits(s: str) -> bool {
@@ -201,11 +206,12 @@ priv fn ask_once(site: Site, pass: Pass, jar: std.sync.Shared<std.sync.Mutex<htt
     } }
     let slow = resp.status == 429 && code_of(resp) == SLOW_MODE
     // Slow mode is the channel's, and may end before its time: what comes after this one asks for itself.
-    if !slow { note_limits(gauge, k.route, resp) }
+    let challenged = !slow && note_limits(gauge, k.route, resp)
+    if challenged { return .Done(failed(j, 403, "Discord requires verification. Check your account in Discord before trying again.")) }
     if !is_bot(pass.token) { keep_crumbs(jar, url, resp) }
     if resp.status == 429 {
         if turn + 1 >= TRIES { return .Done(failed(j, 429, "Discord asks to slow down")) }
-        return if slow { .Again { due: std.sys.Clock.now() + std.num.max(std.num.max(wait_in(resp.header("retry-after")), told_wait(resp.body)), 300_000_000), slow } } else { again(0) }
+        return if slow { .Again { due: std.sys.Clock.now() + rate_limit(wait_in(resp.header("retry-after")), false, resp.body).0, slow } } else { again(0) }
     }
     // Discord is still sorting what is searched; it says for how long.
     if resp.status == 202 && j.tag is .Find { .. } | .Threads { .. } | .Stock { .. } | .Index { .. } && turn < 4 {
@@ -229,10 +235,11 @@ priv fn failed(j: Job, status: u16, why: str) -> Option<Reply> {
 
 priv fn wait_in(text: Option<str>) -> u64 {
     let .Some(t) = text else { return 0 }
-    wait_of(std.num.parse_f64(t) catch { _ => return 0 })
+    wait_seconds(std.num.parse_f64(t) catch { _ => return 0 })
 }
 
-priv fn wait_of(seconds: f64) -> u64 { if seconds > 0.0 { (std.num.min(seconds, 86_400.0) * 1_000_000_000.0).to_u64() } else { 0 } }
+/// Nothing is waited for longer than a day, whatever is said.
+priv fn wait_seconds(v: f64) -> u64 { if v > 0.0 { (std.num.min(v, 86_400.0) * 1_000_000_000.0).to_u64() } else { 0 } }
 
 /// How long to wait before asking again for what Discord is still sorting, `told` being its own wish. Mostly it is done at once.
 fn sorting_wait(turn: u64, told: u64) -> u64 { std.num.min(std.num.max(told, 400_000_000u64 << std.num.min(turn, 3)), 5_000_000_000) }
@@ -240,19 +247,55 @@ fn sorting_wait(turn: u64, told: u64) -> u64 { std.num.min(std.num.max(told, 400
 /// How long an answer itself says to wait.
 fn told_wait(body: [u8]) -> u64 {
     let doc = std.json.Doc.parse_bytes(body) catch { _ => return 0 }
-    if jget(doc.root(), "retry_after") is .Some(n) { wait_of(n.as_f64() ?? 0.0) } else { 0 }
+    if jget(doc.root(), "retry_after") is .Some(n) { wait_seconds(n.as_f64() ?? 0.0) } else { 0 }
 }
 
-priv fn note_limits(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str, resp: http.ClientResponse) needs { std.sys.Clock } {
+/// Read a 429 body once. The longer of the header and JSON delays wins.
+priv fn rate_limit(header: u64, global: bool, body: [u8]) -> (u64, bool, bool) {
+    let ns = std.num.max(header, 300_000_000)
+    let doc = std.json.Doc.parse_bytes(body) catch { _ => return (ns, global, false) }
+    let n = doc.root()
+    if jget(n, "retry_after") is .Some(delay) { ns = std.num.max(ns, wait_seconds(delay.as_f64() ?? 0.0)) }
+    let challenge = jget(n, "captcha_key") is .Some(_) || jnum(n, "code") == 40002
+    (ns, global || jbool(n, "global"), challenge)
+}
+
+priv fn note_limits(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str, resp: http.ClientResponse) -> bool needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     if resp.status == 429 {
-        let ns = std.num.max(wait_in(resp.header("retry-after")), 300_000_000)
-        let all = (resp.header("x-ratelimit-global") ?? "") == "true"
-        gauge.with_mutex { mut g => g.note(if all { "" } else { route.clone() }, now + ns, now) }
-    } else if (resp.header("x-ratelimit-remaining") ?? "") == "0" {
+        let ns = std.num.max(wait_in(resp.header("retry-after")), wait_in(resp.header("x-ratelimit-reset-after")))
+        let all = (resp.header("x-ratelimit-global") ?? "") == "true" || (resp.header("x-ratelimit-scope") ?? "") == "global"
+        let (delay, shared, challenge) = rate_limit(ns, all, resp.body)
+        gauge.with_mutex { mut g => g.note(if shared { "" } else { route.clone() }, now + delay, now) }
+        return challenge
+    }
+    if (resp.header("x-ratelimit-remaining") ?? "") == "0" {
         let ns = wait_in(resp.header("x-ratelimit-reset-after"))
         if ns > 0 { gauge.with_mutex { mut g => g.note(route.clone(), now + ns, now) } }
     }
+    false
+}
+
+test "a global cooldown covers other routes and a late response cannot shorten it" {
+    let g = Gauge {}
+    g.note("messages", 100, 0)
+    assert g.deadline("members") == 0
+    g.note("", 200, 1)
+    g.note("", 60, 2)
+    assert g.deadline("messages") == 200 && g.deadline("members") == 200
+    g.note("messages", 300, 3)
+    assert g.deadline("messages") == 300 && g.deadline("members") == 200
+}
+
+test "a 429 honors either source of delay and never retries a verification challenge" {
+    assert rate_limit(0, false, std.bytes.of_str("{\"global\":true,\"retry_after\":2.75}")) == (2_750_000_000, true, false)
+    assert rate_limit(SECOND, true, std.bytes.of_str("{\"retry_after\":0.6}")) == (SECOND, true, false)
+    assert rate_limit(0, false, std.bytes.of_str("busy")) == (300_000_000, false, false)
+    assert rate_limit(0, false, std.bytes.of_str("{\"captcha_key\":[]}")).2
+    assert rate_limit(0, false, std.bytes.of_str("{\"code\":40002}")).2
+    // Hours count as well, wherever they are said, but no more than a day.
+    assert wait_in(.Some("7200")) == 7200 * SECOND && wait_in(.Some("1e9")) == 86_400 * SECOND
+    assert rate_limit(0, false, std.bytes.of_str("{\"retry_after\":7200}")) == (7200 * SECOND, false, false)
 }
 
 priv fn request(url: str, pass: Pass, cookie: str, j: Job) -> http.ClientRequest needs { std.sys.Fs, std.sys.Random } fails { http.InvalidHeader, std.sys.IoError, std.os.Errno } {

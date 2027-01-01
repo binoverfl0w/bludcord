@@ -45,16 +45,13 @@ fn lane_of(verb: Verb, path: str, route: str) -> str {
     if parts.len() > 2 { "/${parts[1]}/${parts[2]}" } else { path.clone() }
 }
 
-/// When a route may be used again.
-fn Gauge.clear_at(g: Gauge, route: str) -> u64 { std.num.max(g.until.get_cloned("") ?? 0, g.until.get_cloned(route) ?? 0) }
-
 /// The first of `all` that can be asked at `now`, with nothing before it in its lane.
 fn next_pick(all: Vec<Later>, g: Gauge, now: u64) -> Pick {
     let nap = SECOND
     let shut: Vec<str> = []
     for i in 0..all.len() {
         if all[i].lane != "" && shut.contains(all[i].lane) { continue }
-        let at = std.num.max(all[i].due, g.clear_at(all[i].route))
+        let at = std.num.max(all[i].due, g.deadline(all[i].route))
         if at <= now { return .Ask(i) }
         let most = if all[i].job.tag is .Hush | .Note { .. } { KEPT } else { PATIENT }
         if at - now > most { return .Give { at: i, left: at - now } }

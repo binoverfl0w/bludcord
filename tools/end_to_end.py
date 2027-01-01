@@ -161,9 +161,9 @@ def script(play, name, slow=SLOW, controls=()):
 class Run:
     """One run of the program with a server of its own."""
 
-    def __init__(self, name, play, token=None, controls=(), before=None, again=None, slow=SLOW):
+    def __init__(self, name, play, token=None, controls=(), before=None, again=None, slow=SLOW, demo=False):
         """`controls` has what the server does (or a function) and when, in seconds from the start of `play`; `again` is played in
-        a second start, when Discord is out of reach."""
+        a second start, when Discord is out of reach; `demo` shows the made-up servers that bludcord brings along."""
         self.port, self.log = free_port(), os.path.join(work.name, f"{name}.log")
         self.home = os.path.join(work.name, name)
         os.makedirs(self.home)
@@ -241,7 +241,7 @@ class Run:
                 watcher.start()
             start = time.time()
             try:
-                p = subprocess.Popen([app, "--play", os.path.join(self.home, "play")], env=env, stdout=subprocess.PIPE, stderr=open(os.path.join(self.home, "said"), "wb"), text=True)
+                p = subprocess.Popen([app, *(["--demo"] if demo else []), "--play", os.path.join(self.home, "play")], env=env, stdout=subprocess.PIPE, stderr=open(os.path.join(self.home, "said"), "wb"), text=True)
                 late = threading.Timer(60 * SLOW, p.kill)
                 late.start()
                 for line in p.stdout:
@@ -1015,6 +1015,123 @@ def main():
             wait 700
         """, token="test-token", controls=[(2.0, {"do": "slow", "in": "2001", "for": 3}), (11.5, {"do": "slow", "in": "2002", "for": 7200}), (15.95, {"do": "slow", "in": "2002", "for": 0})])
 
+    def glass():
+        # The demo has a folder with two servers. The smaller window lets its rail scroll.
+        Run("glass", """
+            wait 1000
+            key ctrl+,
+            wait 550
+            click 420 230
+            wait 450
+            key esc
+            wait 500
+            click 36 208
+            wait 500
+            size 760 480
+            wait 500
+            shot open.png
+            wheel 36 365 350
+            wait 700
+            shot moved.png
+        """, demo=True)
+        there = all(os.path.exists(f"{shots}/glass-{n}.png") for n in ("open", "moved"))
+        check("glass: opens and scrolls the demo folder", there)
+        if not there:
+            return
+        from calls import pixels
+        _, _, opened = pixels(f"{shots}/glass-open.png")
+        _, _, moved = pixels(f"{shots}/glass-moved.png")
+        check("glass: scrolling moves the folder inside the rail", opened(36, 208) != moved(36, 208))
+        check("glass: scrolling does not paint over the upper rail rim",
+              all(opened(x, y) == moved(x, y) for x in range(13, 59) for y in range(0, 8)))
+
+    def folders():
+        # The same folder in every other look, and Settings in a small window.
+        # Teams comes last: its Settings sit elsewhere, so nothing is clicked there.
+        looks = {"vein": 353, "blood": 551, "clear": 485, "teams": 617}
+        Run("folders", "wait 1000\nclick 36 208\nwait 500\n" + "".join(f"""
+            key ctrl+,
+            wait 500
+            click {x} 230
+            wait 400
+            key esc
+            wait 500
+            shot {name}.png
+        """ + ("""
+            size 640 480
+            wait 500
+            key ctrl+,
+            wait 700
+            shot small.png
+            key esc
+            size 1240 800
+            wait 500
+        """ if name == "clear" else "") for name, x in looks.items()), demo=True)
+        there = all(os.path.exists(f"{shots}/folders-{n}.png") for n in (*looks, "small"))
+        check("folders: opens the demo folder in every look", there)
+        if not there:
+            return
+        from calls import pixels
+        check("folders: and no two of them are alike", len({open(f"{shots}/folders-{n}.png", "rb").read() for n in looks}) == len(looks))
+        for name in looks:
+            _, _, at = pixels(f"{shots}/folders-{name}.png")
+            # Down the left edge of what is behind the folder, where one row meets the next. Teams has nothing behind the folder itself.
+            x, first = (12, 290) if name == "teams" else (11, 236)
+            check(f"folders: what is behind an open one is of one piece ({name})", len({at(x, y) for y in range(first - 3, first + 4)}) == 1)
+        _, _, at = pixels(f"{shots}/folders-small.png")
+        def inked(top, bottom):
+            return len({at(x, y) for x in range(44, 200) for y in range(top, bottom)}) > 4
+        # The sheet ends 20 above the window's edge, and the buttons begin at 346.
+        check("folders: a small window has both lines at the foot of Settings", inked(412, 426) and inked(429, 443))
+        check("folders: and nothing of them under the buttons", len({at(x, y) for x in range(339, 344) for y in range(412, 443)}) == 1)
+
+    def keybinds():
+        kept = []
+        def remember():
+            # Nothing is written before the first change, and that is wrong here, not the end of the run.
+            path = os.path.join(work.name, "keybinds", "config", "bludcord", "prefs.json")
+            prefs = json.load(open(path)) if os.path.exists(path) else {"ears": {"muted": None}}
+            kept.append((prefs.get("mute_key"), prefs["ears"]["muted"]))
+
+        footer = 630 if WINDOWS else 602
+        Run("keybinds", f"""
+            wait 1600
+            click 40 105
+            wait 1000
+            key ctrl+shift+m
+            wait 650
+            key ctrl+,
+            wait 500
+            click 710 {footer}
+            wait 450
+            click 746 387
+            wait 300
+            click 420 320
+            wait 250
+            key ctrl+shift+j
+            wait 550
+            key esc
+            wait 350
+            key esc
+            wait 350
+            click 500 742
+            type still typing
+            wait 300
+            key ctrl+shift+m
+            wait 550
+            key ctrl+shift+j
+            wait 550
+        """, token="test-token", controls=[(3.4, remember), (5.76, remember), (7.61, remember), (8.22, remember)], again="""
+            wait 1500
+            key ctrl+shift+j
+            wait 650
+        """)
+        remember()
+        default = {"key": ord("m"), "mods": 9}
+        custom = {"key": ord("j"), "mods": 9}
+        check("keybinds: records without toggling, also after a click beside the button, replaces the default in the composer, and works after restart",
+              kept == [(default, True), (custom, True), (custom, True), (custom, False), (custom, True)], kept)
+
     def shift():
         # In a server of one's own a channel goes under another category, where the rights are others, and takes them over. Then the
         # category goes over the first; and the channel is opened, with its emoji in black,
@@ -1167,7 +1284,7 @@ def main():
             shot 5.png
         """, token="test-token", controls=[(1.2, {"say": "please answer", "in": "3101", "with": {"author": {"id": "1000003", "username": "ben"}}})])
 
-    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, queue, shift, fresh, dress, preview, asks)]
+    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, glass, folders, keybinds, queue, shift, fresh, dress, preview, asks)]
     if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
     # A slow machine is not given everything at once.
     few = len(all_) if SLOW == 1 else 2
@@ -1203,7 +1320,7 @@ def main():
         texts = [b["content"] for b in sent]
         check("sends", texts[:1] == ["hello from *bludcord*"], texts)
         check("every message carries a mark of its own", all(b.get("nonce") for b in sent), sent)
-        check("sends again when told to wait", texts.count("wait for it") == 2, texts)
+        check("waits for retry_after in the response body and retries once", texts.count("wait for it") == 2, texts)
         check("does not repeat what was refused", texts.count("no") == 1, texts)
         edits = [l["body"]["content"] for l in d.rest("PATCH", "") if "/messages/" in l["path"]]
         check("changes the last own message", edits == ["wait for it indeed"], edits)

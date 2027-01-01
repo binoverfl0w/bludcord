@@ -4,9 +4,15 @@ What people who use bludcord will notice, newest first.
 
 ## Not released yet
 
+- Glass keeps server folders inside the rail. On Windows and macOS, where what is behind a pane is not always blurred, such panes
+  and menus are denser, so that the chat no longer shows through what is written on them.
+- What is behind an open server folder is of one piece in every look.
+- Settings has a Keybinds page for changing or clearing the shortcut that toggles microphone mute while bludcord is focused.
+- When Discord asks bludcord to wait, a late reply can no longer shorten the wait. This also works
+  when Discord gives the delay only in the body of its reply.
 - Slow mode in one channel no longer holds back messages in all others. Up to a minute is waited for and the message goes by
-  itself; of a longer wait you are told at once, with how long it takes
-- A limit from Discord of an hour or more is no longer ignored
+  itself; of a longer wait you are told at once, with how long it takes.
+- A limit from Discord of an hour or more is no longer ignored.
 
 ## 0.3.3
 

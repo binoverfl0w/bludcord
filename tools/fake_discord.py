@@ -49,6 +49,7 @@ sockets = []          # open gateway connections
 channels = {}         # id -> messages, oldest first
 limited = set()
 slow = {}             # channel -> [seconds of slow mode, when the next message may come]
+retry_at = {}
 counter = [0]
 
 
@@ -707,9 +708,11 @@ class Handler(BaseHTTPRequestHandler):
                     if left > 0:
                         return self.answer(429, {"message": "This action cannot be performed due to slowmode rate limit", "code": 20016, "global": False, "retry_after": round(left, 3)}, Retry_After=str(int(left) + 1))
                     slow[p[1]][1] = time.monotonic() + every
-                if o["content"] == "wait for it" and "wait" not in limited:
-                    limited.add("wait")
-                    return self.answer(429, {"message": "slow down", "retry_after": 0.6, "global": False}, Retry_After="1")
+                if o["content"] == "wait for it":
+                    now = time.monotonic()
+                    until = retry_at.setdefault(p[1], now + 1)
+                    if now < until:
+                        return self.answer(429, {"message": "slow down", "retry_after": until - now, "global": False})
                 if o["content"] == "no":
                     return self.answer(403, {"message": "Missing Permissions", "code": 50013})
                 names = [x.split(b'"')[0].decode() for x in raw.split(b'filename="')[1:]] if raw else []
