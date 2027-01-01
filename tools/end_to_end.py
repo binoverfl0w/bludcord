@@ -861,8 +861,8 @@ def main():
 
     def names():
         # Rests on a reaction, adds one's own, lists everyone; a second start without Discord shows the page as it was, and signing out leaves nothing.
-        # On Windows the settings have a row more, so this stands lower.
-        out_at = 575 if WINDOWS else 547
+        # Both menu bar and system tray settings add a row.
+        out_at = 575 if WINDOWS or sys.platform == "darwin" else 547
         out["names"] = Run("names", """
             wait 1500
             click 40 105
