@@ -2,6 +2,12 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- Slow mode in one channel no longer holds back messages in all others. Up to a minute is waited for and the message goes by
+  itself; of a longer wait you are told at once, with how long it takes
+- A limit from Discord of an hour or more is no longer ignored
+
 ## 0.3.3
 
 - `bludcord --preview reply.json --shot reply.png` draws what a bot sends, without Discord or an account, for people and agents

@@ -122,20 +122,41 @@ pub fn route_of(verb: Verb, path: str) -> str {
 pub fn rest_worker(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, jar: std.sync.Shared<std.sync.Mutex<http.CookieJar>>, jobs: std.sync.Channel<Job>, gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, news: std.sync.Channel<News>) needs {
     http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, desk.Native,
 } {
+    // What was taken and not answered yet, in the order it came. What has to wait does so here, past which the rest goes.
+    let all: Vec<Later> = []
     loop {
-        let j = jobs.recv() catch { _ => return }
-        let pass = key.with_mutex { mut p => p.clone() }
-        // Left over from an account that has signed out.
-        if pass.token == "" { continue }
-        let r = run_job(site, pass, jar, j, gauge)
-        if refused(r) {
-            // Discord may have given the account a new token while this one was on its way.
-            let now = key.with_mutex { mut p => p.clone() }
-            if now.turn == pass.turn && now.token != "" && now.token != pass.token {
-                pass = now
-                r = run_job(site, pass, jar, j, gauge)
+        let now = std.sys.Clock.now()
+        let pick = gauge.with_mutex { mut g => next_pick(all, g, now) }
+        let i = match pick {
+            .Ask(i) => i
+            .Give { at, left } => {
+                let k = all.remove(at) catch { _ => continue }
+                if sign_in_of(key) == k.turn { if failed(k.job, 429, put_off(k.slow, left)) is .Some(r) { tell(news, .Reply(r)) } }
+                continue
+            }
+            .Rest(nap) => {
+                if all.len() == 0 {
+                    let j = jobs.recv() catch { _ => return }
+                    all.push(queued(move j, sign_in_of(key)))
+                } else {
+                    match jobs.recv_timeout(nap) { .Ok(j) => all.push(queued(j.clone(), sign_in_of(key))), .Err(.Timeout) => {}, .Err(_) => return }
+                }
+                continue
             }
         }
+        let pass = key.with_mutex { mut p => p.clone() }
+        // Left over from an account that has signed out.
+        if pass.token == "" || pass.turn != all[i].turn { let _ = all.remove(i) catch { _ => continue }; continue }
+        let r = match ask_once(site, pass, jar, all[i], gauge) {
+            .Again { due, slow } => { all[i].due = due; all[i].slow = slow; all[i].tries += 1; continue }
+            .Done(r) => move r
+        }
+        if refused(r) {
+            // Discord may have given the account a new token while this one was on its way.
+            let fresh = key.with_mutex { mut p => p.turn == pass.turn && p.token != "" && p.token != pass.token }
+            if fresh && all[i].tries < TRIES { all[i].tries += 1; continue }
+        }
+        let _ = all.remove(i) catch { _ => continue }
         if refused(r) {
             // Discord no longer takes the token: asking more with it only looks worse. When it is no
             // longer the one in use, whoever took its place has nothing to do with this.
@@ -144,69 +165,74 @@ pub fn rest_worker(site: Site, key: std.sync.Shared<std.sync.Mutex<Pass>>, jar: 
             continue
         }
         // An answer to an account that has signed out is nobody's business any more.
-        let turn = key.with_mutex { mut p => p.turn }
-        if turn != pass.turn { continue }
+        if sign_in_of(key) != pass.turn { continue }
         match move r { .Some(x) => tell(news, .Reply(move x)), .None => {} }
     }
 }
 
+priv fn sign_in_of(key: std.sync.Shared<std.sync.Mutex<Pass>>) -> u64 { key.with_mutex { mut p => p.turn } }
+
 priv fn refused(r: Option<Reply>) -> bool { if r is .Some(.Failed { status, .. }) { status == 401 } else { false } }
 
-priv fn run_job(site: Site, pass: Pass, jar: std.sync.Shared<std.sync.Mutex<http.CookieJar>>, j: Job, gauge: std.sync.Shared<std.sync.Mutex<Gauge>>) -> Option<Reply> needs {
+/// How often something is asked for at most.
+const TRIES: u64 = 5
+
+/// Discord's number for "slow mode is on here".
+const SLOW_MODE: u64 = 20_016
+
+priv enum Went {
+    Done(Option<Reply>)
+    /// To be asked again, not before `due`.
+    Again { due: u64, slow: bool }
+}
+
+priv fn ask_once(site: Site, pass: Pass, jar: std.sync.Shared<std.sync.Mutex<http.CookieJar>>, k: Later, gauge: std.sync.Shared<std.sync.Mutex<Gauge>>) -> Went needs {
     http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, desk.Native,
 } {
-    let token = pass.token.clone()
-    let route = route_of(j.verb, j.path)
-    let version = if is_bot(token) { "v10" } else { "v9" }
+    let j = k.job.clone()
+    let turn = k.tries
+    let version = if is_bot(pass.token) { "v10" } else { "v9" }
     let url = "${site.api}/$version${j.path}"
-    let why = "No connection to Discord"
-    for turn in 0..5 {
-        hold(gauge, route)
-        let req = request(url, pass, crumbs(jar, url, pass), j) catch { _ => return failed(j, 0, if j.files.len() + j.arts.len() > 0 { "The file could not be read" } else { "The request could not be made" }) }
-        let resp = http.Client.execute(req) catch { _ => {
-            // Asking twice could write twice, so only reading is tried again.
-            if !(j.verb is .Get) || turn >= 2 { return failed(j, 0, why) }
-            std.sys.Clock.sleep(std.time.millis(600))
-            continue
-        } }
-        note_limits(gauge, route, resp)
-        if !is_bot(token) { keep_crumbs(jar, url, resp) }
-        if resp.status == 429 { continue }
-        // Discord is still sorting what is searched; it says for how long.
-        if resp.status == 202 && j.tag is .Find { .. } | .Threads { .. } | .Stock { .. } | .Index { .. } && turn < 4 {
-            let ns = sorting_wait(turn, std.num.max(wait_in(resp.header("retry-after")), told_wait(resp.body)))
-            desk.stamp("Discord is still sorting; asked again in ${ns / 1_000_000} ms")
-            std.sys.Clock.sleep(std.time.Duration { ns: ns.to_i64() })
-            continue
-        }
-        if resp.status >= 500 && j.verb is .Get && turn < 3 { std.sys.Clock.sleep(std.time.millis(800)); continue }
-        // Even an errand nobody is told about must say this one, so that the rest stop.
-        if resp.status == 401 && code_of(resp) != NEEDS_CODE { return .Some(.Failed { tag: j.tag.clone(), status: 401, why: reason(resp) }) }
-        if resp.status == 401 { return failed(j, 403, "Discord wants the code of your two-factor app for this, which only its own app can ask for") }
-        if resp.status >= 400 { return failed(j, resp.status, reason(resp)) }
-        return read_reply(j, resp)
+    let req = request(url, pass, crumbs(jar, url, pass), j) catch { _ => return .Done(failed(j, 0, if j.files.len() + j.arts.len() > 0 { "The file could not be read" } else { "The request could not be made" })) }
+    let resp = http.Client.execute(req) catch { _ => {
+        // Asking twice could write twice, so only reading is tried again.
+        if !(j.verb is .Get) || turn >= 2 { return .Done(failed(j, 0, "No connection to Discord")) }
+        return again(600_000_000)
+    } }
+    let slow = resp.status == 429 && code_of(resp) == SLOW_MODE
+    // Slow mode is the channel's, and may end before its time: what comes after this one asks for itself.
+    if !slow { note_limits(gauge, k.route, resp) }
+    if !is_bot(pass.token) { keep_crumbs(jar, url, resp) }
+    if resp.status == 429 {
+        if turn + 1 >= TRIES { return .Done(failed(j, 429, "Discord asks to slow down")) }
+        return if slow { .Again { due: std.sys.Clock.now() + std.num.max(std.num.max(wait_in(resp.header("retry-after")), told_wait(resp.body)), 300_000_000), slow } } else { again(0) }
     }
-    failed(j, 429, "Discord asks to slow down")
+    // Discord is still sorting what is searched; it says for how long.
+    if resp.status == 202 && j.tag is .Find { .. } | .Threads { .. } | .Stock { .. } | .Index { .. } && turn < 4 {
+        let ns = sorting_wait(turn, std.num.max(wait_in(resp.header("retry-after")), told_wait(resp.body)))
+        desk.stamp("Discord is still sorting; asked again in ${ns / 1_000_000} ms")
+        return again(ns)
+    }
+    if resp.status >= 500 && j.verb is .Get && turn < 3 { return again(800_000_000) }
+    // Even an errand nobody is told about must say this one, so that the rest stop.
+    if resp.status == 401 && code_of(resp) != NEEDS_CODE { return .Done(.Some(.Failed { tag: j.tag.clone(), status: 401, why: reason(resp) })) }
+    if resp.status == 401 { return .Done(failed(j, 403, "Discord wants the code of your two-factor app for this, which only its own app can ask for")) }
+    if resp.status >= 400 { return .Done(failed(j, resp.status, reason(resp))) }
+    .Done(read_reply(j, resp))
 }
+
+priv fn again(ns: u64) -> Went needs { std.sys.Clock } { .Again { due: std.sys.Clock.now() + ns, slow: false } }
 
 priv fn failed(j: Job, status: u16, why: str) -> Option<Reply> {
     if j.tag is .Hush | .Note { .. } { .None } else { .Some(.Failed { tag: j.tag.clone(), status, why: why.clone() }) }
 }
 
-priv fn hold(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str) needs { std.sys.Clock } {
-    loop {
-        let until = gauge.with_mutex { mut g => std.num.max(g.until.get_cloned("") ?? 0, g.until.get_cloned(route) ?? 0) }
-        let now = std.sys.Clock.now()
-        if now >= until { return }
-        std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(until - now, SECOND).to_i64() })
-    }
-}
-
 priv fn wait_in(text: Option<str>) -> u64 {
     let .Some(t) = text else { return 0 }
-    let v = std.num.parse_f64(t) catch { _ => return 0 }
-    if v > 0.0 && v < 3600.0 { (v * 1_000_000_000.0).to_u64() } else { 0 }
+    wait_of(std.num.parse_f64(t) catch { _ => return 0 })
 }
+
+priv fn wait_of(seconds: f64) -> u64 { if seconds > 0.0 { (std.num.min(seconds, 86_400.0) * 1_000_000_000.0).to_u64() } else { 0 } }
 
 /// How long to wait before asking again for what Discord is still sorting, `told` being its own wish. Mostly it is done at once.
 fn sorting_wait(turn: u64, told: u64) -> u64 { std.num.min(std.num.max(told, 400_000_000u64 << std.num.min(turn, 3)), 5_000_000_000) }
@@ -214,8 +240,7 @@ fn sorting_wait(turn: u64, told: u64) -> u64 { std.num.min(std.num.max(told, 400
 /// How long an answer itself says to wait.
 fn told_wait(body: [u8]) -> u64 {
     let doc = std.json.Doc.parse_bytes(body) catch { _ => return 0 }
-    let v = if jget(doc.root(), "retry_after") is .Some(n) { n.as_f64() ?? 0.0 } else { 0.0 }
-    if v > 0.0 && v < 3600.0 { (v * 1_000_000_000.0).to_u64() } else { 0 }
+    if jget(doc.root(), "retry_after") is .Some(n) { wait_of(n.as_f64() ?? 0.0) } else { 0 }
 }
 
 priv fn note_limits(gauge: std.sync.Shared<std.sync.Mutex<Gauge>>, route: str, resp: http.ClientResponse) needs { std.sys.Clock } {
