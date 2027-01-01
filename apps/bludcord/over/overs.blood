@@ -429,9 +429,11 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_keybinds(a: App, s: Skin, mut v: ui.View<Msg>, recording: Option<Shortcut>) {
-    let w: f32 = 712.0
+    let w = std.num.min(712.0, a.w - 24.0)
     let h: f32 = 452.0
-    let half: f32 = 324.0
+    let half = (w - 64.0) * 0.5
+    let label_w = std.num.min(142.0, half * 0.46)
+    let key_w = half - label_w - 36.0
     floating(mut v, s, "keybinds", (a.w - w) * 0.5, (a.h - h) * 0.5, w, h, .Sheet, { move ev => still(move ev) }) { mut v =>
         say(mut v, s.head("Keybinds"), 24.0, 14.0, 300.0, 36.0, Pen { size: s.head_size(28.0), face: FACE_TALL, color: s.text })
         let told = if recording is .Some(_) { "Press the new keys. Esc cancels." }
@@ -445,13 +447,13 @@ priv fn draw_keybinds(a: App, s: Skin, mut v: ui.View<Msg>, recording: Option<Sh
             let now = recording == .Some(what)
             let on = a.prefs.chord(what) is .Some(_)
             let t = ui.clamp01(v.spring("on$i", if on { 1.0 } else { 0.0 }, motion.SETTLE))
-            say(mut v, what.label(), x, y, 140.0, 34.0, Pen { size: 13.5, face: ui.FACE_SEMIBOLD, color: s.text })
+            say(mut v, what.label(), x, y, label_w - 2.0, 34.0, Pen { size: 13.5, face: ui.FACE_SEMIBOLD, color: s.text })
             let st = ui.Style { radius: 10.0, bg: .Some(if now { fade(s.iris, 0.24) } else { s.raise }), hover_bg: .Some(mix(s.raise, s.text, 0.16)) }
-            let row = v.open_stack_at("record", i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x + 142.0, top: y } })
+            let row = v.open_stack_at("record", i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x + label_w, top: y } })
             let style = v.style(st)
-            let button = v.open_stack("in", ui.Box { w: .Fixed { pt: 146.0 }, h: .Fixed { pt: 34.0 }, style })
+            let button = v.open_stack("in", ui.Box { w: .Fixed { pt: key_w }, h: .Fixed { pt: 34.0 }, style })
             v.on_click(if now { .Close } else { .RecordKey(what) })
-            say(mut v, if now { "Press keys" } else { chord_label(a.prefs.keys_of(what)) }, 0.0, 0.0, 146.0, 34.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: if !on && !now { s.faint } else { s.text }, mid: true })
+            say(mut v, if now { "Press keys" } else { chord_label(a.prefs.keys_of(what)) }, 0.0, 0.0, key_w, 34.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: if !on && !now { s.faint } else { s.text }, mid: true })
             v.end(move button)
             // The button has the keyboard, so it has to be closed before this is hung on it.
             if now {
@@ -465,7 +467,7 @@ priv fn draw_keybinds(a: App, s: Skin, mut v: ui.View<Msg>, recording: Option<Sh
                 })
             }
             v.end(move row)
-            tap(mut v, "on", i, x + 290.0, y, 42.0, 34.0, soft(s, 10.0), .FlipKey(what)) { mut v => flick(mut v, s, 4.0, 8.0, 34.0, 18.0, t) }
+            tap(mut v, "on", i, x + half - 34.0, y, 42.0, 34.0, soft(s, 10.0), .FlipKey(what)) { mut v => flick(mut v, s, 4.0, 8.0, 34.0, 18.0, t) }
         }
         word_button(mut v, s, "back", 0, "Back", 24.0, h - 48.0, 84.0, 34.0, s.raise, s.text, .Settings)
         let all = SHORTCUTS.all { what => a.prefs.chord(what) is .Some(_) }

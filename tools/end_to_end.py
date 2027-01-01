@@ -6,6 +6,9 @@
 Its settings, cache and saved files go to a temporary folder. SLOW=2 gives it twice the time for everything, for
 machines without a graphics card.
 """
+from concurrent.futures import ThreadPoolExecutor
+from pixels import pixels
+
 import base64, json, os, random, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.request
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -1028,7 +1031,6 @@ def main():
         check("glass: opens and scrolls the demo folder", there)
         if not there:
             return
-        from calls import pixels
         opened, top, first, second, last, limit, back, home = (pixels(f"{shots}/glass-{n}.png")[2] for n in names)
 
         def blood_icon(pixel, y):
@@ -1076,7 +1078,6 @@ def main():
         check("folders: opens the demo folder in every look", there)
         if not there:
             return
-        from calls import pixels
         check("folders: and no two of them are alike", len({open(f"{shots}/folders-{n}.png", "rb").read() for n in looks}) == len(looks))
         for name in looks:
             _, _, at = pixels(f"{shots}/folders-{name}.png")
@@ -1197,8 +1198,11 @@ def main():
         check("voice keys: the account mute button works before joining, and the deafen key also works there",
               before_join == [(True, False, 0), (True, True, 0)], before_join)
         calls = joins(r.lines)
-        check("voice keys: a single click previews and a double click joins once, muted and deafened",
-              len(calls) == 1 and calls[0]["self_mute"] and calls[0]["self_deaf"], calls)
+        if sys.platform == "darwin":
+            check("voice keys: macOS keeps unsupported voice calls disconnected", not calls, calls)
+        else:
+            check("voice keys: a single click previews and a double click joins once, muted and deafened",
+                  len(calls) == 1 and calls[0]["self_mute"] and calls[0]["self_deaf"], calls)
 
     def shift():
         # In a server of one's own a channel goes under another category, where the rights are others, and takes them over. Then the
@@ -1352,13 +1356,15 @@ def main():
             shot 5.png
         """, token="test-token", controls=[(1.2, {"say": "please answer", "in": "3101", "with": {"author": {"id": "1000003", "username": "ben"}}})])
 
-    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, glass, folders, keybinds, voice_keys, shift, fresh, dress, preview, asks)]
-    if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
+    all_ = (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, glass, folders, keybinds, voice_keys, shift, fresh, dress, preview, asks)
+    if only:
+        cases = locals()
+        all_ = [cases[name] for name in only]
     # A slow machine is not given everything at once.
     few = len(all_) if SLOW == 1 else 2
-    for i in range(0, len(all_), few):
-        for t in all_[i:i + few]: t.start()
-        for t in all_[i:i + few]: t.join()
+    with ThreadPoolExecutor(max_workers=few) as pool:
+        for i in range(0, len(all_), few):
+            list(pool.map(lambda run: run(), all_[i:i + few]))
 
     if "day" in out:
         d = out["day"]
@@ -1643,7 +1649,6 @@ def main():
         got = [l["cdn"] for l in t.lines if "cdn" in l and "/stickers/" in l["cdn"]]
         check("stickers: fetches each kind as what it is", bool(os.environ.get("FAKE_KINDS")) or {"/cdn/stickers/803.json", "/cdn/stickers/802.png", "/cdn/stickers/801.png"} <= set(got), got)
         if not os.environ.get("FAKE_KINDS"):
-            from calls import pixels
             for n in (1, 2):
                 w, h, at = pixels(f"{shots}/stickers-{n}.png")
                 seen = {at(x, y)[:3] for x in range(320, 1000, 5) for y in range(100, 720, 5)}
@@ -1659,7 +1664,6 @@ def main():
 
     if "shift" in out:
         c = out["shift"]
-        from calls import pixels
         sent = [l["body"] for l in c.rest("PATCH", "/guilds/6000/channels")]
         check("shift: a channel that is pulled under another category goes there, and takes over the rights only once that is said",
               sent[:2] == [[{"id": "6011", "position": 4, "parent_id": "6020"}], [{"id": "6011", "position": 4, "parent_id": "6020", "lock_permissions": True}]], sent)
@@ -1672,7 +1676,6 @@ def main():
         check("shift: the emoji of the open channel is as black as its name", yellow[0] > 40 and yellow[1] == 0, yellow)
 
     if "dress" in out:
-        from calls import pixels
         kept = json.load(open(f"{out['dress'].home}/config/bludcord/prefs.json"))
         check("dress: the colours are kept, and the letters stay as they were", kept["colours"] == 100 and [(o["name"], o["inks"].split()[0]) for o in kept["own"]] == [("Moss", "#10180f")] and kept["font"]["words"] == "No Such Font", kept)
         seen = []

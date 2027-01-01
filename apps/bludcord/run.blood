@@ -311,7 +311,12 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
             a.tell_time()
             let handle = known
             if !(m is .Tick) { a.stirred = true }
-            provide { Meter.Host(handle, a.look_no()) } { if a.update(move m) { cmds.quit() } }
+            if !hid && std.os.target() is .Windows && m is .KeyGiven { key: .Char { ch }, .. }
+                && ch == BACKSLASH && desk.Native.backslash_bindable() == 0 {
+                a.fail("This keyboard layout has no backslash key without AltGr. Choose another shortcut.")
+            } else {
+                provide { Meter.Host(handle, a.look_no()) } { if a.update(move m) { cmds.quit() } }
+            }
             // Nothing can be measured before there is a window; and it is measured in the letters of the look it has now.
             if handle != 0 { provide { Meter.Host(handle, a.look_no()) } { a.arrange() } }
             if a.take_focus() is .Some(id) { cmds.focus(id) }

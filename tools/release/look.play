@@ -3,12 +3,12 @@ wait 1500
 move 900 20
 wait 900
 shot shots/messages.png
-key ctrl+k
+click 290 30
 wait 600
 shot shots/quick.png
 key esc
 wait 300
-key ctrl+e
+click 920 742
 # These machines draw without a graphics card, a few emoji with every slow picture.
 wait 5000
 shot shots/emoji.png

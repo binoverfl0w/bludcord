@@ -157,7 +157,8 @@ Calls have been used with Discord's own servers on Linux, and on one computer wi
 `BLUDCORD_AV_LOG=1 bludcord` says why in the terminal.
 
 Good to know: looking for GIFs loads their previews from the services Discord uses (Tenor, Klipy), which see your
-address. A click on a voice channel only opens it; you are in the call after **Join**. There is no push-to-talk.
+address. Click a voice channel to preview it, then choose **Join** or double-click the channel to join. Mute and Deafen
+beside your name carry into your next call. There is no push-to-talk.
 
 ## Chains
 
@@ -172,8 +173,9 @@ else speaks meanwhile. The bell says whether they are pinged. Escape closes the 
 
 ## Keys
 
-These are off until you turn them on in Settings, Keybinds, one by one or all at once. You can give them other keys there, including a backslash on its own. On Windows, enabled shortcuts also work in the background.
-On macOS and Linux, they work while bludcord is focused.
+Turn on the shortcuts below in **Settings → Keybinds**, individually or all at once. You can give them other keys there,
+including a backslash on its own. Use Cmd in place of Ctrl on macOS. Enabled shortcuts work in the background on Windows
+and while bludcord is focused on macOS and Linux.
 
 | | |
 |---|---|

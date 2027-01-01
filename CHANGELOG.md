@@ -11,7 +11,7 @@ What people who use bludcord will notice, newest first.
 
 - On Windows, enabled keybinds work while bludcord is in the background, and you can bind the backslash key on its own.
 - The member list shows the totals for Online, Offline and role groups such as Bots.
-- Glass shows every server icon that fits above the rail?s rounded edge, including the last server and servers in open folders.
+- Glass shows every server icon that fits above the rail's rounded edge, including the last server and servers in open folders.
 
 - Glass keeps server folders inside the rail. On Windows and macOS, where what is behind a pane is not always blurred, such panes
   and menus are denser, so that the chat no longer shows through what is written on them.

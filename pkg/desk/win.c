@@ -52,13 +52,25 @@ static UINT shortcut_vk(RAWKEYBOARD key) {
     return key.VKey;
 }
 
+static bool shortcut_backslash(UINT vk, HKL layout) {
+    return vk >= VK_OEM_1 && MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, layout) == '\\';
+}
+
+uint64_t desk_backslash_bindable(void) {
+    HKL layout = GetKeyboardLayout(0);
+    for (UINT vk = VK_OEM_1; vk < 255; vk++) {
+        if (shortcut_backslash(vk, layout)) return 1;
+    }
+    return 0;
+}
+
 static uint32_t shortcut_key(UINT vk) {
     if (vk >= 'A' && vk <= 'Z') return vk + ('a' - 'A');
     if (vk >= '0' && vk <= '9') return vk;
     if (vk >= VK_F1 && vk <= VK_F12) return SHORTCUT_F1 + vk - VK_F1;
     if (vk >= VK_OEM_1) {
         DWORD thread = GetWindowThreadProcessId(GetForegroundWindow(), NULL);
-        if (MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, GetKeyboardLayout(thread)) == '\\') return '\\';
+        if (shortcut_backslash(vk, GetKeyboardLayout(thread))) return '\\';
     }
     return 0;
 }

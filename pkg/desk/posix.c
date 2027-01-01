@@ -25,6 +25,7 @@ extern char **environ;
 
 uint64_t desk_shortcuts_set(const uint64_t *chords, uint64_t count) { (void)chords; (void)count; return 0; }
 uint64_t desk_shortcut_take(void) { return 0; }
+uint64_t desk_backslash_bindable(void) { return 0; }
 
 uint64_t desk_huge(uint64_t on);
 
