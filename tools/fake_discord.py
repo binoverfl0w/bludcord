@@ -48,6 +48,7 @@ log_file = None
 sockets = []          # open gateway connections
 channels = {}         # id -> messages, oldest first
 limited = set()
+retry_at = {}
 counter = [0]
 
 
@@ -698,9 +699,11 @@ class Handler(BaseHTTPRequestHandler):
                 if o is None:
                     o = json.loads(raw.split(b'name="payload_json"')[1].split(b"\r\n\r\n", 1)[1].split(b"\r\n--")[0])
                 o.setdefault("content", "")
-                if o["content"] == "wait for it" and "wait" not in limited:
-                    limited.add("wait")
-                    return self.answer(429, {"message": "slow down", "retry_after": 0.6, "global": False}, Retry_After="1")
+                if o["content"] == "wait for it":
+                    now = time.monotonic()
+                    until = retry_at.setdefault(p[1], now + 1)
+                    if now < until:
+                        return self.answer(429, {"message": "slow down", "retry_after": until - now, "global": False})
                 if o["content"] == "no":
                     return self.answer(403, {"message": "Missing Permissions", "code": 50013})
                 names = [x.split(b'"')[0].decode() for x in raw.split(b'filename="')[1:]] if raw else []
