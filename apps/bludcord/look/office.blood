@@ -137,7 +137,7 @@ pub fn draw_office_bar(a: App, s: Skin, mut v: ui.View<Msg>) {
     v.stack("officebar", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: OFFICE_BAR + a.h } }) { mut v =>
         plate(mut v, 0.0, OFFICE_BAR, a.w, a.h, 0.0, s.back)
         plate(mut v, 0.0, 0.0, a.w, OFFICE_BAR, 0.0, s.bar())
-        put(mut v, "logo", 0, 22.0, 11.0, 30.0, 26.0, ui.Style {}) { mut v => office_logo(mut v, s) }
+        if !a.traffic_lights || a.full { put(mut v, "logo", 0, 22.0, 11.0, 30.0, 26.0, ui.Style {}) { mut v => office_logo(mut v, s) } }
         let w = std.num.min(468.0, a.w - 460.0)
         tap(mut v, "search", 0, (a.w - w) * 0.5, 8.0, w, 32.0, ui.Style { radius: 4.0, bg: .Some(s.ground), hover_bg: .Some(s.ground), border_w: 1.0, border: .Some(s.tone(0xd8e0e6, s.text, 0.18)), shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.1, cursor: .Some(.Text) }, .OpenQuick) { mut v =>
             icon(mut v, "i", 0, .Search, 11.0, 6.0, 20.0, s.dim)

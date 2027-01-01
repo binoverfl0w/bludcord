@@ -116,7 +116,7 @@ pub fn wheel(pane: Pane, move ev: ui.InputEvent) -> ui.Reply<Msg> {
 pub fn roll(a: App, mut v: ui.View<Msg>, pane: Pane, w: f32, room: f32, body: |mut ui.View<Msg>| -> ()) {
     let i = pane.ix()
     let tall = a.slide_most[i] + room + 60.0
-    v.list("roll", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: room } }, ui.ListAt { first: 0, end: 1, anchor: 0, top: -a.slides[i], sticky: .None, count: 1 }) { mut v =>
+    v.list("roll", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: room } }, ui.ListAt { first: 0, end: 1, anchor: 0, top: -a.slides[i] - if pane is .Rail { a.rail_head() } else { 0.0 }, sticky: .None, count: 1 }) { mut v =>
         let g = v.open_stack_ix(0, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: tall } })
         body(mut v)
         v.end(move g)
@@ -143,12 +143,16 @@ const BAR_ROOM: f32 = 12.0
 // ---- servers ----
 
 priv fn draw_rail(a: App, s: Skin, mut v: ui.View<Msg>) {
-    let h = a.h
+    // What is scrolled goes away below the window's buttons.
+    let inset = a.rail_head()
+    let h = a.h - inset
     // Letters are cut for the ground they know of: on none they would be cut for a dark one.
     let clip = v.style(if s.office { ui.Style { clip_children: true, bg: .Some(s.rail()) } } else if !s.dark && !s.glass { ui.Style { clip_children: true, bg: .Some(s.back) } } else { ui.Style { clip_children: true } })
     let tip: (u64, str, f32) = (0, "", 0.0)
-    v.stack("rail", ui.Box { w: .Fixed { pt: RAIL }, h: .Fixed { pt: h }, style: clip }) { mut v => roll(a, mut v, .Rail, RAIL, h) { mut v => tip = if s.office { office_rail(a, s, mut v, h) } else { rail_rows(a, s, mut v, h) }; draw_berth(a, s, mut v) } }
+    let rail = v.open_stack_at("rail", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: inset } })
+    v.stack("inside", ui.Box { w: .Fixed { pt: RAIL }, h: .Fixed { pt: h }, style: clip }) { mut v => roll(a, mut v, .Rail, RAIL, h) { mut v => tip = if s.office { office_rail(a, s, mut v, h) } else { rail_rows(a, s, mut v, h + inset) }; draw_berth(a, s, mut v) } }
     v.on_input({ move ev => wheel(.Rail, move ev) })
+    v.end(move rail)
     let (named, shut, beside) = tip
     if a.carry is .Some(c) { if c.far { draw_carried(a, s, mut v); return } }
     // Outside of the rail, whose edge would cut it off.
@@ -167,7 +171,7 @@ priv fn rail_rows(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) -> (u64, str, f3
     let named: u64 = 0
     let beside: f32 = 0.0
     let shut = ""
-    let y: f32 = 12.0
+    let y = a.rail_head() + 12.0
     // Home, the program's own face.
     let at_home = a.place == 0
     let over = on(mut v, "home", 0)

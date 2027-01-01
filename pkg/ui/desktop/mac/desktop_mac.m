@@ -880,10 +880,21 @@ static void desktop_notif_clicks_push(NSData *payload) {
     }
 }
 
+/* Posted after a click was queued, on whichever thread the system reports it, so that a host can
+ * react without polling. `pkg/desk/tray_mac.m` listens for this name. */
+static NSString *const BloodDesktopNotificationClicked = @"BloodDesktopNotificationClicked";
+
 @interface BloodDesktopNotifDelegate : NSObject <UNUserNotificationCenterDelegate>
 @end
 
 @implementation BloodDesktopNotifDelegate
+/* Without this macOS drops what is posted while the app is in front. */
+- (void)userNotificationCenter:(__unused UNUserNotificationCenter *)center
+       willPresentNotification:(__unused UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
+    completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList |
+                      UNNotificationPresentationOptionSound);
+}
 - (void)userNotificationCenter:(__unused UNUserNotificationCenter *)center
 didReceiveNotificationResponse:(UNNotificationResponse *)response
          withCompletionHandler:(void (^)(void))completionHandler {
@@ -906,6 +917,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
             }
             if (payload != nil) {
                 desktop_notif_clicks_push(payload);
+                [[NSNotificationCenter defaultCenter] postNotificationName:BloodDesktopNotificationClicked object:nil];
             }
         } @catch (NSException *ex) {
             (void)ex;

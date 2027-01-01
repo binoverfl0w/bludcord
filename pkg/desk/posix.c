@@ -230,20 +230,6 @@ uint64_t desk_film_frame(uint64_t slot, uint8_t *out, uint64_t cap) {
     return desk_film_picture(film[slot].at, (uint64_t)film[slot].size, out, cap);
 }
 
-// ---- the notification area ----
-// Nothing of the kind on Linux and macOS: the calls answer "not here".
-uint64_t desk_tray_start(const uint8_t *tip, uint64_t tip_len, const uint8_t *menu, uint64_t menu_len) {
-    (void)tip; (void)tip_len; (void)menu; (void)menu_len;
-    return 0;
-}
-uint64_t desk_tray_set(const uint8_t *tip, uint64_t tip_len, const uint8_t *menu, uint64_t menu_len) {
-    (void)tip; (void)tip_len; (void)menu; (void)menu_len;
-    return 0;
-}
-uint64_t desk_tray_take(void) { return 0; }
-uint64_t desk_tray_stop(void) { return 0; }
-uint64_t desk_one_start(void) { return 0; }
-
 // ---- where this program is ----
 
 uint64_t desk_program(uint8_t *out, uint64_t cap) {

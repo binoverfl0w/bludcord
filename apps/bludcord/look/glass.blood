@@ -92,7 +92,7 @@ pub fn draw_panes(a: App, s: Skin, mut v: ui.View<Msg>) {
         put(mut v, "hazetop", 0, 0.0, 0.0, a.w, HEAD + 26.0, ui.Style { gradient: .Some(ui.Gradient { from: near, to: fade(near, 0.0), vertical: true }), frost: 1.0, blocks_input: false }) { mut _ => }
         if a.store.can_send(a.open) || !a.is_forum() { put(mut v, "hazelow", 0, 0.0, a.h - 74.0, a.w, 74.0, ui.Style { gradient: .Some(ui.Gradient { from: fade(near, 0.0), to: near, vertical: true }), frost: 1.0, blocks_input: false }) { mut _ => } }
     }
-    lay(mut v, "railpane", 6.0, RIM, 60.0, a.h - RIM * 2.0, pane(s, 30.0, 0.0))
+    lay(mut v, "railpane", 6.0, RIM + a.rail_head(), 60.0, a.h - RIM * 2.0 - a.rail_head(), pane(s, 30.0, 0.0))
     if !a.prefs.folded { lay(mut v, "sidepane", RAIL + 2.0, RIM, a.side_w() - 1.0, a.h - RIM * 2.0, pane(s, 26.0, 0.0)) }
     if a.store.ready && a.open == 0 && a.place == 0 && !a.store.bot {
         lay(mut v, "namepane", x + 6.0, 12.0, tabs_end(mut v) + 4.0, 44.0, pane(s, 22.0, 0.0))

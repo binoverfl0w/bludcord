@@ -56,6 +56,7 @@ pub struct Store {
     pub members: Map<u64, Map<u64, Member>> = Map.new()
     pub seen: Map<u64, Presence> = Map.new()
     pub reads: Map<u64, Read> = Map.new()
+    mention_count: Option<u64> = .None
     pub quiet: Map<u64, Quiet> = Map.new()
     pub bonds: Map<u64, Bond> = Map.new()
     pub voices: Map<u64, Voice> = Map.new()
@@ -204,6 +205,7 @@ pub fn Store.title(s: Store, channel: u64) -> str {
 }
 
 priv fn Store.put_channel(mut s: Store, c: Channel) {
+    s.mention_count = .None
     if c.guild == 0 {
         if !s.direct.contains(c.id) { s.direct.push(c.id) }
     } else {
@@ -217,6 +219,7 @@ priv fn Store.put_channel(mut s: Store, c: Channel) {
 }
 
 priv fn Store.drop_channel(mut s: Store, id: u64) {
+    s.mention_count = .None
     let guild: u64 = 0
     if s.channels.get_view(id) is .Some(c) { guild = c.guild }
     if guild == 0 { s.direct.retain { d => d != id } } else { let _ = s.inside.modify(guild) { mut ids => drop_id(mut ids, id) } }
@@ -357,10 +360,23 @@ pub fn Store.direct_pings(s: Store) -> u64 {
     n
 }
 
-pub fn Store.all_pings(s: Store) -> u64 {
+pub fn Store.all_pings(mut s: Store) -> u64 {
+    if s.mention_count is .Some(n) { return n }
     let n: u64 = 0
-    s.reads.for_each { id, r => if r.pings > 0 && s.channels.contains(id) && !s.is_request(id) { n += r.pings } }
+    s.reads.for_each { id, r => if r.pings > 0 && s.channels.get_view(id) is .Some(c) && !c.request { n += r.pings } }
+    s.mention_count = .Some(n)
     n
+}
+
+/// Keep the Dock and tray count current without walking every channel on a redraw.
+pub fn Store.set_read(mut s: Store, id: u64, next: Read) {
+    if s.mention_count is .Some(n) {
+        let old = s.pings(id)
+        if old != next.pings && s.channels.get_view(id) is .Some(c) && !c.request {
+            s.mention_count = .Some(n - old + next.pings)
+        }
+    }
+    s.reads.insert(id, next)
 }
 
 /// Marks a channel read up to its newest message. True when that changed something.
@@ -369,7 +385,7 @@ pub fn Store.mark_read(mut s: Store, channel: u64) -> bool {
     if last == 0 { return false }
     let old = s.reads.get_cloned(channel) ?? Read {}
     if old.last >= last && old.pings == 0 { return false }
-    s.reads.insert(channel, Read { last, pings: 0 })
+    s.set_read(channel, Read { last, pings: 0 })
     true
 }
 
@@ -665,6 +681,7 @@ priv fn Store.begin(mut s: Store, b: Start) {
     s.sort_rail(b.folders)
     for c in b.direct { s.put_channel(c) }
     s.reads.clear()
+    s.mention_count = .None
     for (id, r) in b.reads { s.reads.insert(id, r) }
     s.quiet.clear()
     for (id, q) in b.quiet { s.quiet.insert(id, q) }
@@ -689,6 +706,7 @@ pub fn Store.recall(mut s: Store, p: Past) {
     let here: Map<u64, Member> = Map.new()
     for m in p.members { here.insert(m.user, m.clone()) }
     if p.place != 0 { s.members.insert(p.place, here) }
+    s.mention_count = .None
     for r in p.reads { s.reads.insert(r.channel, r.read) }
     for q in p.quiet { s.quiet.insert(q.id, q.quiet) }
     if p.messages.len() > 0 {
@@ -825,7 +843,7 @@ pub fn Store.apply(mut s: Store, e: Event, now: i64) -> Vec<Effect> {
             s.roll.total = total
             for m in moves { s.roll.shuffle(m) }
         }
-        .ReadTo { channel, message, pings } => { s.reads.insert(channel, Read { last: message, pings }) }
+        .ReadTo { channel, message, pings } => s.set_read(channel, Read { last: message, pings })
         .Muted { guild, all } => {
             // It names only what is set, so what it leaves out is no longer muted.
             let ids = if guild == 0 { s.direct.clone() } else { s.inside.get_cloned(guild) ?? [] }
@@ -896,7 +914,7 @@ priv fn Store.said(mut s: Store, message: Message, member: Option<Member>, now: 
     if m.id > prior && !again { s.channels.modify(channel) { mut c => c.last = m.id; c.count += 1 } }
     let r = s.reads.get_cloned(channel) ?? Read { last: prior }
     // Writing reads what was there, but not what came after.
-    s.reads.insert(channel, if mine { if m.id > r.last { Read { last: m.id } } else { r } } else { Read { last: r.last, pings: r.pings + if ping && !again { 1 } else { 0 } } })
+    s.set_read(channel, if mine { if m.id > r.last { Read { last: m.id } } else { r } } else { Read { last: r.last, pings: r.pings + if ping && !again { 1 } else { 0 } } })
     s.typing.retain { t => !(t.channel == channel && t.user == m.author.id) && t.until > now }
     // Without the newest page the message would sit next to a gap.
     s.logs.modify(channel) { mut l => if l.tail { l.put(m.clone()) } else if l.busy { l.late.push(m.clone()) } }

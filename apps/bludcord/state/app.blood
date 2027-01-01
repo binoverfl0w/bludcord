@@ -404,7 +404,7 @@ pub struct Prefs {
     pub passed: str = ""
     /// The newest version of Blood the user has looked at.
     pub blood: str = ""
-    /// On Windows, closing the window leaves the program running beside the clock.
+    /// On Windows and macOS, closing the window leaves the program running beside the clock.
     pub keep: bool = true
     /// The word about that was said once already.
     pub keep_told: bool = false
@@ -470,6 +470,8 @@ pub struct App {
     pub tray: bool = false
     /// Closing the window left it hidden beside the clock.
     pub hidden: bool = false
+    /// On a Mac: it was closed while it had the whole screen, and is hidden once it is out of that.
+    pub parting: bool = false
     pub link: Link = .Joining
     pub trouble: str = ""
     pub now: i64 = 0
@@ -611,6 +613,7 @@ pub struct App {
     /// One of them over the whole window, and whether the window fills the screen.
     pub wide: Wide = Wide {}
     pub full: bool = false
+    pub traffic_lights: bool = false
     /// The commands of bots, by server or conversation.
     pub commands: Map<u64, Vec<Command>> = Map.new()
     /// What was asked of bots and not answered yet.
@@ -800,10 +803,12 @@ pub fn App.card_x(a: App, left: f32, right: f32) -> f32 { if right + 8.0 + CARD_
 /// How wide the list of channels is.
 pub fn App.side_w(a: App) -> f32 { if a.office() { std.num.min(std.num.max(std.f32.floor(a.w * 0.26), SIDE), 320.0) } else { SIDE } }
 
-/// How tall the bar over everything is.
+/// Only the rail sits under the Mac window buttons. Teams has its own header there.
+pub fn App.rail_head(a: App) -> f32 { if a.traffic_lights && !a.full && !a.office() { 28.0 } else { 0.0 } }
 /// How far down in the rail the first face is, and the first server.
-pub fn App.face_first(a: App) -> f32 { 66.0 }
-pub fn App.rail_first(a: App) -> f32 { (if a.office() { 66.0 } else { 78.0 }) + a.faces.len().to_f32() * RUNG }
+pub fn App.face_first(a: App) -> f32 { a.rail_head() + 66.0 }
+pub fn App.rail_first(a: App) -> f32 { a.face_first() + (if a.office() { 0.0 } else { 12.0 }) + a.faces.len().to_f32() * RUNG }
+/// How tall the bar over everything is.
 pub fn App.bar(a: App) -> f32 { if a.office() && !a.bare && !(a.over is .Wide) { OFFICE_BAR } else { 0.0 } }
 
 pub fn App.box_w(a: App) -> f32 { a.log_w - a.box_x() * 2.0 - a.box_in() - a.tools_w() }
@@ -1132,7 +1137,7 @@ priv fn App.arrange_slides(mut a: App) {
     let side: f32 = 16.0
     if a.place == 0 { side += a.store.talks().len().to_f32() * a.talk_h() + a.asks_h() + 92.0 } else { side += a.side_lead(); for l in a.list { side += line_h(l) } }
     a.carry_scroll()
-    a.limit(.Rail, 80.0 + a.faces.len().to_f32() * RUNG + a.rail.len().to_f32() * 54.0 + 54.0 + 20.0, a.h - 8.0)
+    a.limit(.Rail, 80.0 + a.faces.len().to_f32() * RUNG + a.rail.len().to_f32() * 54.0 + 54.0 + 20.0, a.h - 8.0 - a.rail_head())
     if a.over is .Shelf { a.limit(.Shelf, a.shelf.tall, a.shelf_room()) }
     a.limit(.Side, side, a.side_room())
     let right: f32 = 24.0

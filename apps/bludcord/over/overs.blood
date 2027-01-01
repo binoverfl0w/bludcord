@@ -364,9 +364,9 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = std.num.min(640.0, a.w - 40.0)
     // Glass has a bar of its own under the looks.
     let more: f32 = if s.glass { 44.0 } else { 0.0 }
-    // On Windows there is one switch more, and with it one more row.
-    let windows = std.os.target() is .Windows
-    let lines: f32 = if windows { 4.0 } else { 3.0 }
+    // Where the program can stay without its window there is one switch more, and with it one more row.
+    let stays = std.os.target() is .Windows | .MacOs
+    let lines: f32 = if stays { 4.0 } else { 3.0 }
     let h = std.num.min(302.0 + more + lines * 56.0, a.h - if s.office { 2.0 } else { 40.0 })
     floating(mut v, s, "settings", (a.w - w) * 0.5, (a.h - h) * 0.5, w, h, .Sheet, { move ev => still(move ev) }) { mut v =>
         say(mut v, s.head("Settings"), 24.0, 14.0, 200.0, 36.0, Pen { size: s.head_size(28.0), face: FACE_TALL, color: s.text })
@@ -380,7 +380,7 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
             (.Edit, "Letters", "", false, 3)
             (.Dots, "Start where you left", "Keeps the last page on this disk", a.prefs.past, 4)
             (.Download, "New versions", "Of bludcord and Blood, on GitHub", a.prefs.fresh, 5)
-            (.Clock, "Keep running when closed", "Quit from the icon by the clock", a.prefs.keep, 6)
+            (.Clock, "Keep running when closed", if std.os.macos() { "Quit from the menu bar icon" } else { "Quit from the icon by the clock" }, a.prefs.keep, 6)
         ]
         let half = (w - 48.0 - 10.0) * 0.5
         // Closer together where the window leaves no room, and without the small words where that is not enough.
@@ -389,7 +389,7 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
         let terse = step < 38.0
         let up = if terse { (step - 25.0) * 0.5 } else { std.num.max((step - 44.0) * 0.5, 0.0) }
         for i in 0..rows.len() {
-            if i == 6 && !windows { continue }
+            if i == 6 && !stays { continue }
             let (ic, label, note, lit, n) = rows[i]
             let t = ui.clamp01(v.spring("flag$i", if lit { 1.0 } else { 0.0 }, motion.SETTLE))
             tap(mut v, "flag", i, 24.0 + (i % 2).to_f32() * (half + 10.0), first + (i / 2).to_f32() * step, half, step - 4.0, soft(s, 0.0), if n == 3 { .Do(.Fill(.Letters)) } else { .Flag { n } }) { mut v =>

@@ -25,6 +25,11 @@ Linux is where it is written and used. The other two are built and drawn once by
 been used for a day by anyone. The Linux and Windows builds need an x86-64 processor with AVX2; Windows needs version 1903
 or newer.
 
+On macOS, the drop in the menu bar reopens the window, mutes the microphone, leaves a call or quits.
+Turn off **Keep running when closed** to quit when closing the window. Allow microphone, camera and
+screen access in **System Settings → Privacy & Security** for the features you use. When sharing a
+window with sound, macOS includes the sound of the whole app, not just that window.
+
 On Windows, closing the window leaves bludcord running beside the clock with the red drop. Its icon brings the window back
 with a click, and a right click opens the window, mutes or unmutes, leaves a call or quits. **Keep running when closed** in
 the settings turns that off, and starting `bludcord.exe` again shows the running window instead of a second one.
@@ -187,7 +192,8 @@ else speaks meanwhile. The bell says whether they are pinged. Escape closes the 
 | Space, Left, Right | in a film: pause, five seconds back or on |
 | Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined; Ctrl+U in an empty box picks files, as does a double click on the plus |
 
-On a Mac it is Cmd instead of Ctrl.
+On a Mac use Cmd instead of Ctrl and Option instead of Alt. Cmd+V attaches files copied in Finder.
+The Dock icon counts unread mentions and clears when you read the last one.
 
 ## Building
 

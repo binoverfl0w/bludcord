@@ -1,5 +1,18 @@
 namespace desk
 
+test "Finder files keep their order and the Dock clears after the last mention" {
+    if !std.os.macos() { return }
+    provide { std.sys.Host, Native, ui.desktop.Host.Memory, ui.desktop.CredentialHost.Memory, Desk.Live } {
+        assert Desk.files_held().len() == 0
+        ui.desktop.MemoryDesktopCtrl.set_clipboard_files(["/tmp/a b.txt", "/tmp/café.png"])
+        assert Desk.files_held() == ["/tmp/a b.txt", "/tmp/café.png"]
+        Desk.dock_mentions(12)
+        assert ui.desktop.MemoryDesktopCtrl.current_badge() == .Some("12")
+        Desk.dock_mentions(0)
+        assert ui.desktop.MemoryDesktopCtrl.current_badge() is .None
+    }
+}
+
 test "file names that every folder can have" {
     assert safe_name_in(.Posix, "../../a.txt") == "_.._a.txt"
     assert safe_name_in(.Posix, "..") == "file" && safe_name_in(.Posix, "") == "file"
@@ -23,18 +36,29 @@ test "folders that the user has named" {
     assert named_dir(text, "XDG_VIDEOS_DIR", "/home/a") is .None && named_dir(text, "XDG_PICTURES_DIR", "/home/a") is .None
 }
 
-test "closing keeps the program only on Windows with the setting on and an icon beside the clock" {
-    assert closes_to_tray(true, .Windows, true)
-    assert !closes_to_tray(false, .Windows, true)
-    assert !closes_to_tray(true, .Linux, true) && !closes_to_tray(true, .MacOs, true)
-    assert !closes_to_tray(true, .Windows, false)
+test "closing keeps the program only with the setting on and an icon beside the clock" {
+    for os in [std.os.Os.Windows, std.os.Os.MacOs] {
+        assert closes_to_tray(true, os, true)
+        assert !closes_to_tray(false, os, true) && !closes_to_tray(true, os, false)
+    }
+    assert !closes_to_tray(true, .Linux, true)
 }
 
 test "the icon beside the clock is there only where it can be" {
-    assert tray_mode(.Windows, false, false, false, false)
-    assert !tray_mode(.Linux, false, false, false, false) && !tray_mode(.MacOs, false, false, false, false)
-    assert !tray_mode(.Windows, true, false, false, false) && !tray_mode(.Windows, false, true, false, false)
-    assert !tray_mode(.Windows, false, false, true, false) && tray_mode(.Windows, false, false, true, true)
+    for os in [std.os.Os.Windows, std.os.Os.MacOs] {
+        assert tray_mode(os, false, false, false, false)
+        assert !tray_mode(os, true, false, false, false) && !tray_mode(os, false, true, false, false)
+        assert !tray_mode(os, false, false, true, false) && tray_mode(os, false, false, true, true)
+    }
+    assert !tray_mode(.Linux, false, false, false, false)
+}
+
+test "without a running app a Mac has no icon, and the program still starts" {
+    if !std.os.macos() { return }
+    provide { Native } {
+        assert one_start()
+        assert !tray_start("bludcord", tray_menu_text(false, false)) && tray_take() == 0
+    }
 }
 
 test "the menu beside the clock follows the call" {

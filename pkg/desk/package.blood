@@ -18,9 +18,9 @@ Package {
             libs: ["m"]
         }
         macos: Link {
-            c_sources: ["common.c", "posix.c", "mac.c"]
-            c_flags: ["-std=c23"]
-            frameworks: ["CoreFoundation", "CoreGraphics", "CoreText"]
+            c_sources: ["common.c", "posix.c", "mac.c", "tray_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "CoreFoundation", "CoreGraphics", "CoreText"]
         }
         windows: Link {
             c_sources: ["common.c", "win.c"]

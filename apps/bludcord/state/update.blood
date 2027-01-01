@@ -553,15 +553,21 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Versions { x, y } => a.show_versions(x, y)
         .Toastless { n } => { let _ = (try a.toasts.remove(n)).ok() }
         .Stop => {
-            if desk.closes_to_tray(a.prefs.keep, std.os.target(), a.tray) { a.hide_to_tray() } else { quit = true }
+            if !desk.closes_to_tray(a.prefs.keep, std.os.target(), a.tray) { quit = true } else if std.os.macos() && a.full {
+                // Hidden while it has the whole screen, a Mac window would leave that screen black.
+                a.parting = true
+                a.wide.own = false
+                a.wish(.Full)
+            } else { a.hide_to_tray() }
         }
         .Quit => quit = true
     }
     quit
 }
 
-/// Closing the window hides it beside the clock, the first time saying where it went.
+/// Closing the window leaves only the icon beside the clock, the first time saying where it went.
 pub fn App.hide_to_tray(mut a: App) {
+    a.parting = false
     if a.hidden { return }
     a.hidden = true
     a.focused = false
@@ -570,7 +576,7 @@ pub fn App.hide_to_tray(mut a: App) {
     if !a.prefs.keep_told {
         a.prefs.keep_told = true
         a.wish(.Save)
-        a.wish(.Notify { title: "bludcord", body: "bludcord is still running. Quit it from its icon beside the clock." })
+        a.wish(.Notify { title: "bludcord", body: "bludcord is still running. Quit it from its icon ${desk.tray_place(std.os.target())}." })
     }
 }
 
@@ -1587,7 +1593,7 @@ pub fn App.deed(mut a: App, d: Deed) {
         .CopyLink { id } => { a.wish(.Clip("https://discord.com/channels/${if guild == 0 { "@me" } else { "$guild" }}/$here/$id")); a.say("Copied", false) }
         .Unread { id } => {
             a.mark = just_under(id)
-            a.store.reads.insert(here, Read { last: just_under(id) })
+            a.store.set_read(here, Read { last: just_under(id) })
             if !a.store.bot { a.wish(.Ask(Job { tag: .Hush, verb: .Post, path: "/channels/$here/messages/${just_under(id)}/ack", body: "{\"manual\":true,\"mention_count\":0}" })) }
         }
         .Thread { id } => a.open_form(.Thread { channel: here, message: id })
