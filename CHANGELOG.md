@@ -2,6 +2,11 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- When Discord asks bludcord to wait, a late reply can no longer shorten the wait. This also works
+  when Discord gives the delay only in the body of its reply.
+
 ## 0.3.3
 
 - `bludcord --preview reply.json --shot reply.png` draws what a bot sends, without Discord or an account, for people and agents

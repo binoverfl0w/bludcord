@@ -1165,7 +1165,7 @@ def main():
         texts = [b["content"] for b in sent]
         check("sends", texts[:1] == ["hello from *bludcord*"], texts)
         check("every message carries a mark of its own", all(b.get("nonce") for b in sent), sent)
-        check("sends again when told to wait", texts.count("wait for it") == 2, texts)
+        check("waits for retry_after in the response body and retries once", texts.count("wait for it") == 2, texts)
         check("does not repeat what was refused", texts.count("no") == 1, texts)
         edits = [l["body"]["content"] for l in d.rest("PATCH", "") if "/messages/" in l["path"]]
         check("changes the last own message", edits == ["wait for it indeed"], edits)
