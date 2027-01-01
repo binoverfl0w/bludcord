@@ -1007,7 +1007,8 @@ def main():
             wait 700
             shot top.png
             wheel 36 287 350
-            wait 400
+            move 400 55
+            wait 700
             shot first.png
             wheel 36 287 350
             wait 400
@@ -1039,16 +1040,28 @@ def main():
             red, green, blue = pixel(36, y)
             return red > 160 and green < 65 and blue < 105
 
+        # Compare the icon's opaque center across Glass blur and compositing differences.
+        def icon_center(pixel, y, matches):
+            return sum(matches(*pixel(x, row))
+                       for x in range(28, 45) for row in range(y - 7, y + 8)) >= 204
+
+        def aqua(red, green, blue):
+            return red < 150 and green - red >= 35 and blue - red >= 45
+
+        def pink(red, green, blue):
+            return red - green >= 45 and red - blue >= 40
+
         # The final server fits just above the rim, even though the gap below its icon does not.
         check("glass: the bottommost server is visible before scrolling", blood_icon(opened, 426), opened(36, 426))
         check("glass: the first step clears Home, the DM and the separator",
-              first(36, 35) == top(36, 155), (first(36, 35), top(36, 155)))
+              icon_center(top, 35, pink) and icon_center(top, 155, aqua) and icon_center(first, 35, aqua),
+              (top(36, 35), top(36, 155), first(36, 35)))
         check("glass: subsequent steps are exactly one row",
               blood_icon(second, 251) and blood_icon(last, 197), (second(36, 251), last(36, 197)))
         check("glass: the bottom stop stays aligned and one step back restores the previous row",
               blood_icon(limit, 197) and blood_icon(back, 251))
         check("glass: scrolling back restores Home and the first server",
-              home(36, 35) == top(36, 35) and home(36, 155) == top(36, 155))
+              icon_center(home, 35, pink) and icon_center(home, 155, aqua), (home(36, 35), home(36, 155)))
         check("glass: the bottom rim stays at the same height on every page",
               all(min(page(36, 291)) > 145 for page in (top, first, second, last, limit, back, home)))
         check("glass: scrolling does not paint over the upper rail rim",
