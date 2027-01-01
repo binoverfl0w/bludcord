@@ -428,35 +428,49 @@ priv fn draw_settings(a: App, s: Skin, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_keybinds(a: App, s: Skin, mut v: ui.View<Msg>, recording: bool) {
-    let w: f32 = 460.0
-    let h: f32 = 210.0
+priv fn draw_keybinds(a: App, s: Skin, mut v: ui.View<Msg>, recording: Option<Shortcut>) {
+    let w: f32 = 712.0
+    let h: f32 = 452.0
+    let half: f32 = 324.0
     floating(mut v, s, "keybinds", (a.w - w) * 0.5, (a.h - h) * 0.5, w, h, .Sheet, { move ev => still(move ev) }) { mut v =>
         say(mut v, s.head("Keybinds"), 24.0, 14.0, 300.0, 36.0, Pen { size: s.head_size(28.0), face: FACE_TALL, color: s.text })
-        say(mut v, "Toggle microphone mute", 24.0, 65.0, 250.0, 26.0, Pen { size: 15.0, face: ui.FACE_SEMIBOLD, color: s.text })
-        say(mut v, mute_key_label(a.prefs.mute_key), 24.0, 92.0, 245.0, 23.0, Pen { size: 13.5, color: s.dim })
-        say(mut v, if recording { "Press a shortcut. Esc cancels." } else { "Works while bludcord is focused." }, 24.0, 123.0, 400.0, 22.0, Pen { size: 13.0, color: s.dim })
-
-        let row = v.open_stack_at("record", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 276.0, top: 74.0 } })
-        let st = v.style(ui.Style { radius: 10.0, bg: .Some(if recording { fade(s.iris, 0.24) } else { s.raise }), hover_bg: .Some(mix(s.raise, s.text, 0.16)) })
-        let button = v.open_stack("in", ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 36.0 }, style: st })
-        v.on_click(if recording { .Close } else { .RecordMute })
-        say(mut v, if recording { "Cancel recording" } else { "Record shortcut" }, 0.0, 0.0, 160.0, 36.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: s.text, mid: true })
-        v.end(move button)
-        if recording {
-            v.on_input_masked(ui.InputMask.keys().with(.Text), { move ev =>
-                match ev.kind {
-                    .Key { key, repeat: false } => .Send(if key is .Escape { Msg.Close } else { Msg.MuteKey { key, mods: ev.mods } })
-                    .Key { .. } | .Text { .. } => .Take
-                    _ => .Pass
-                }
-            })
+        let told = if recording is .Some(_) { "Press the new keys. Esc cancels." }
+            else if std.os.target() is .Windows { "Click a shortcut to change it. Enabled shortcuts also work in the background." }
+            else { "Click a shortcut to change it. Enabled shortcuts work while bludcord is focused." }
+        say(mut v, told, 24.0, 48.0, w - 48.0, 22.0, Pen { size: 13.0, color: s.dim })
+        for i in 0..SHORTCUTS.len() {
+            let what = SHORTCUTS[i]
+            let x = 24.0 + (i / 8).to_f32() * (half + 16.0)
+            let y = 78.0 + (i % 8).to_f32() * 40.0
+            let now = recording == .Some(what)
+            let on = a.prefs.chord(what) is .Some(_)
+            let t = ui.clamp01(v.spring("on$i", if on { 1.0 } else { 0.0 }, motion.SETTLE))
+            say(mut v, what.label(), x, y, 140.0, 34.0, Pen { size: 13.5, face: ui.FACE_SEMIBOLD, color: s.text })
+            let st = ui.Style { radius: 10.0, bg: .Some(if now { fade(s.iris, 0.24) } else { s.raise }), hover_bg: .Some(mix(s.raise, s.text, 0.16)) }
+            let row = v.open_stack_at("record", i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x + 142.0, top: y } })
+            let style = v.style(st)
+            let button = v.open_stack("in", ui.Box { w: .Fixed { pt: 146.0 }, h: .Fixed { pt: 34.0 }, style })
+            v.on_click(if now { .Close } else { .RecordKey(what) })
+            say(mut v, if now { "Press keys" } else { chord_label(a.prefs.keys_of(what)) }, 0.0, 0.0, 146.0, 34.0, Pen { size: 13.0, face: ui.FACE_SEMIBOLD, color: if !on && !now { s.faint } else { s.text }, mid: true })
+            v.end(move button)
+            // The button has the keyboard, so it has to be closed before this is hung on it.
+            if now {
+                v.on_input_masked(ui.InputMask.keys().with(.Text), { move ev =>
+                    match ev.kind {
+                        .Key { key, repeat: false } => .Send(if key is .Escape { Msg.Close } else { Msg.KeyGiven { key, mods: ev.mods } })
+                        .Text { text } if text == "\\" => .Send(.KeyGiven { key: .Char { ch: BACKSLASH }, mods: ev.mods })
+                        .Key { .. } | .Text { .. } => .Take
+                        _ => .Pass
+                    }
+                })
+            }
+            v.end(move row)
+            tap(mut v, "on", i, x + 290.0, y, 42.0, 34.0, soft(s, 10.0), .FlipKey(what)) { mut v => flick(mut v, s, 4.0, 8.0, 34.0, 18.0, t) }
         }
-        v.end(move row)
-
-        word_button(mut v, s, "back", 0, "Back", 24.0, 158.0, 84.0, 34.0, s.raise, s.text, .Settings)
-        word_button(mut v, s, "clear", 0, "Clear", 208.0, 158.0, 86.0, 34.0, s.raise, s.text, .SetMuteKey(.None))
-        word_button(mut v, s, "reset", 0, "Reset default", 306.0, 158.0, 130.0, 34.0, s.raise, s.text, .SetMuteKey(.Some(DEFAULT_MUTE_KEY)))
+        word_button(mut v, s, "back", 0, "Back", 24.0, h - 48.0, 84.0, 34.0, s.raise, s.text, .Settings)
+        let all = SHORTCUTS.all { what => a.prefs.chord(what) is .Some(_) }
+        word_button(mut v, s, "all", 0, if all { "Turn all off" } else { "Turn all on" }, w - 24.0 - 236.0, h - 48.0, 118.0, 34.0, s.raise, s.text, .FlipKeys(!all))
+        word_button(mut v, s, "reset", 0, "Reset all", w - 24.0 - 110.0, h - 48.0, 110.0, 34.0, s.raise, s.text, .ResetKeys)
     }
 }
 

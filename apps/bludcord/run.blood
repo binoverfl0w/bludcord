@@ -210,6 +210,14 @@ priv fn App.beat(a: App) -> i64 {
     10_000_000_000
 }
 
+priv fn windows_shortcut(chord: ui.KeyChord) -> u64 {
+    let key = if chord_key(chord) is .F { n } { 0x100u64 + n.to_u64() - 1 } else { chord.key_code.to_u64() }
+    let mods = chord_mods(chord)
+    let bits = (if mods.cmd { 1u64 } else { 0 }) | (if mods.shift { 2u64 } else { 0 })
+        | (if mods.opt { 4u64 } else { 0 }) | (if mods.ctrl { 8u64 } else { 0 })
+    key | (bits << 32)
+}
+
 priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 needs { std.sys.Stdio,
     ui.WindowHost, ui.FileDrops, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random, desk.Desk, desk.Native,
 } {
@@ -220,6 +228,7 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
     let r = if hid { ui.app.Runner.open_headless<ui.app.Main, Msg>(if script.starts_with("sharp") { .Retina2x } else { .Scale1x }) } else { ui.app.Runner.open<ui.app.Main, Msg>() }
     defer r.close()
     defer desk.Native.tray_stop()
+    defer { let _ = desk.Native.shortcuts_set([]) }
     desk.stamp("the toolkit is up")
     // All of them are there from the start, so a look and its letters can be changed at once; a file is
     // only opened when something is written in it.
@@ -269,6 +278,7 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
     let owed: u64 = 0
     let known: u64 = 0
     let tray_started = false
+    let shortcuts: Vec<u64> = []
     let last_tip = ""
     let last_menu = ""
     // Whose colours the sleeping drop has and how fine it is; how fine the other is, and whether it moved.
@@ -312,6 +322,26 @@ priv fn show(site: Site, home: Home, world: World, script: str, k: Lines) -> u8 
         a.tell_time()
         let fresh = handle != known
         known = handle
+        if !hid && !a.bare && std.os.target() is .Windows {
+            let next: Vec<u64> = if a.signed && !(a.over is .Keybinds { recording: .Some(_) }) {
+                [if a.prefs.chord(what) is .Some(c) { windows_shortcut(c) } else { 0u64 } for what in SHORTCUTS]
+            } else { [] }
+            if next != shortcuts {
+                shortcuts = move next
+                a.system_shortcuts = desk.Native.shortcuts_set(shortcuts.view_of()) != 0
+                if !a.system_shortcuts && shortcuts.any({ c => c != 0 }) { a.fail("Windows could not start background shortcuts.") }
+                fresh = true
+            }
+            while true {
+                let id = desk.Native.shortcut_take()
+                if id == 0 { break }
+                let what = SHORTCUTS[id - 1]
+                if a.prefs.chord(what) is .Some(_) {
+                    provide { Meter.Host(handle, a.look_no()) } { let _ = a.update(.PressKey(what)) }
+                    fresh = true
+                }
+            }
+        }
         if tray_started {
             let cmd = desk.tray_take()
             if cmd == desk.TRAY_SHOW {
@@ -690,7 +720,7 @@ priv fn App.take_focus(mut a: App) -> Option<ui.Id> {
     let all = ui.key("all")
     if field {
         let home = match a.over {
-            .Keybinds { recording: true } => return .Some(all.child("over").child("keybinds").index(0).child("in").child("record").index(0).child("in"))
+            .Keybinds { recording: .Some(what) } => return .Some(all.child("over").child("keybinds").index(0).child("in").child("record").index(what.ix()).child("in"))
             .Keybinds { .. } => return .None
             .Quick => all.child("over").child("quick").index(0).child("in").child("query")
             .Emoji { .. } => all.child("over").child("emoji").index(0).child("in").child("query")
@@ -716,7 +746,7 @@ priv fn App.take_focus(mut a: App) -> Option<ui.Id> {
 enum Move { None, Shot(str), Shape(str), Post(Vec<(u32, u32, i32, i32)>), Say(str), End, Lost(str) }
 
 /// A script of what a user would do, one line each: `wait 300`, `move 10 20`, `click 10 20`,
-/// `right 10 20`, `down 10 20` and `up 10 20` (to hold on to something), `shift 10 20` (a click with Shift held), `drag 10 20 90 20`, `shape hand` (or `text`, `arrow`: what the mouse should look like now), `wheel 10 20 -120`, `type hello`, `key ctrl+k`, `size 900 600`,
+/// `right 10 20`, `down 10 20` and `up 10 20` (to hold on to something), `shift 10 20` (a click with Shift held), `drag 10 20 90 20`, `shape hand` (or `text`, `arrow`: what the mouse should look like now), `wheel 10 20 -120`, `type hello`, `key ctrl+k`, `hold ctrl+k` (the key stays down for a while), `size 900 600`,
 /// `shot /tmp/a.png`; and `pick Reply`, which clicks what is called that in an open menu, list or
 /// form, or else in the messages; `more hello` opens the menu of the message that says so; `say 1` writes that to the output, for who waits for it; `rest` waits until all pictures are there and
 /// nothing moves; `fit` makes a preview's window as tall as what it shows, `fit 700` at least that tall; `sharp`, first, draws twice as fine. Used with a window that is never shown.
@@ -780,7 +810,7 @@ priv fn Play.next(mut p: Play, a: App, owed: bool) -> Move {
             while i < b.len() { let (c, n) = scalar_at(b, i); all.push(if c == 32 { (7, 0, 32, 0) } else { (8, 0, 0, c.to_i32()) }); i += n }
             .Post(all)
         }
-        "key" => {
+        "key" | "hold" => {
             let mods: u32 = 0
             let code: i32 = 0
             for k in w[1].split("+") {
@@ -792,7 +822,10 @@ priv fn Play.next(mut p: Play, a: App, owed: bool) -> Move {
                     _ => code = std.bytes.of_str(k)[0].to_i32()
                 }
             }
-            .Post([(7, mods, code, 0)])
+            let all: Vec<(u32, u32, i32, i32)> = [(7, mods, code, 0)]
+            // A key that stays down comes again and again, and says so.
+            if w[0] == "hold" { for _ in 0..3 { all.push((7, mods | 16, code, 0)) } }
+            .Post(all)
         }
         _ => .End
     }

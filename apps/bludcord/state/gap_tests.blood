@@ -1,6 +1,81 @@
 /// Calls, forms, commands, searches and what else came later.
 namespace bludcord
 
+test "the Glass rail fits complete icons at both ends" {
+    let room: f32 = 284.0
+    let up: f32 = 50.0
+    assert !glass_rail_row(up + RIM - 1.0, up, room)
+    assert glass_rail_row(up + RIM, up, room)
+    assert glass_rail_row(up + room - RAIL_ICON, up, room)
+    assert !glass_rail_row(up + room - RAIL_ICON + 1.0, up, room)
+}
+
+test "the Glass rail skips the DM section and scrolls by whole rows in both directions" {
+    let a = App { signed: true, h: 300.0, faces: [10] }
+    a.prefs.look = GLASS
+    a.prefs.calm = true
+    for id in 1..8 { a.rail.push(.Guild { id, inside: false }) }
+    let i = Pane.Rail.ix()
+    let first = a.rail_first() - RAIL_TOP
+    a.arrange_glass_rail()
+    assert a.slide_most[i] == first + 2.0 * RUNG
+    a.turn_by(.Rail, 30.0, true)
+    a.arrange_glass_rail()
+    assert a.slides[i] == 0.0
+    a.turn_by(.Rail, 24.0, true)
+    assert a.slides[i] == first && a.coast.left == 0.0
+    a.turn_by(.Rail, 350.0, false)
+    assert a.slides[i] == first + RUNG
+    a.turn_by(.Rail, 350.0, false)
+    a.turn_by(.Rail, 350.0, false)
+    assert a.slides[i] == a.slide_most[i]
+    assert glass_rail_row(a.rail_first() + 6.0 * RUNG, a.slides[i], a.rail_room())
+    a.turn_by(.Rail, -90.0, false)
+    a.turn_by(.Rail, -90.0, false)
+    assert a.slides[i] == first
+    a.turn_by(.Rail, -90.0, false)
+    assert a.slides[i] == 0.0
+}
+
+test "the Glass rail glides through intermediate positions and lands on the requested row" {
+    let a = App { signed: true, h: 300.0, faces: [10] }
+    a.prefs.look = GLASS
+    for id in 1..8 { a.rail.push(.Guild { id, inside: false }) }
+    a.arrange_glass_rail()
+    let i = Pane.Rail.ix()
+    let first = a.rail_first() - RAIL_TOP
+    a.turn_by(.Rail, 90.0, false)
+    a.coast_on()
+    a.arrange_glass_rail()
+    let part = a.slides[i]
+    assert part > 0.0 && part < first
+    a.turn_by(.Rail, 90.0, false)
+    for _ in 0..40 { a.coast_on(); a.arrange_glass_rail() }
+    assert a.slides[i] == first + RUNG && a.coast.left == 0.0
+
+    a.turn_by(.Rail, -90.0, false)
+    a.coast_on()
+    a.arrange_glass_rail()
+    assert a.slides[i] > first && a.slides[i] < first + RUNG
+    a.turn_by(.Rail, 90.0, false)
+    for _ in 0..40 { a.coast_on(); a.arrange_glass_rail() }
+    assert a.slides[i] == first + RUNG && a.coast.left == 0.0
+}
+
+test "a short Glass rail can reach the DM shortcuts that do not fit on its first page" {
+    let a = App { signed: true, h: 140.0, faces: [10, 11, 12] }
+    a.prefs.look = GLASS
+    a.prefs.calm = true
+    a.rail.push(.Guild { id: 1, inside: false })
+    a.arrange_glass_rail()
+    let i = Pane.Rail.ix()
+    a.turn_by(.Rail, 90.0, false)
+    assert a.slides[i] == 2.0 * RUNG
+    a.turn_by(.Rail, 90.0, false)
+    assert a.slides[i] == a.slide_most[i] && a.slides[i] == 3.0 * RUNG
+    assert glass_rail_row(a.rail_first(), a.slides[i], a.rail_room())
+}
+
 const NOW: i64 = 1_800_000_000_000
 
 priv fn doc_of(text: str) -> std.json.Doc { std.json.Doc.parse(text) catch { _ => std.json.Doc.new() } }

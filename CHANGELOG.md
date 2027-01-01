@@ -4,10 +4,22 @@ What people who use bludcord will notice, newest first.
 
 ## Not released yet
 
+- In Glass, the server rail stays the same height and glides between whole icon rows, with a larger first step past Home, direct messages, and the separator.
+
+- Mute and Deafen beside your name show your current state, even outside a call. The chimes play there too, and your choice carries into the next call.
+- Double-click a voice channel to join it.
+
+- On Windows, enabled keybinds work while bludcord is in the background, and you can bind the backslash key on its own.
+- The member list shows the totals for Online, Offline and role groups such as Bots.
+- Glass shows every server icon that fits above the rail?s rounded edge, including the last server and servers in open folders.
+
 - Glass keeps server folders inside the rail. On Windows and macOS, where what is behind a pane is not always blurred, such panes
   and menus are denser, so that the chat no longer shows through what is written on them.
 - What is behind an open server folder is of one piece in every look.
-- Settings has a Keybinds page for changing or clearing the shortcut that toggles microphone mute while bludcord is focused.
+- Shortcuts are now off until you turn them on, also Ctrl+K, Ctrl+F and the others there were. Settings has a Keybinds page for
+  turning them on and giving them other keys: mute, deafen, camera, sharing a screen, leaving, answering and
+  declining a call, search, emoji, GIFs, stickers, pinned messages, and the lists of channels and members. Those for the camera,
+  a shared screen, calls, pinned messages and members are new. Holding one down no longer repeats it.
 - When Discord asks bludcord to wait, a late reply can no longer shorten the wait. This also works
   when Discord gives the delay only in the body of its reply.
 

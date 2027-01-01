@@ -1,9 +1,51 @@
 /// Keyboard shortcuts that can be changed in Settings.
 namespace bludcord
 
-pub const DEFAULT_MUTE_KEY: ui.KeyChord = ui.KeyChord { key_code: 'm', mods: (ui.tokens.MOD_SUPER | ui.tokens.MOD_SHIFT).to_u16() }
+/// What a shortcut does. The order is that of the page, a column after the other.
+@derive(Copy, Eq, Show)
+pub enum Shortcut { Mute, Deafen, Camera, Screen, Hang, Answer, Decline, Quick, Search, Emoji, Gifs, Stickers, Channels, People, Pins }
 
-pub fn mute_mods(key: ui.KeyChord) -> ui.Mods {
+pub const BACKSLASH: u32 = 92
+
+pub const SHORTCUTS: [Shortcut; 15] = [.Mute, .Deafen, .Camera, .Screen, .Hang, .Answer, .Decline, .Quick, .Search, .Emoji, .Gifs, .Stickers, .Channels, .People, .Pins]
+
+/// A shortcut that was turned on, or was given other keys and turned off again. All others are off.
+@derive(Copy, Eq, Show)
+pub struct KeySet { pub what: Shortcut, pub chord: ui.KeyChord, pub on: bool = true }
+
+/// Its name in the preferences, its name on the page, and the letter it is offered with beside Ctrl, with Shift or without.
+priv fn Shortcut.told(k: Shortcut) -> (str, str, u32, bool) {
+    match k {
+        .Mute => ("mute", "Mute", 'm', true)
+        .Deafen => ("deafen", "Deafen", 'd', true)
+        .Camera => ("camera", "Camera on or off", 'o', true)
+        .Screen => ("screen", "Share a screen", 'e', true)
+        .Hang => ("hang", "Leave the call", 'h', true)
+        .Answer => ("answer", "Answer a call", 'a', true)
+        .Decline => ("decline", "Decline a call", 'n', true)
+        .Quick => ("quick", "Go anywhere", 'k', false)
+        .Search => ("search", "Search", 'f', false)
+        .Emoji => ("emoji", "Emoji", 'e', false)
+        .Gifs => ("gifs", "GIFs", 'g', false)
+        .Stickers => ("stickers", "Stickers", 's', false)
+        .Channels => ("channels", "Channel list", 'l', false)
+        .People => ("people", "Member list", 'l', true)
+        .Pins => ("pins", "Pinned messages", 'p', false)
+    }
+}
+
+pub fn Shortcut.ix(k: Shortcut) -> u64 {
+    for i in 0..SHORTCUTS.len() { if SHORTCUTS[i] == k { return i } }
+    0
+}
+pub fn Shortcut.key(k: Shortcut) -> str { k.told().0 }
+pub fn Shortcut.label(k: Shortcut) -> str { k.told().1 }
+pub fn Shortcut.first(k: Shortcut) -> ui.KeyChord {
+    let (_, _, ch, shift) = k.told()
+    ui.KeyChord { key_code: ch, mods: (if shift { ui.tokens.MOD_SUPER | ui.tokens.MOD_SHIFT } else { ui.tokens.MOD_SUPER }).to_u16() }
+}
+
+pub fn chord_mods(key: ui.KeyChord) -> ui.Mods {
     let bits = key.mods.to_u8()
     ui.Mods {
         cmd: (bits & ui.tokens.MOD_SUPER) != 0,
@@ -13,22 +55,26 @@ pub fn mute_mods(key: ui.KeyChord) -> ui.Mods {
     }
 }
 
-pub fn mute_key_in(key: ui.KeyChord) -> ui.KeyIn {
+pub fn chord_key(key: ui.KeyChord) -> ui.KeyIn {
     if key.key_code >= ui.tokens.KEY_F1 && key.key_code < ui.tokens.KEY_F1 + 12u32 {
         .F { n: (key.key_code - ui.tokens.KEY_F1 + 1u32).to_u8() }
     } else { .Char { ch: key.key_code } }
 }
 
-/// Keep typing, the system's window controls, and the existing app shortcuts available.
-pub fn mute_key_of(key: ui.KeyIn, mods: ui.Mods) -> Option<ui.KeyChord> {
+/// Keep typing, the system's window controls, and the keys of the box for writing available.
+pub fn chord_of(key: ui.KeyIn, mods: ui.Mods) -> Option<ui.KeyChord> {
     let k = match key {
         .Char { ch } => {
             let lower = if ch >= 'A' && ch <= 'Z' { ch + 32u32 } else { ch }
-            if !(mods.cmd || mods.opt || mods.ctrl) { return .None }
-            if !(lower >= 'a' && lower <= 'z' || lower >= '0' && lower <= '9') { return .None }
+            if lower != BACKSLASH {
+                if !(mods.cmd || mods.opt || mods.ctrl) { return .None }
+                if !(lower >= 'a' && lower <= 'z' || lower >= '0' && lower <= '9') { return .None }
+            }
             if mods.cmd && match lower {
-                'a' | 'b' | 'c' | 'e' | 'f' | 'g' | 'i' | 'k' | 'l' | 'q' | 's' | 'u' | 'v' | 'x' | 'y' | 'z' => true
-                'd' => mods.shift
+                'b' | 'c' | 'i' | 'q' | 'u' | 'v' | 'x' | 'y' | 'z' => true
+                'a' => !mods.shift
+                // Hides, puts away and closes a window there.
+                'h' | 'm' | 'w' => std.os.macos() && !mods.shift
                 _ => false
             } { return .None }
             ui.KeyIn.Char { ch: lower }
@@ -42,29 +88,102 @@ pub fn mute_key_of(key: ui.KeyIn, mods: ui.Mods) -> Option<ui.KeyChord> {
     ui.KeyChord.from_key_in(k, mods)
 }
 
-pub fn mute_key_label(key: Option<ui.KeyChord>) -> str {
-    let .Some(chord) = key else { return "Unassigned" }
-    let mods = mute_mods(chord)
+/// The keys of a chord, with `between` them.
+priv fn chord_words(chord: ui.KeyChord, between: str) -> str {
+    let mods = chord_mods(chord)
     let mac = std.os.macos()
-    let words = ""
-    if mods.cmd { words.push(if mac { "Cmd+" } else { "Ctrl+" }) }
-    if mods.ctrl { words.push(if mac { "Ctrl+" } else if std.os.target() is .Windows { "Win+" } else { "Super+" }) }
-    if mods.opt { words.push(if mac { "Option+" } else { "Alt+" }) }
-    if mods.shift { words.push("Shift+") }
-    match mute_key_in(chord) {
+    let words: Vec<str> = []
+    if mods.cmd { words.push(if mac { "Cmd" } else { "Ctrl" }) }
+    if mods.ctrl { words.push(if mac { "Ctrl" } else if std.os.target() is .Windows { "Win" } else { "Super" }) }
+    if mods.opt { words.push(if mac { "Option" } else { "Alt" }) }
+    if mods.shift { words.push("Shift") }
+    match chord_key(chord) {
         .F { n } => words.push("F$n")
         .Char { ch } => words.push(std.text.from_scalar(if ch >= 'a' && ch <= 'z' { ch - 32u32 } else { ch }))
         _ => {}
     }
-    words
+    std.text.join(words, between)
 }
 
-pub fn App.is_mute_key(a: App, key: ui.KeyIn, mods: ui.Mods) -> bool {
-    if a.prefs.mute_key is .Some(chord) { mute_key_of(key, mods) is .Some(k) && k == chord } else { false }
+pub fn chord_label(chord: ui.KeyChord) -> str { chord_words(chord, "+") }
+
+/// The keys a shortcut has, or would have if it were on.
+pub fn Prefs.keys_of(p: Prefs, what: Shortcut) -> ui.KeyChord {
+    for k in p.keys { if k.what == what { return k.chord } }
+    what.first()
 }
 
-pub fn App.set_mute_key(mut a: App, chord: Option<ui.KeyChord>) {
-    a.prefs.mute_key = chord
-    a.over = .Keybinds { recording: false }
+/// The chord that works for a shortcut now, if it is on.
+pub fn Prefs.chord(p: Prefs, what: Shortcut) -> Option<ui.KeyChord> {
+    for k in p.keys { if k.what == what && k.on { return .Some(k.chord) } }
+    .None
+}
+
+/// The shortcut that is on with this chord.
+pub fn Prefs.has_chord(p: Prefs, chord: ui.KeyChord) -> Option<Shortcut> {
+    for k in p.keys { if k.on && k.chord == chord { return .Some(k.what) } }
+    .None
+}
+
+/// What stands after the words of a tip: the shortcut, if there is one.
+pub fn App.key_tip(a: App, what: Shortcut) -> str { if a.prefs.chord(what) is .Some(c) { "  ${chord_words(c, " ")}" } else { "" } }
+
+/// What a key does, if it is a shortcut that is on.
+pub fn App.shortcut_of(a: App, key: ui.KeyIn, mods: ui.Mods) -> Option<Shortcut> {
+    if a.system_shortcuts { return .None }
+    let .Some(chord) = chord_of(key, mods) else { return .None }
+    a.prefs.has_chord(chord)
+}
+
+/// Gives a shortcut these keys, and turns it on or off. Two that are on never share their keys.
+priv fn App.set_key(mut a: App, what: Shortcut, chord: ui.KeyChord, on: bool) -> bool {
+    if on && a.prefs.has_chord(chord) is .Some(other) && other != what {
+        a.fail("${chord_label(chord)} is taken: ${other.label()}")
+        return false
+    }
+    a.prefs.keys.retain { k => k.what != what }
+    if on || chord != what.first() { a.prefs.keys.push(KeySet { what, chord, on }) }
+    a.over = .Keybinds { recording: .None }
     a.wish(.Save)
+    true
+}
+
+/// Turns a shortcut on, or off; it keeps its keys for the next time.
+pub fn App.flip_key(mut a: App, what: Shortcut) {
+    let _ = a.set_key(what, a.prefs.keys_of(what), a.prefs.chord(what) is .None)
+}
+
+/// Turns all of them on, or off. It stops at one whose keys another has, and says so.
+pub fn App.flip_keys(mut a: App, on: bool) {
+    for what in SHORTCUTS { if !a.set_key(what, a.prefs.keys_of(what), on) { return } }
+}
+
+/// The keys that were pressed for the shortcut being recorded, which turns it on.
+pub fn App.record_key(mut a: App, what: Shortcut, key: ui.KeyIn, mods: ui.Mods) {
+    let .Some(chord) = chord_of(key, mods) else {
+        a.fail("Choose a function key, backslash, or a letter or number with a modifier.")
+        return
+    }
+    let _ = a.set_key(what, chord, true)
+}
+
+pub fn App.press_key(mut a: App, what: Shortcut) {
+    match what {
+        .Mute => a.call_do(.Mic)
+        .Deafen => a.call_do(.Ears)
+        .Camera => a.call_do(.Camera)
+        .Screen => a.call_do(.Screen)
+        .Hang => a.call_do(.Hang)
+        .Answer => if a.ringing.len() > 0 { a.call_do(.Join(a.ringing[0].0)) }
+        .Decline => if a.ringing.len() > 0 { a.call_do(.Refuse(a.ringing[0].0)) }
+        .Quick => a.open_quick()
+        .Search => a.toggle_panel(.Find)
+        .Emoji => a.open_tray(.Emoji)
+        .Gifs => a.open_tray(.Gifs)
+        .Stickers => a.open_tray(.Stickers)
+        .Channels => a.fold()
+        // Only where the head of the page has a button for it.
+        .People => if a.store.channels.get_view(a.open) is .Some(c) && !(c.kind is .Dm | .Forum) { a.toggle_panel(.People) }
+        .Pins => if a.open != 0 && !a.is_forum() { a.toggle_panel(.Pins) }
+    }
 }

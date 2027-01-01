@@ -32,6 +32,117 @@
 
 uint64_t desk_wake(void);
 
+// Raw input keeps a single-key binding available while the foreground app still gets its keystrokes.
+#define SHORTCUT_LIMIT 32u
+#define SHORTCUT_F1 0x100u
+#define SHORTCUT_CONTROL 1u
+#define SHORTCUT_SHIFT 2u
+#define SHORTCUT_ALT 4u
+#define SHORTCUT_WIN 8u
+static HWND shortcut_window;
+static uint64_t shortcut_chords[SHORTCUT_LIMIT];
+static bool shortcut_down[256];
+static uint8_t shortcut_queue[SHORTCUT_LIMIT];
+static unsigned shortcut_read, shortcut_count;
+
+static UINT shortcut_vk(RAWKEYBOARD key) {
+    if (key.VKey == VK_SHIFT) return key.MakeCode == 0x36 ? VK_RSHIFT : VK_LSHIFT;
+    if (key.VKey == VK_CONTROL) return key.Flags & RI_KEY_E0 ? VK_RCONTROL : VK_LCONTROL;
+    if (key.VKey == VK_MENU) return key.Flags & RI_KEY_E0 ? VK_RMENU : VK_LMENU;
+    return key.VKey;
+}
+
+static uint32_t shortcut_key(UINT vk) {
+    if (vk >= 'A' && vk <= 'Z') return vk + ('a' - 'A');
+    if (vk >= '0' && vk <= '9') return vk;
+    if (vk >= VK_F1 && vk <= VK_F12) return SHORTCUT_F1 + vk - VK_F1;
+    if (vk >= VK_OEM_1) {
+        DWORD thread = GetWindowThreadProcessId(GetForegroundWindow(), NULL);
+        if (MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, GetKeyboardLayout(thread)) == '\\') return '\\';
+    }
+    return 0;
+}
+
+static void shortcut_input(LPARAM lp) {
+    RAWINPUT input;
+    UINT size = sizeof(input);
+    if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &input, &size, sizeof(input.header)) == (UINT)-1
+        || input.header.dwType != RIM_TYPEKEYBOARD) return;
+
+    UINT vk = shortcut_vk(input.data.keyboard);
+    if (vk >= 255) return;
+    bool was_down = shortcut_down[vk];
+    bool down = (input.data.keyboard.Flags & RI_KEY_BREAK) == 0;
+    shortcut_down[vk] = down;
+    if (!down || was_down) return;
+
+    uint32_t key = shortcut_key(vk);
+    if (!key) return;
+    bool ctrl = shortcut_down[VK_LCONTROL] || shortcut_down[VK_RCONTROL];
+    if (ctrl && shortcut_down[VK_RMENU]) return; // AltGr produces text.
+    uint32_t mods = 0;
+    if (ctrl) mods |= SHORTCUT_CONTROL;
+    if (shortcut_down[VK_LSHIFT] || shortcut_down[VK_RSHIFT]) mods |= SHORTCUT_SHIFT;
+    if (shortcut_down[VK_LMENU] || shortcut_down[VK_RMENU]) mods |= SHORTCUT_ALT;
+    if (shortcut_down[VK_LWIN] || shortcut_down[VK_RWIN]) mods |= SHORTCUT_WIN;
+    uint64_t chord = key | ((uint64_t)mods << 32);
+    for (unsigned i = 0; i < SHORTCUT_LIMIT; i++) {
+        if (shortcut_chords[i] != chord) continue;
+        if (shortcut_count == SHORTCUT_LIMIT) return;
+        shortcut_queue[(shortcut_read + shortcut_count++) % SHORTCUT_LIMIT] = (uint8_t)(i + 1);
+        desk_wake();
+        return;
+    }
+}
+
+static LRESULT CALLBACK shortcut_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_INPUT) shortcut_input(lp);
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+uint64_t desk_shortcuts_set(const uint64_t *chords, uint64_t count) {
+    bool any = false;
+    memset(shortcut_chords, 0, sizeof(shortcut_chords));
+    shortcut_count = shortcut_read = 0;
+    if (count > SHORTCUT_LIMIT) count = SHORTCUT_LIMIT;
+    for (unsigned i = 0; i < count; i++) {
+        shortcut_chords[i] = chords[i];
+        any |= chords[i] != 0;
+    }
+    // Generic Desktop / Keyboard.
+    if (!any) {
+        if (shortcut_window) {
+            RAWINPUTDEVICE input = {1, 6, RIDEV_REMOVE, NULL};
+            RegisterRawInputDevices(&input, 1, sizeof(input));
+            DestroyWindow(shortcut_window);
+            shortcut_window = NULL;
+        }
+        return 0;
+    }
+    if (shortcut_window) return 1;
+
+    const wchar_t *name = L"BludcordShortcutWindow";
+    HINSTANCE instance = GetModuleHandleW(NULL);
+    WNDCLASSW cls = { .lpfnWndProc = shortcut_proc, .hInstance = instance, .lpszClassName = name };
+    if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return 0;
+    shortcut_window = CreateWindowExW(0, name, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, instance, NULL);
+    if (!shortcut_window) return 0;
+    for (unsigned vk = 0; vk < 256; vk++) shortcut_down[vk] = (GetAsyncKeyState((int)vk) & 0x8000) != 0;
+    RAWINPUTDEVICE input = {1, 6, RIDEV_INPUTSINK, shortcut_window};
+    if (RegisterRawInputDevices(&input, 1, sizeof(input))) return 1;
+    DestroyWindow(shortcut_window);
+    shortcut_window = NULL;
+    return 0;
+}
+
+uint64_t desk_shortcut_take(void) {
+    if (!shortcut_count) return 0;
+    uint8_t id = shortcut_queue[shortcut_read];
+    shortcut_read = (shortcut_read + 1) % SHORTCUT_LIMIT;
+    shortcut_count--;
+    return id;
+}
+
 /// UTF-16 with a 0 at its end, to be freed.
 static wchar_t *wide(const uint8_t *text, uint64_t len) {
     const int n = len == 0 || len > INT_MAX ? 0 : MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)len, NULL, 0);

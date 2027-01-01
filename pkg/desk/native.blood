@@ -50,6 +50,12 @@ pub shareable extern service Native {
     @target(os = "windows")
     priv fn picture_take(mut out: [u8]) -> u64 = "desk_picture_take"
 
+    /// Windows background shortcuts, indexed by action. The low word is ASCII or 0x100 through 0x10b for F1 through F12.
+    /// The high word has the Ctrl, Shift, Alt and Win bits in that order, and a zero entry leaves the action unbound.
+    fn shortcuts_set(chords: [u64]) -> u64 = "desk_shortcuts_set"
+    /// The next action index plus one, or zero when the queue is empty.
+    fn shortcut_take() -> u64 = "desk_shortcut_take"
+
     /// The icon beside the clock: its tip and its menu (one line each), the click since the last
     /// time, and the one copy of the program for this user.
     fn tray_start(tip: [u8], menu: [u8]) -> u64 = "desk_tray_start"

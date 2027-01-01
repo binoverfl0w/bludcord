@@ -3239,7 +3239,12 @@ pub fn View.system_symbol_styled<Msg>(mut v: ui.View<Msg>, key: str, symbol: str
 /// backdrop in front of it (when the scope node has positive presented bounds) are gated by that
 /// backdrop, while window-wide modal key isolation (including enclosing ancestor
 /// scopes and unscoped `View.key` bindings) requires a full-viewport modal backdrop.
-pub fn View.key<Msg>(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg: Msg) {
+pub fn View.key<Msg>(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg: Msg) { bind_key(mut v, key, mods, move msg, false) }
+
+/// As `View.key`, but a key that is held fires once: for what switches something on and off.
+pub fn View.key_once<Msg>(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg: Msg) { bind_key(mut v, key, mods, move msg, true) }
+
+priv fn bind_key<Msg>(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg: Msg, once: bool) {
     let at = v.msgs.len().to_u32()
     v.msgs.push(move msg)
     v.decl.has_routes = true
@@ -3247,7 +3252,7 @@ pub fn View.key<Msg>(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg
     let scope = if depth == 0 { ui.Id.none() } else { v.decl.id[v.open[depth - 1].to_u64()] }
     let id_base = if depth == 0 && v.scopes.len() == 0 { ui.Id.none() } else { scope_id(v) }
     let id = id_base.child("key").index(key.hash()).index(mods.hash())
-    v.decl.keys.push(ui.engine.KeyBind { key, mods, msg: at, id, scope })
+    v.decl.keys.push(ui.engine.KeyBind { key, mods, msg: at, id, scope, once })
     v.edit_gen = v.edit_gen.wrapping_add(1u64)
 }
 

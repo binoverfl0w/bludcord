@@ -1,30 +1,93 @@
 namespace bludcord
 
-test "the old preferences keep the default and a cleared or recorded mute shortcut is saved" {
-    assert prefs_of("{}").mute_key == .Some(DEFAULT_MUTE_KEY)
-    assert prefs_of("{\"mute_key\":{\"key\":65,\"mods\":8}}").mute_key == .Some(DEFAULT_MUTE_KEY)
-    assert prefs_of(prefs_json(Prefs { mute_key: .None })).mute_key is .None
-    let chord = mute_key_of(.Char { ch: 'J' }, ui.Mods { cmd: true, shift: true })
-    assert chord is .Some(_)
-    assert prefs_of(prefs_json(Prefs { mute_key: chord })).mute_key == chord
-    assert mute_key_of(.Char { ch: 'j' }, ui.Mods {}) is .None
-    assert mute_key_of(.Char { ch: 'd' }, ui.Mods { cmd: true, shift: true }) is .None
-    assert mute_key_of(.F { n: 4 }, ui.Mods { opt: true }) is .None
+priv fn held(ch: u32) -> ui.KeyChord { ui.KeyChord { key_code: ch, mods: (ui.tokens.MOD_SUPER | ui.tokens.MOD_SHIFT).to_u16() } }
+
+test "shortcuts are off until they are turned on, and what was turned on or changed is saved" {
+    let old = prefs_of("{}")
+    for what in SHORTCUTS { assert old.chord(what) is .None; assert old.keys_of(what) == what.first() }
+    for what in SHORTCUTS { assert chord_of(chord_key(what.first()), chord_mods(what.first())) == .Some(what.first()) }
+    for i in 0..SHORTCUTS.len() { for j in 0..i { assert SHORTCUTS[i].first() != SHORTCUTS[j].first() } }
+    let p = Prefs { keys: [KeySet { what: .Mute, chord: held('j') }, KeySet { what: .Deafen, chord: held('9'), on: false }] }
+    let back = prefs_of(prefs_json(p))
+    assert back.chord(.Mute) == .Some(held('j'))
+    assert back.chord(.Deafen) is .None
+    assert back.keys_of(.Deafen) == held('9')
+    assert back.chord(.Camera) is .None
 }
 
-test "recording leaves the microphone alone and only the selected shortcut toggles it in the composer" {
+test "a bare backslash can be recorded for deafen and restored from preferences" {
+    provide { Meter.Fixed } {
+        let a = App { signed: true }
+        let key = ui.KeyIn.Char { ch: BACKSLASH }
+        let mods = ui.Mods {}
+        let _ = a.update(.RecordKey(.Deafen))
+        let _ = a.update(.KeyGiven { key, mods })
+        assert a.over is .Keybinds { recording: .None }
+        let kept = prefs_of(prefs_json(a.prefs))
+        assert kept.chord(.Deafen) == chord_of(key, mods)
+        assert chord_label(kept.keys_of(.Deafen)) == "\\"
+        assert a.shortcut_of(key, mods) == .Some(.Deafen)
+        a.system_shortcuts = true
+        assert a.shortcut_of(key, mods) is .None
+        let _ = a.update(.PressKey(.Deafen))
+        assert a.prefs.ears.deaf
+    }
+}
+
+test "turning one on or off keeps its keys, and all of them go on and off together" {
+    provide { Meter.Fixed } {
+        let a = App { signed: true }
+        let _ = a.update(.FlipKey(.Mute))
+        assert a.prefs.chord(.Mute) == .Some(Shortcut.Mute.first())
+        let _ = a.update(.FlipKey(.Mute))
+        assert a.prefs.keys.len() == 0
+        let _ = a.update(.FlipKeys(true))
+        for what in SHORTCUTS { assert a.prefs.chord(what) == .Some(what.first()) }
+        let _ = a.update(.FlipKeys(false))
+        for what in SHORTCUTS { assert a.prefs.chord(what) is .None }
+        // The keys of one that is off are free, and then it cannot be turned on with them.
+        let _ = a.update(.RecordKey(.Mute))
+        let _ = a.update(.KeyGiven { key: .Char { ch: 'd' }, mods: ui.Mods { cmd: true, shift: true } })
+        assert a.prefs.chord(.Mute) == .Some(held('d'))
+        let _ = a.update(.FlipKey(.Deafen))
+        assert a.prefs.chord(.Deafen) is .None
+        let _ = a.update(.FlipKey(.Mute))
+        assert a.prefs.keys_of(.Mute) == held('d')
+        let _ = a.update(.FlipKey(.Deafen))
+        assert a.prefs.chord(.Deafen) == .Some(held('d'))
+    }
+}
+
+test "keys that cannot be a shortcut are left out of the preferences, and no two shortcuts share one" {
+    assert prefs_of("{\"keys\":{\"mute\":{\"key\":65,\"mods\":8}}}").keys.len() == 0
+    let p = prefs_of("{\"keys\":{\"mute\":{\"key\":106,\"mods\":9},\"deafen\":{\"key\":106,\"mods\":9}}}")
+    assert p.chord(.Mute) == .Some(held('j'))
+    assert p.chord(.Deafen) is .None
+    assert chord_of(.Char { ch: 'j' }, ui.Mods {}) is .None
+    assert chord_of(.Char { ch: 'v' }, ui.Mods { cmd: true, shift: true }) is .None
+    assert chord_of(.F { n: 4 }, ui.Mods { opt: true }) is .None
+}
+
+test "recording leaves the call alone, and only the chosen shortcut works in the composer, once while it is held" {
     provide { Meter.Fixed } {
         let a = App { signed: true }
         let mods = ui.Mods { cmd: true, shift: true }
         let key = ui.KeyIn.Char { ch: 'J' }
+        let _ = a.box_key(.Char { ch: 'm' }, mods)
+        assert !a.prefs.ears.muted
+        let _ = a.update(.FlipKey(.Deafen))
         let _ = a.update(.Keybinds)
-        let _ = a.update(.RecordMute)
+        let _ = a.update(.RecordKey(.Mute))
         a.wishes.clear()
         let _ = a.update(.Frame)
         assert a.wishes.any { w => w is .FocusField }
-        let _ = a.update(.MuteKey { key, mods })
+        // Deafen has that one.
+        let _ = a.update(.KeyGiven { key: .Char { ch: 'D' }, mods })
+        assert a.over is .Keybinds { recording: .Some(_) }
+        assert a.prefs.chord(.Mute) is .None
+        let _ = a.update(.KeyGiven { key, mods })
         assert !a.prefs.ears.muted
-        assert a.over is .Keybinds { recording: false }
+        assert a.over is .Keybinds { recording: .None }
         let _ = a.update(.Close)
         assert a.over is .Settings
         let _ = a.update(.Close)
@@ -35,11 +98,68 @@ test "recording leaves the microphone alone and only the selected shortcut toggl
         let rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
         let _ = a.box_input(ui.InputEvent { kind: .Key { key, repeat: true }, x: 0.0, y: 0.0, rect, mods, time_ns: 0 })
         assert a.prefs.ears.muted
-        let _ = a.update(.SetMuteKey(.None))
+        let _ = a.update(.FlipKey(.Mute))
         let _ = a.box_key(key, mods)
         assert a.prefs.ears.muted
-        let _ = a.update(.SetMuteKey(.Some(DEFAULT_MUTE_KEY)))
+        let _ = a.update(.ResetKeys)
+        assert a.prefs.keys.len() == 0
         let _ = a.box_key(.Char { ch: 'm' }, mods)
-        assert !a.prefs.ears.muted
+        assert a.prefs.ears.muted
+    }
+}
+
+test "deafen, and answering or declining the one who calls" {
+    provide { Meter.Fixed } {
+        let a = App { signed: true }
+        let mods = ui.Mods { cmd: true, shift: true }
+        let _ = a.update(.FlipKey(.Deafen))
+        let _ = a.box_key(.Char { ch: 'd' }, mods)
+        assert a.prefs.ears.deaf
+        let _ = a.update(.PressKey(.Deafen))
+        assert !a.prefs.ears.deaf
+        // With nobody calling and no call these do nothing.
+        for what in [Shortcut.Answer, Shortcut.Decline, Shortcut.Hang, Shortcut.Camera, Shortcut.Screen] { let _ = a.update(.PressKey(what)) }
+        assert a.call.state is .Off
+        a.ringing.push((7, 0))
+        let _ = a.update(.PressKey(.Decline))
+        assert a.ringing.len() == 0
+    }
+}
+
+test "mute and deafen play both chimes outside a call" {
+    provide { Meter.Fixed } {
+        for what in [Shortcut.Mute, Shortcut.Deafen] {
+            let a = App { signed: true }
+            let _ = a.update(.FlipKey(what))
+            for chime in ["mute", "unmute"] {
+                a.wishes.clear()
+                let _ = a.update(.PressKey(what))
+                assert a.helper is .Starting
+                assert a.call.state is .Off
+                assert a.wishes.any { w => w is .Av(line) && line == "{\"do\":\"chime\",\"what\":\"$chime\"}" }
+            }
+        }
+    }
+}
+
+test "the next call starts with the mute or deafen state chosen before joining" {
+    provide { Meter.Fixed } {
+        for what in [Shortcut.Mute, Shortcut.Deafen] {
+            let a = App { signed: true }
+            a.store.channels.insert(7, Channel { id: 7, kind: .Dm })
+            let _ = a.update(.FlipKey(what))
+            a.wishes.clear()
+            let _ = a.update(.PressKey(what))
+            assert a.call.state is .Off
+            assert a.wishes.any { w => w is .Save }
+            assert !a.wishes.any({ w => w is .Say(_) })
+            a.prefs = prefs_of(prefs_json(a.prefs))
+            a.join(7)
+            assert a.call.state is .Asking
+            let voice = [text.clone() for w in a.wishes if w is .Say(text)]
+            assert voice.len() == 1
+            assert voice[0].contains("\"self_mute\":true")
+            assert voice[0].contains(if what is .Deafen { "\"self_deaf\":true" } else { "\"self_deaf\":false" })
+        }
     }
 }

@@ -40,20 +40,16 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
 pub fn draw_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Close)
     if !a.signed { v.key(.Enter, ui.Mods {}, .TokenGo); return }
-    if a.over is .Keybinds { recording: true } { return }
-    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .OpenQuick)
-    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Panel(.Find))
-    v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, .Tray(.Emoji))
-    v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .Tray(.Gifs))
-    v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Tray(.Stickers))
-    v.key(.Char { ch: 'l' }, ui.Mods { cmd: true }, .Fold)
-    if a.prefs.mute_key is .Some(chord) {
-        let key = mute_key_in(chord)
-        let mods = mute_mods(chord)
-        v.key(key, mods, .InCall(.Mic))
-        if key is .Char { ch } && ch >= 'a' && ch <= 'z' { v.key(.Char { ch: ch - 32u32 }, mods, .InCall(.Mic)) }
+    if a.over is .Keybinds { recording: .Some(_) } { return }
+    if !a.system_shortcuts {
+        for what in SHORTCUTS {
+            let .Some(chord) = a.prefs.chord(what) else { continue }
+            let key = chord_key(chord)
+            let mods = chord_mods(chord)
+            v.key_once(key, mods, .PressKey(what))
+            if key is .Char { ch } && ch >= 'a' && ch <= 'z' { v.key_once(.Char { ch: ch - 32u32 }, mods, .PressKey(what)) }
+        }
     }
-    v.key(.Char { ch: 'd' }, ui.Mods { cmd: true, shift: true }, .InCall(.Ears))
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings)
     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
     match a.over {
@@ -148,11 +144,13 @@ const BAR_ROOM: f32 = 12.0
 
 // ---- servers ----
 
+pub const RAIL_ICON: f32 = 46.0
+
 priv fn draw_rail(a: App, s: Skin, mut v: ui.View<Msg>) {
     let inset = a.rail_inset()
     let left = rail_edge(s)
     let w = RAIL - left * 2.0
-    let h = a.h - inset * 2.0
+    let h = a.rail_room()
     // Letters are cut for the ground they know of: on none they would be cut for a dark one.
     let clip = v.style(ui.Style {
         clip_children: true,
@@ -160,15 +158,15 @@ priv fn draw_rail(a: App, s: Skin, mut v: ui.View<Msg>) {
         bg: if s.office { .Some(s.rail()) } else if !s.dark && !s.glass { .Some(s.back) } else { .None }
     })
     let tip: (u64, str, f32) = (0, "", 0.0)
-    let rail = v.open_stack_at("rail", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top: inset } })
+    let rail = v.open_stack_at("rail", 0, ui.Box { w: .Hug, h: .Fixed { pt: h + inset }, pad: ui.Insets { left, top: inset } })
     v.stack("inside", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clip }) { mut v =>
         roll(a, mut v, .Rail, w, h) { mut v =>
-            tip = if s.office { office_rail(a, s, mut v, h) } else { rail_rows(a, s, mut v, h + inset) }
+            tip = if s.office { office_rail(a, s, mut v, h) } else { rail_rows(a, s, mut v, h) }
             draw_berth(a, s, mut v)
         }
     }
-    v.on_input({ move ev => wheel(.Rail, move ev) })
     v.end(move rail)
+    v.on_input({ move ev => wheel(.Rail, move ev) })
     let (named, shut, beside) = tip
     if a.carry is .Some(c) { if c.far { draw_carried(a, s, mut v); return } }
     // Outside of the rail, whose edge would cut it off.
@@ -183,32 +181,47 @@ priv fn draw_rail(a: App, s: Skin, mut v: ui.View<Msg>) {
 /// The rail's controls use their window coordinates less the edge of the glass pane.
 pub fn rail_edge(s: Skin) -> f32 { if s.glass { GLASS_RAIL_EDGE } else { 0.0 } }
 
+// The rail starts at RIM in these coordinates. An icon may end a rim's width before the rounded bottom.
+pub fn glass_rail_row(y: f32, up: f32, room: f32) -> bool { y >= up + RIM && y + RAIL_ICON <= up + room }
+
 /// The servers from top to bottom. Tells which of them, or which shut folder, the mouse is on, and
 /// how far down that is.
 priv fn rail_rows(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) -> (u64, str, f32) {
     let up = a.slides[Pane.Rail.ix()]
+    // While gliding, the rounded clip reveals rows that fit along the way. At rest both ends
+    // coincide, so only whole icons are drawn.
+    let c = a.coast
+    let gliding = s.glass && c.pane is .Rail && c.left != 0.0
+    let from = if gliding { c.from } else { up }
+    let stop = if gliding { std.f32.round(c.at + c.left) } else { up }
+    let first = std.num.min(from, stop)
+    let visible = h + (stop - from).abs()
     let named: u64 = 0
     let beside: f32 = 0.0
     let shut = ""
-    let y: f32 = 12.0
+    let y = RAIL_TOP
     // Home, the program's own face.
-    let at_home = a.place == 0
-    let over = on(mut v, "home", 0)
-    let calls = a.home_calls()
-    pip(s, mut v, 0, y, at_home, over, calls > 0)
-    let r: f32 = if s.vein { 12.0 } else { 10.0 }
-    tap(mut v, "home", 0, 13.0 - rail_edge(s), y, 46.0, 46.0, ui.Style { animate: true, bg: .Some(if at_home || s.vein || s.glass { ui.Color.clear() } else if over { mix(s.card, s.love, if s.clear { 0.2 } else { 0.5 }) } else { s.card }), radius: 14.0 }, .Home) { mut v =>
-        if at_home && !s.vein && !s.glass { if s.clear { plate(mut v, 0.0, 0.0, 46.0, 46.0, 14.0, s.raise) } else { stamped(mut v, 0.0, 0.0, 46.0, 46.0, s.love, 5) } }
-        v.canvas("drop", ui.Size { w: 46.0, h: 46.0 }) { mut c, t => paint_drop(mut c, 23.0, 26.5, r, if at_home && !s.clear { s.back } else { s.love }, if at_home && !s.clear { s.love } else { s.back }, if over { 2 } else { 1 }, seconds(t)) }
+    if !s.glass || glass_rail_row(y, first, visible) {
+        let at_home = a.place == 0
+        let over = on(mut v, "home", 0)
+        let calls = a.home_calls()
+        pip(s, mut v, 0, y, at_home, over, calls > 0)
+        let r: f32 = if s.vein { 12.0 } else { 10.0 }
+        tap(mut v, "home", 0, 13.0 - rail_edge(s), y, RAIL_ICON, RAIL_ICON, ui.Style { animate: true, bg: .Some(if at_home || s.vein || s.glass { ui.Color.clear() } else if over { mix(s.card, s.love, if s.clear { 0.2 } else { 0.5 }) } else { s.card }), radius: 14.0 }, .Home) { mut v =>
+            if at_home && !s.vein && !s.glass { if s.clear { plate(mut v, 0.0, 0.0, 46.0, 46.0, 14.0, s.raise) } else { stamped(mut v, 0.0, 0.0, 46.0, 46.0, s.love, 5) } }
+            v.canvas("drop", ui.Size { w: 46.0, h: 46.0 }) { mut c, t => paint_drop(mut c, 23.0, 26.5, r, if at_home && !s.clear { s.back } else { s.love }, if at_home && !s.clear { s.love } else { s.back }, if over { 2 } else { 1 }, seconds(t)) }
+        }
+        if calls > 0 { rail_badge(s, mut v, 0, y, calls) }
     }
-    if calls > 0 { rail_badge(s, mut v, 0, y, calls) }
     y = a.face_first()
     for id in a.faces {
-        let over = on(mut v, "face", id)
-        pip(s, mut v, id, y, a.open == id, over, true)
-        tap_in(mut v, "face", id, 13.0 - rail_edge(s), y, 46.0, 46.0, ui.Style { radius: 23.0, hover_opacity: .Some(0.85) }, .Open { id }, { move ev => menu_reply(a, .Rail, .Channel(id), move ev) }) { mut v => talk_face(a, s, mut v, id, 0.0, 0.0, 46.0) }
-        rail_badge(s, mut v, id, y, a.store.pings(id))
-        if over { shut = a.store.title(id); beside = y - up }
+        if !s.glass || glass_rail_row(y, first, visible) {
+            let over = on(mut v, "face", id)
+            pip(s, mut v, id, y, a.open == id, over, true)
+            tap_in(mut v, "face", id, 13.0 - rail_edge(s), y, RAIL_ICON, RAIL_ICON, ui.Style { radius: 23.0, hover_opacity: .Some(0.85) }, .Open { id }, { move ev => menu_reply(a, .Rail, .Channel(id), move ev) }) { mut v => talk_face(a, s, mut v, id, 0.0, 0.0, 46.0) }
+            rail_badge(s, mut v, id, y, a.store.pings(id))
+            if over { shut = a.store.title(id); beside = y - up }
+        }
         y += RUNG
     }
     y = a.rail_first()
@@ -216,21 +229,26 @@ priv fn rail_rows(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) -> (u64, str, f3
     let n: u64 = 1
     for k in a.rail {
         if y > up - 60.0 && y < up + h {
+            let whole = !s.glass || glass_rail_row(y, first, visible)
             match k {
                 .Guild { id, inside } => {
                     if inside { rail_folder_row(s, mut v, n, y, false, a.folder_ends(n)) }
-                    if a.store.guilds.get_view(id) is .Some(g) { if server(a, s, mut v, n, y, id, g.name, g.icon, g.up) { named = id; beside = y - up } }
+                    if whole && a.store.guilds.get_view(id) is .Some(g) { if server(a, s, mut v, n, y, id, g.name, g.icon, g.up) { named = id; beside = y - up } }
                 }
-                .Folder { id, open } => for f in a.store.folders { if f.id == id { if folder(a, s, mut v, n, y, f, open) { shut = a.folder_name(f); beside = y - up } } }
+                .Folder { id, open } => {
+                    if whole {
+                        for f in a.store.folders { if f.id == id { if folder(a, s, mut v, n, y, f, open) { shut = a.folder_name(f); beside = y - up } } }
+                    } else if open { rail_folder_row(s, mut v, n, y, true, a.folder_ends(n)) }
+                }
             }
         }
         n += 1
-        y += 54.0
+        y += RUNG
     }
-    if a.store.ready && !a.store.bot && y < up + h {
+    if a.rail_add() && (if s.glass { glass_rail_row(y, first, visible) } else { y < up + h }) {
         let at = y - up
         let over = on(mut v, "add", 0)
-        tap(mut v, "add", 0, 13.0 - rail_edge(s), y, 46.0, 46.0, ui.Style { radius: if over { 15.0 } else { 23.0 }, squircle: true, animate: true, bg: .Some(if over { mix(s.card, s.foam, 0.4) } else { s.card }) }, .MenuAt { what: .Add, x: 66.0, y: at }) { mut v => icon(mut v, "i", 0, .Plus, 12.0, 12.0, 22.0, if over { s.text } else { s.foam }) }
+        tap(mut v, "add", 0, 13.0 - rail_edge(s), y, RAIL_ICON, RAIL_ICON, ui.Style { radius: if over { 15.0 } else { 23.0 }, squircle: true, animate: true, bg: .Some(if over { mix(s.card, s.foam, 0.4) } else { s.card }) }, .MenuAt { what: .Add, x: 66.0, y: at }) { mut v => icon(mut v, "i", 0, .Plus, 12.0, 12.0, 22.0, if over { s.text } else { s.foam }) }
     }
     (named, shut, beside)
 }
@@ -248,7 +266,7 @@ priv fn pip(s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, here: bool, over: bool
 priv fn rail_badge(s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, count: u64) {
     let t = if count > 99 { "99+" } else { "$count" }
     let w = std.num.max(width_of(mut v, t, 11.0, ui.FACE_BOLD) + 11.0, 19.0)
-    put(mut v, "count", n, 62.0 - w - rail_edge(s), y + 30.0, w + 6.0, 23.0, ui.Style { bg: .Some(if s.glass { ui.Color.clear() } else { s.back }), radius: 11.5, corners: if s.vein { .Capsule } else { .Rounded } }) { mut v =>
+    put(mut v, "count", n, 62.0 - w - rail_edge(s), y + (if s.glass { RAIL_ICON - 20.0 } else { 30.0 }), w + 6.0, 23.0, ui.Style { bg: .Some(if s.glass { ui.Color.clear() } else { s.back }), radius: 11.5, corners: if s.vein { .Capsule } else { .Rounded } }) { mut v =>
         stamped(mut v, 3.0, 3.0, w, 17.0, s.love, n + count)
         say(mut v, t, 3.0, 3.0, w, 17.0, Pen { size: 11.0, face: ui.FACE_BOLD, color: s.on_love(), mid: true })
     }
@@ -265,7 +283,7 @@ priv fn server(a: App, s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, id: u64, na
     // Where one is has a ring around it.
     if here && s.vein { put(mut v, "ring", 0, 10.0, y - 3.0, 52.0, 52.0, ui.Style { radii: .Some(ui.CornerRadii.new(7.0, 26.0, 26.0, 26.0)), border_w: 2.0, border: .Some(s.iris), blocks_input: false }) { mut _ => } }
     let ring = here && !s.vein
-    tap_in(mut v, "server", n, 13.0 - rail_edge(s), y, 46.0, 46.0, ui.Style { animate: true, radius: if s.vein { 23.0 } else { 14.0 }, clip_children: s.clear, bg: .Some(if s.vein { s.raise } else { s.card }), border_w: if ring { 2.0 } else { 0.0 }, border: .Some(if ring { s.love } else { s.card }), opacity: if gone { 0.3 } else if !up { 0.45 } else if here || over || news || s.clear { 1.0 } else { 0.72 }, hover_opacity: .Some(if up { 1.0 } else { 0.45 }) }, .Guild { id }, { move ev => rung_reply(a, what, move ev) }) { mut v =>
+    tap_in(mut v, "server", n, 13.0 - rail_edge(s), y, RAIL_ICON, RAIL_ICON, ui.Style { animate: true, radius: if s.vein { 23.0 } else { 14.0 }, clip_children: s.clear, bg: .Some(if s.vein { s.raise } else { s.card }), border_w: if ring { 2.0 } else { 0.0 }, border: .Some(if ring { s.love } else { s.card }), opacity: if gone { 0.3 } else if !up { 0.45 } else if here || over || news || s.clear { 1.0 } else { 0.72 }, hover_opacity: .Some(if up { 1.0 } else { 0.45 }) }, .Guild { id }, { move ev => rung_reply(a, what, move ev) }) { mut v =>
         let shown = if art != "" { picture(mut v, a, "art", 0, server_pic(a, id, art), if ring { 3.0 } else { 0.0 }, if ring { 3.0 } else { 0.0 }, if ring { 40.0 } else { 46.0 }, if ring { 40.0 } else { 46.0 }, if s.vein { 23.0 } else if ring { if s.glass { 20.0 } else { 11.0 } } else if s.glass { 23.0 } else { 14.0 }) } else { false }
         if !shown { say(mut v, initials(name), 0.0, 0.0, 46.0, 46.0, Pen { size: if s.clear { 17.0 } else { 24.0 }, face: FACE_TALL, color: s.text, mid: true }) }
     }
@@ -283,7 +301,7 @@ priv fn folder(a: App, s: Skin, mut v: ui.View<Msg>, n: u64, y: f32, f: Folder, 
     for g in f.guilds { let (x, p) = a.store.guild_news(g); news = news || x; pings += p; if g == a.place { here = true } }
     let tint = if f.color != 0 { hue(f.color) } else { s.iris }
     if !open { pip(s, mut v, n, y, here, over, news) } else { rail_folder_row(s, mut v, n, y, true, a.folder_ends(n)) }
-    tap_in(mut v, "folder", n, 13.0 - rail_edge(s), y, 46.0, 46.0, ui.Style { radius: if s.vein { 23.0 } else { 15.0 }, radii: if s.glass { .Some(ui.CornerRadii.new(13.0, 13.0, 13.0, 13.0)) } else { .None }, bg: .Some(mix(s.card, tint, if over { 0.38 } else { 0.24 })), clip_children: true, opacity: if a.carried(what) { 0.3 } else { 1.0 } }, .Folder { id: f.id }, { move ev => rung_reply(a, what, move ev) }) { mut v =>
+    tap_in(mut v, "folder", n, 13.0 - rail_edge(s), y, RAIL_ICON, RAIL_ICON, ui.Style { radius: if s.vein { 23.0 } else { 15.0 }, radii: if s.glass { .Some(ui.CornerRadii.new(13.0, 13.0, 13.0, 13.0)) } else { .None }, bg: .Some(mix(s.card, tint, if over { 0.38 } else { 0.24 })), clip_children: true, opacity: if a.carried(what) { 0.3 } else { 1.0 } }, .Folder { id: f.id }, { move ev => rung_reply(a, what, move ev) }) { mut v =>
         if open { icon(mut v, "i", 0, .Folder, 12.0, 12.0, 22.0, mix(tint, s.text, 0.3)); return }
         for i in 0..std.num.min(f.guilds.len(), 4) {
             let x = 5.0 + (i % 2).to_f32() * 19.0
@@ -365,7 +383,7 @@ priv fn draw_side(a: App, s: Skin, mut v: ui.View<Msg>) {
             tap(mut v, "server", 0, 6.0, 13.0, nw + 38.0, 34.0, soft(s, 10.0), .MenuAt { what: .Guild(a.place), x: RAIL + 6.0, y: HEAD - 4.0 }) { mut v => icon(mut v, "i", 0, .Down, nw + 13.0, 11.0, 14.0, s.faint) }
         }
         tell_line(mut v, a, shown, 14.0, 8.0, a.side_w() - 60.0, HEAD - 8.0, Pen { size: if s.clear { 16.0 } else { 23.0 }, face: FACE_TALL, color: s.text })
-        knob(mut v, s, "quick", .Search, a.side_w() - 42.0, 13.0, 34.0, false, "Go anywhere  $CTRL K", .OpenQuick)
+        knob(mut v, s, "quick", .Search, a.side_w() - 42.0, 13.0, 34.0, false, "Go anywhere${a.key_tip(.Quick)}", .OpenQuick)
     }
 }
 
@@ -525,19 +543,22 @@ priv fn draw_me(a: App, s: Skin, mut v: ui.View<Msg>) {
         let base = if s.vein { s.back } else { s.ground }
         let me = a.store.me.clone()
         let under = if on(mut v, "self", 0) { mix(base, s.text, 0.08) } else { base }
-        tap(mut v, "self", 0, 5.0, 5.0, w - 48.0, 44.0, soft(s, 10.0), .Card { user: me.id, x: RAIL + 8.0, y: a.h }) { mut v =>
+        let voice_room: f32 = if a.store.bot { 0.0 } else { 70.0 }
+        let name_room = w - 100.0 - voice_room
+        tap(mut v, "self", 0, 5.0, 5.0, w - 48.0 - voice_room, 44.0, soft(s, 10.0), .Card { user: me.id, x: RAIL + 8.0, y: a.h }) { mut v =>
             face(mut v, a, s, "f", 0, me, 5.0, 5.0, 34.0, AVATAR)
             status_dot(mut v, s, "dot", 0, Status.of(a.store.status), 27.0, 26.0, 15.0, under)
-            let name = cut(mut v, me.shown(), 13.5, ui.FACE_SEMIBOLD, w - 104.0)
-            tell_line(mut v, a, name, 48.0, 4.0, w - 100.0, 19.0, Pen { size: 13.5, face: ui.FACE_SEMIBOLD, color: s.text })
+            let name = cut(mut v, me.shown(), 13.5, ui.FACE_SEMIBOLD, name_room - 4.0)
+            tell_line(mut v, a, name, 48.0, 4.0, name_room, 19.0, Pen { size: 13.5, face: ui.FACE_SEMIBOLD, color: s.text })
             let (line, color) = match a.link {
                 .Up => (if a.store.ready { Status.of(a.store.status).label() } else { "Loading…" }, s.faint)
                 .Joining => ("Connecting…", s.gold)
                 .Down(_) => ("Reconnecting…", s.gold)
                 .Refused { .. } | .Barred(_) => ("Not connected", s.love)
             }
-            tell_line(mut v, a, line, 48.0, 21.0, w - 100.0, 17.0, Pen { size: 11.5, color })
+            tell_line(mut v, a, line, 48.0, 21.0, name_room, 17.0, Pen { size: 11.5, color })
         }
+        if !a.store.bot { draw_voice_knobs(a, s, mut v, w - 111.0, 11.0, true) }
         knob(mut v, s, "gear", .Gear, w - 41.0, 9.0, 36.0, a.over is .Settings, "", .Settings)
     }
 }
@@ -579,7 +600,7 @@ priv fn draw_wait(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, h: f32) {
 
 /// The sign of where one is, which also folds the list of channels away.
 pub fn fold_knob(a: App, s: Skin, mut v: ui.View<Msg>, sign: Icon) {
-    knob(mut v, s, "fold", sign, 10.0, 8.0, 36.0, false, if a.prefs.folded { "Show the channels  $CTRL L" } else { "Hide the channels  $CTRL L" }, .Fold)
+    knob(mut v, s, "fold", sign, 10.0, 8.0, 36.0, false, if a.prefs.folded { "Show the channels${a.key_tip(.Channels)}" } else { "Hide the channels${a.key_tip(.Channels)}" }, .Fold)
 }
 
 priv fn draw_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
@@ -619,7 +640,7 @@ priv fn draw_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
     if !a.is_forum() {
         knob(mut v, s, "pins", .Pin, right, 8.0, 36.0, a.panel is .Pins, "Pinned", .Panel(.Pins))
         right -= 38.0
-        if !a.store.bot { knob(mut v, s, "find", .Search, right, 8.0, 36.0, a.panel is .Find, "Search  $CTRL F", .Panel(.Find)); right -= 38.0 }
+        if !a.store.bot { knob(mut v, s, "find", .Search, right, 8.0, 36.0, a.panel is .Find, "Search${a.key_tip(.Search)}", .Panel(.Find)); right -= 38.0 }
         if threads { knob(mut v, s, "threads", .Thread, right, 8.0, 36.0, false, "Threads", .Do(.List(.Threads { channel: a.open, old: false }))); right -= 38.0 }
         if phone { knob(mut v, s, "phone", .Call, right, 8.0, 36.0, false, "Call", .InCall(.Join(c.id))); right -= 38.0 }
         if away { knob(mut v, s, "tocall", .Live, right, 8.0, 36.0, true, "To the call", .InCall(.Goto)) }

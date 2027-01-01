@@ -115,7 +115,7 @@ priv fn small_guild(id: u64, name: str, icon: str, rooms: Vec<str>, last: u64) -
 pub fn demo_seats() -> Event {
     let u = demo_people()
     let seats: Vec<Seat> = [.Head { role: 501, count: 2 }, .One { user: u[1].id }, .One { user: u[2].id }, .Head { role: 502, count: 4 }, .One { user: u[3].id }, .One { user: u[4].id }, .One { user: u[5].id }, .One { user: u[0].id }, .Head { role: 0, count: 2 }, .One { user: u[8].id }, .One { user: u[6].id }, .Head { role: 1, count: 4 }, .One { user: u[7].id }, .One { user: u[9].id }, .One { user: u[10].id }, .One { user: u[11].id }]
-    .Seats { guild: GARAGE, list: "everyone", online: 8, total: 248, moves: [.Sync { from: 0, to: 99, seats }], members: [], people: [], seen: [] }
+    .Seats { guild: GARAGE, list: "everyone", online: 8, total: 248, groups: [], moves: [.Sync { from: 0, to: 99, seats }], members: [], people: [], seen: [] }
 }
 
 /// Who is in the thread there is.

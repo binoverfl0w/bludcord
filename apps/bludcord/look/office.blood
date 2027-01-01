@@ -151,7 +151,13 @@ pub fn draw_office_bar(a: App, s: Skin, mut v: ui.View<Msg>) {
         }
         knob(mut v, s, "gear", .Dots, x - 46.0, 6.0, 36.0, a.over is .Settings, "", .Settings)
         let word = match a.link { .Up => if a.store.ready { "" } else { "Loading…" }, .Joining => "Connecting…", .Down(_) => "Reconnecting…", .Refused { .. } | .Barred(_) => "Not connected" }
-        say(mut v, word, x - 180.0, 0.0, 126.0, OFFICE_BAR, Pen { size: 12.0, color: s.faint, end: true })
+        if a.signed && !a.store.bot { draw_voice_knobs(a, s, mut v, x - 116.0, 8.0, false) }
+        let end = x - if a.signed && !a.store.bot { 124.0 } else { 54.0 }
+        let from = std.num.max(end - 126.0, (a.w + w) * 0.5 + 8.0)
+        if from < end {
+            let status = cut(mut v, word, 12.0, 0, end - from)
+            say(mut v, status, from, 0.0, end - from, OFFICE_BAR, Pen { size: 12.0, color: s.faint, end: true })
+        }
         // What wants all attention darkens this too.
         if a.under || a.over is .Settings | .Keybinds { .. } | .Screens | .Ask { .. } | .Form { put(mut v, "veil", 0, 0.0, 0.0, a.w, OFFICE_BAR, ui.Style { bg: .Some(fade(hue(0x000000), 0.4)), overlay: true, fade_enter: true }) { mut _ => } }
     }
@@ -262,7 +268,7 @@ pub fn office_side_head(a: App, s: Skin, mut v: ui.View<Msg>) {
     let w = a.side_w()
     put(mut v, "sidehead", 0, RAIL, 0.0, w, HEAD, ui.Style {}) { mut v =>
         let right = w - 44.0
-        knob(mut v, s, "quick", .Search, right, 11.0, 34.0, false, "Go anywhere  $CTRL K", .OpenQuick)
+        knob(mut v, s, "quick", .Search, right, 11.0, 34.0, false, "Go anywhere${a.key_tip(.Quick)}", .OpenQuick)
         right -= 36.0
         if a.place == 0 && !a.store.bot { knob(mut v, s, "group", .Edit, right, 11.0, 34.0, false, "New group", .Do(.List(.NewGroup))); right -= 36.0 }
         if a.place != 0 { knob(mut v, s, "server", .Dots, right, 11.0, 34.0, false, "", .MenuAt { what: .Guild(a.place), x: RAIL + w - 250.0, y: HEAD - 4.0 }); right -= 36.0 }
@@ -391,7 +397,7 @@ pub fn office_head(a: App, s: Skin, mut v: ui.View<Msg>, w: f32) {
     let away = !(a.call.state is .Off) && a.call.channel != a.open && a.prefs.folded
     // From the right end inwards.
     let right = w - 46.0
-    if !a.is_forum() && !a.store.bot { knob(mut v, s, "find", .Search, right, y - 2.0, 36.0, a.panel is .Find, "", .Panel(.Find)); if on(mut v, "find", 0) { tip(mut v, s, "Search  $CTRL F", right - 16.0, y + 40.0) }; right -= 38.0 }
+    if !a.is_forum() && !a.store.bot { knob(mut v, s, "find", .Search, right, y - 2.0, 36.0, a.panel is .Find, "", .Panel(.Find)); if on(mut v, "find", 0) { tip(mut v, s, "Search${a.key_tip(.Search)}", right - 16.0, y + 40.0) }; right -= 38.0 }
     if !(c.kind is .Dm | .Forum) { knob(mut v, s, "people", .People, right, y - 2.0, 36.0, a.panel_now() is .People, "People", .Panel(.People)); right -= 38.0 }
     if away { knob(mut v, s, "tocall", .Live, right, y - 2.0, 36.0, true, "To the call", .InCall(.Goto)); right -= 38.0 }
     if phone {

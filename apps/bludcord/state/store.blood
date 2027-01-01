@@ -810,7 +810,7 @@ pub fn Store.apply(mut s: Store, e: Event, now: i64) -> Vec<Effect> {
         .Members { guild, members, people, seen } => {
             s.learn_people(guild, members, people, seen)
         }
-        .Seats { guild, list, online, total, moves, members, people, seen } => {
+        .Seats { guild, list, online, total, groups, moves, members, people, seen } => {
             s.learn_people(guild, members, people, seen)
             // Discord may still tell of the server that was open before.
             if s.roll.guild != 0 && s.roll.guild != guild { return [] }
@@ -824,6 +824,16 @@ pub fn Store.apply(mut s: Store, e: Event, now: i64) -> Vec<Effect> {
             s.roll.online = online
             s.roll.total = total
             for m in moves { s.roll.shuffle(m) }
+            // Counts can change even when Discord sends no row update for the group header.
+            if groups.len() > 0 {
+                for seat in mut s.roll.seats {
+                    if seat is .Head { role, .. } {
+                        for (id, count) in groups {
+                            if id == role { seat = .Head { role, count }; break }
+                        }
+                    }
+                }
+            }
         }
         .ReadTo { channel, message, pings } => { s.reads.insert(channel, Read { last: message, pings }) }
         .Muted { guild, all } => {

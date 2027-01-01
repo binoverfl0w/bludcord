@@ -17,8 +17,10 @@ pub fn Home.find() -> Home needs { std.sys.Env, std.sys.Fs, desk.Native } {
     Home { near, config: "${std.sys.config_dir() ?? "."}/bludcord", cache: "${std.sys.cache_dir() ?? "."}/bludcord", saves: desk.downloads_dir(), browsers, default_browser: desk.browser_default(), offscreen: std.sys.Env.var_non_empty("BLUDCORD_TEST_OFFSCREEN") is .Some(_) }
 }
 
+priv fn chord_json(k: KeySet) -> str { "{\"key\":${k.chord.key_code},\"mods\":${k.chord.mods}${if k.on { "" } else { ",\"off\":true" }}}" }
+
 pub fn prefs_json(p: Prefs) -> str {
-    let mute = if p.mute_key is .Some(k) { "{\"key\":${k.key_code},\"mods\":${k.mods}}" } else { "false" }
+    let keys = std.text.join(["\"${k.what.key()}\":${chord_json(k)}" for k in p.keys], ",")
     let last = ""
     p.last.for_each { k, x => last.push("${if last == "" { "" } else { "," }}\"$k\":\"$x\"") }
     let unfolded = std.text.join(["\"$x\"" for x in p.unfolded], ",")
@@ -26,7 +28,7 @@ pub fn prefs_json(p: Prefs) -> str {
     let handy = std.text.join(["{\"id\":\"${e.id}\",\"name\":${quoted(e.name)},\"animated\":${e.animated}}" for e in p.handy], ",")
     let stickers = std.text.join(["{\"id\":\"${k.id}\",\"name\":${quoted(k.name)},\"format_type\":${k.format}}" for k in p.handy_stickers], ",")
     let own = std.text.join(["{\"id\":${o.id},\"name\":${quoted(o.name)},\"inks\":\"${std.text.join([hex_of(c) for c in o.inks], " ")}\"}" for o in p.own], ",")
-    "{\"look\":${p.look},\"colours\":${p.colours},\"own\":[$own],\"font\":{\"words\":${quoted(p.letters.words)},\"heads\":${quoted(p.letters.heads)},\"code\":${quoted(p.letters.code)},\"size\":${p.letters.size}},\"wall\":${p.wall},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"keep\":${p.keep},\"keep_told\":${p.keep_told},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"mute_key\":$mute,\"ears\":${ears_json(p.ears)}}\n"
+    "{\"look\":${p.look},\"colours\":${p.colours},\"own\":[$own],\"font\":{\"words\":${quoted(p.letters.words)},\"heads\":${quoted(p.letters.heads)},\"code\":${quoted(p.letters.code)},\"size\":${p.letters.size}},\"wall\":${p.wall},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"keep\":${p.keep},\"keep_told\":${p.keep_told},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"keys\":{$keys},\"ears\":${ears_json(p.ears)}}\n"
 }
 
 priv fn ears_json(e: Ears) -> str {
@@ -57,6 +59,18 @@ priv fn ears_of(n: std.json.DocNode) -> Ears {
         while it.next(m) is .Some(f) { e.loud.insert(std.num.parse_u64(f.key_str()) ?? 0, std.num.min((f.value.as_i64() ?? 100).to_u64(), 200)) }
     }
     e
+}
+
+/// One that two shortcuts would have while both are on, or that is none, is left out.
+priv fn Prefs.take_key(mut p: Prefs, what: Shortcut, k: std.json.DocNode) {
+    let code = jnum(k, "key")
+    let mods = jnum(k, "mods")
+    if code > 0x10ffff || mods > 15 { return }
+    let chord = ui.KeyChord { key_code: code.to_u32(), mods: mods.to_u16() }
+    let .Some(valid) = chord_of(chord_key(chord), chord_mods(chord)) else { return }
+    let on = !(jget(k, "off") is .Some(off) && off.as_bool() == .Some(true))
+    if on && p.has_chord(valid) is .Some(_) { return }
+    p.keys.push(KeySet { what, chord: valid, on })
 }
 
 pub fn prefs_of(text: str) -> Prefs {
@@ -98,16 +112,8 @@ pub fn prefs_of(text: str) -> Prefs {
     p.unfolded = jids(n, "unfolded")
     jeach(n, "handy") { e => if p.handy.len() < HANDY { p.handy.push(emoji_of(e)) } }
     jeach(n, "handy_stickers") { k => if p.handy_stickers.len() < HANDY_STICKERS { p.handy_stickers.push(sticker_of(k)) } }
-    if jget(n, "mute_key") is .Some(k) {
-        if k.as_bool() is .Some(false) { p.mute_key = .None }
-        else {
-            let code = jnum(k, "key")
-            let mods = jnum(k, "mods")
-            if code <= 0x10ffff && mods <= 15 {
-                let chord = ui.KeyChord { key_code: code.to_u32(), mods: mods.to_u16() }
-                if mute_key_of(mute_key_in(chord), mute_mods(chord)) is .Some(valid) { p.mute_key = .Some(valid) }
-            }
-        }
+    if jget(n, "keys") is .Some(all) {
+        for what in SHORTCUTS { if jget(all, what.key()) is .Some(k) { p.take_key(what, k) } }
     }
     if jget(n, "ears") is .Some(e) { p.ears = ears_of(e) }
     if jget(n, "last") is .Some(m) {

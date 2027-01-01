@@ -199,8 +199,8 @@ priv fn draw_buttons(a: App, s: Skin, mut v: ui.View<Msg>, y: f32) {
     let stage = if a.store.channels.get_view(a.open) is .Some(c) { c.kind is .Stage } else { false }
     let k = a.store.voices.get_cloned(me) ?? Voice { user: me }
     let all: Vec<(Icon, bool, str, CallDo)> = [
-        (if e.muted || e.deaf { .MicOff } else { .Mic }, e.muted || e.deaf, if e.muted { "Speak  $CTRL Shift M" } else { "Mute  $CTRL Shift M" }, .Mic)
-        (if e.deaf { .DeafOff } else { .Ear }, e.deaf, if e.deaf { "Hear  $CTRL Shift D" } else { "Hear nothing  $CTRL Shift D" }, .Ears)
+        (if e.muted || e.deaf { .MicOff } else { .Mic }, e.muted || e.deaf, if e.muted { "Speak${a.key_tip(.Mute)}" } else { "Mute${a.key_tip(.Mute)}" }, .Mic)
+        (if e.deaf { .DeafOff } else { .Ear }, e.deaf, if e.deaf { "Hear${a.key_tip(.Deafen)}" } else { "Hear nothing${a.key_tip(.Deafen)}" }, .Ears)
         (if a.call.camera { .Camera } else { .CameraOff }, false, if a.call.camera { "Camera off" } else { "Camera on" }, .Camera)
         (.Screen, false, if showing { "Stop showing" } else { "Show the screen" }, .Screen)
         (.Expand, false, if a.stage_big { "With the messages" } else { "The whole page" }, .Big)
@@ -232,6 +232,18 @@ priv fn gear_reply(a: App, i: u64, move ev: ui.InputEvent) -> ui.Reply<Msg> {
         .Down { button, .. } => if button is .Right && i < 2 { .Send(.MenuAt { what: .Gear { out: i == 1 }, x: ev.rect.x + ev.x - 3.0, y: ev.rect.y + ev.y - a.barred + 5.0 }) } else { .Pass }
         _ => .Pass
     }
+}
+
+// ---- the controls beside the account name ----
+
+pub fn draw_voice_knobs(a: App, s: Skin, mut v: ui.View<Msg>, x: f32, y: f32, above: bool) {
+    let e = a.prefs.ears
+    let quiet = e.muted || e.deaf
+    knob(mut v, s, "mute", if quiet { .MicOff } else { .Mic }, x, y, 32.0, quiet, "", .InCall(.Mic))
+    knob(mut v, s, "deafen", if e.deaf { .DeafOff } else { .Ear }, x + 34.0, y, 32.0, e.deaf, "", .InCall(.Ears))
+    let at = if above { y - 29.0 } else { y + 37.0 }
+    if on(mut v, "mute", 0) { tip(mut v, s, "${if quiet { "Unmute microphone" } else { "Mute microphone" }}${a.key_tip(.Mute)}", x + 16.0, at) }
+    if on(mut v, "deafen", 0) { tip(mut v, s, "${if e.deaf { "Undeafen" } else { "Deafen" }}${a.key_tip(.Deafen)}", x + 50.0, at) }
 }
 
 // ---- the card beside the channels ----

@@ -525,12 +525,13 @@ pub fn App.call_do(mut a: App, what: CallDo) {
 
 priv fn App.told_ears(mut a: App, off: bool) {
     a.wish(.Save)
-    if a.call.state is .Off { if a.helper.runs() { a.av_gear() }; return }
-    let e = a.prefs.ears
-    a.av("mute", "\"on\":${e.muted || e.deaf}")
-    a.av("deaf", "\"on\":${e.deaf}")
+    if a.helper.runs() {
+        let e = a.prefs.ears
+        a.av("mute", "\"on\":${e.muted || e.deaf}")
+        a.av("deaf", "\"on\":${e.deaf}")
+    }
     a.av("chime", "\"what\":\"${if off { "mute" } else { "unmute" }}\"")
-    a.tell_place(a.call.guild, a.call.channel)
+    if !(a.call.state is .Off) { a.tell_place(a.call.guild, a.call.channel) }
 }
 
 pub fn App.set_loud(mut a: App, user: u64, to: u64) {
