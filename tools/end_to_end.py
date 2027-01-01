@@ -977,6 +977,84 @@ def main():
                                                   "members": [{"user": {"id": "1000001", "username": "me", "global_name": "Me", "discriminator": "0", "avatar": None}, "roles": []}], "emojis": [], "presences": [], "voice_states": [], "threads": []}}),
             (2.8, {"say": "are you there", "in": "3001"})])
 
+    def glass():
+        # The demo has a folder with two servers. The smaller window lets its rail scroll.
+        play = script("""
+            wait 1000
+            key ctrl+,
+            wait 550
+            click 420 230
+            wait 450
+            key esc
+            wait 500
+            click 36 208
+            wait 500
+            size 760 480
+            wait 500
+            shot open.png
+            wheel 36 365 350
+            wait 700
+            shot moved.png
+        """, "glass")
+        path = os.path.join(work.name, "glass.play")
+        with open(path, "w") as f:
+            f.write(play)
+        p = subprocess.run([app, "--demo", "--play", path], capture_output=True, text=True, timeout=30 * SLOW)
+        check("glass: opens and scrolls the demo folder", p.returncode == 0, p.stderr[-1500:])
+        if p.returncode != 0:
+            return
+        from calls import pixels
+        _, _, opened = pixels(f"{shots}/glass-open.png")
+        _, _, moved = pixels(f"{shots}/glass-moved.png")
+        check("glass: scrolling moves the folder inside the rail", opened(36, 208) != moved(36, 208))
+        check("glass: scrolling does not paint over the upper rail rim",
+              all(opened(x, y) == moved(x, y) for x in range(13, 59) for y in range(0, 8)))
+
+    def keybinds():
+        kept = []
+        def remember():
+            with open(os.path.join(work.name, "keybinds", "config", "bludcord", "prefs.json")) as f:
+                prefs = json.load(f)
+            kept.append((prefs.get("mute_key"), prefs["ears"]["muted"]))
+
+        footer = 630 if WINDOWS else 602
+        out["keybinds"] = Run("keybinds", f"""
+            wait 1600
+            click 40 105
+            wait 1000
+            key ctrl+shift+m
+            wait 650
+            key ctrl+,
+            wait 500
+            click 710 {footer}
+            wait 450
+            click 746 387
+            wait 350
+            key ctrl+shift+j
+            wait 550
+            key esc
+            wait 350
+            key esc
+            wait 350
+            click 500 742
+            type still typing
+            wait 300
+            key ctrl+shift+m
+            wait 550
+            key ctrl+shift+j
+            wait 550
+        """, token="test-token", controls=[(3.4, remember), (5.5, remember), (7.35, remember), (7.96, remember)], again="""
+            wait 1500
+            key ctrl+shift+j
+            wait 650
+        """)
+        prefs = json.load(open(os.path.join(out["keybinds"].home, "config", "bludcord", "prefs.json")))
+        default = {"key": ord("m"), "mods": 9}
+        custom = {"key": ord("j"), "mods": 9}
+        check("keybinds: records without toggling, replaces the default in the composer, and works after restart",
+              kept == [(default, True), (custom, True), (custom, True), (custom, False)]
+              and prefs.get("mute_key") == custom and prefs["ears"]["muted"], (kept, prefs.get("mute_key"), prefs["ears"]["muted"]))
+
     def shift():
         # In a server of one's own a channel goes under another category, where the rights are others, and takes them over. Then the
         # category goes over the first; and the channel is opened, with its emoji in black,
@@ -1129,7 +1207,7 @@ def main():
             shot 5.png
         """, token="test-token", controls=[(1.2, {"say": "please answer", "in": "3101", "with": {"author": {"id": "1000003", "username": "ben"}}})])
 
-    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, shift, fresh, dress, preview, asks)]
+    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, glass, keybinds, shift, fresh, dress, preview, asks)]
     if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
     # A slow machine is not given everything at once.
     few = len(all_) if SLOW == 1 else 2

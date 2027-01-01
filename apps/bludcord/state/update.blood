@@ -500,6 +500,13 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         }
         .MenuAt { what, x, y } => a.menu_for(what, x, y)
         .Card { user, x, y } => a.show_card(user, x, y)
+        .Keybinds => a.over = .Keybinds { recording: false }
+        .RecordMute => { a.over = .Keybinds { recording: true }; a.wish(.FocusField) }
+        .MuteKey { key, mods } => if a.over is .Keybinds { recording: true } {
+            if mute_key_of(key, mods) is .Some(chord) { a.set_mute_key(.Some(chord)) }
+            else { a.fail("Choose an unused shortcut with Ctrl, Command, or Alt, or a function key.") }
+        }
+        .SetMuteKey(chord) => a.set_mute_key(chord)
         .Settings => { a.over = if a.over is .Settings { Over.None } else { Over.Settings }; a.slides[Pane.Settings.ix()] = 0.0 }
         .Fold => a.fold()
         .Status(s) => { a.store.status = s.clone(); a.wish(.Say(status_json(s, a.own_status)))
@@ -578,6 +585,10 @@ pub fn App.hide_to_tray(mut a: App) {
 pub fn App.browse(mut a: App, url: str) { if is_web(url) { a.wish(.Browse(url.clone())) } }
 
 priv fn App.close_top(mut a: App) {
+    if a.over is .Keybinds { recording } {
+        a.over = if recording { Over.Keybinds { recording: false } } else { Over.Settings }
+        return
+    }
     if a.carry is .Some(_) { a.carry = .None; return }
     if a.wide_back() { return }
     if a.under && a.over is .Menu { .. } | .Ask { .. } | .Form { a.over = .Shelf; a.wish(.FocusField); return }
@@ -962,7 +973,6 @@ priv fn App.global_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool {
             'g' | 'G' => { a.open_tray(.Gifs); true }
             's' | 'S' => { a.open_tray(.Stickers); true }
             'l' | 'L' => { a.fold(); true }
-            'm' | 'M' if m.shift => { a.call_do(.Mic); true }
             'd' | 'D' if m.shift => { a.call_do(.Ears); true }
             ',' => { a.over = .Settings; true }
             _ => false
@@ -1013,7 +1023,10 @@ pub fn App.box_input(mut a: App, ev: ui.InputEvent) -> bool needs { Meter } {
             if a.box_held { a.edit.at = a.box_offset(ev.x, ev.y); a.caret_at = a.tick }
         }
         // The space bar comes as a key, unlike all else that types something.
-        .Key { key, .. } => if key is .Space && !ev.mods.cmd && !ev.mods.opt { a.edit.draft = ""; a.typed(" ") } else { return a.box_key(key, ev.mods) }
+        .Key { key, repeat } => {
+            if repeat && a.is_mute_key(key, ev.mods) { return false }
+            if key is .Space && !ev.mods.cmd && !ev.mods.opt { a.edit.draft = ""; a.typed(" ") } else { return a.box_key(key, ev.mods) }
+        }
         _ => {}
     }
     if ev.kind is .Down { .. } { a.box_held = true }
@@ -1066,6 +1079,7 @@ pub fn App.box_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool needs { Meter } 
             _ => {}
         }
     }
+    if a.is_mute_key(k, m) { a.call_do(.Mic); return false }
     if a.global_key(k, m) { return false }
     let size = a.hand()
     match k {

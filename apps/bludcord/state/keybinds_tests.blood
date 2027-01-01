@@ -1,0 +1,42 @@
+namespace bludcord
+
+test "the old preferences keep the default and a cleared or recorded mute shortcut is saved" {
+    assert prefs_of("{}").mute_key == .Some(DEFAULT_MUTE_KEY)
+    assert prefs_of("{\"mute_key\":{\"key\":65,\"mods\":8}}").mute_key == .Some(DEFAULT_MUTE_KEY)
+    assert prefs_of(prefs_json(Prefs { mute_key: .None })).mute_key is .None
+    let chord = mute_key_of(.Char { ch: 'J' }, ui.Mods { cmd: true, shift: true })
+    assert chord is .Some(_)
+    assert prefs_of(prefs_json(Prefs { mute_key: chord })).mute_key == chord
+    assert mute_key_of(.Char { ch: 'j' }, ui.Mods {}) is .None
+    assert mute_key_of(.Char { ch: 'd' }, ui.Mods { cmd: true, shift: true }) is .None
+    assert mute_key_of(.F { n: 4 }, ui.Mods { opt: true }) is .None
+}
+
+test "recording leaves the microphone alone and only the selected shortcut toggles it in the composer" {
+    provide { Meter.Fixed } {
+        let a = App { signed: true }
+        let mods = ui.Mods { cmd: true, shift: true }
+        let key = ui.KeyIn.Char { ch: 'J' }
+        let _ = a.update(.Keybinds)
+        let _ = a.update(.RecordMute)
+        let _ = a.update(.MuteKey { key, mods })
+        assert !a.prefs.ears.muted
+        assert a.over is .Keybinds { recording: false }
+        let _ = a.update(.Close)
+        assert a.over is .Settings
+        let _ = a.update(.Close)
+        let _ = a.box_key(.Char { ch: 'm' }, mods)
+        assert !a.prefs.ears.muted
+        let _ = a.box_key(.Char { ch: 'j' }, mods)
+        assert a.prefs.ears.muted
+        let rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        let _ = a.box_input(ui.InputEvent { kind: .Key { key, repeat: true }, x: 0.0, y: 0.0, rect, mods, time_ns: 0 })
+        assert a.prefs.ears.muted
+        let _ = a.update(.SetMuteKey(.None))
+        let _ = a.box_key(key, mods)
+        assert a.prefs.ears.muted
+        let _ = a.update(.SetMuteKey(.Some(DEFAULT_MUTE_KEY)))
+        let _ = a.box_key(.Char { ch: 'm' }, mods)
+        assert !a.prefs.ears.muted
+    }
+}

@@ -2,6 +2,11 @@
 
 What people who use bludcord will notice, newest first.
 
+## Not released yet
+
+- Glass keeps server folders inside the rail and keeps chat text from obscuring the channel controls and settings.
+- Settings has a Keybinds page for changing or clearing the shortcut that toggles microphone mute while bludcord is focused.
+
 ## 0.3.3
 
 - `bludcord --preview reply.json --shot reply.png` draws what a bot sends, without Discord or an account, for people and agents

@@ -690,6 +690,8 @@ priv fn App.take_focus(mut a: App) -> Option<ui.Id> {
     let all = ui.key("all")
     if field {
         let home = match a.over {
+            .Keybinds { recording: true } => return .Some(all.child("over").child("keybinds").index(0).child("in").child("record").index(0).child("in"))
+            .Keybinds { .. } => return .None
             .Quick => all.child("over").child("quick").index(0).child("in").child("query")
             .Emoji { .. } => all.child("over").child("emoji").index(0).child("in").child("query")
             .Shelf => all.child("over").child("shelf").index(0).child("in").child("query")
