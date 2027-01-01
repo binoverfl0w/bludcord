@@ -62,7 +62,7 @@ namespace ui.engine
 /// A binding declared by `View.key` (window/scope shortcut, `owner == Id.none()`) or
 /// `View.on_key` (focus-owned control key, `owner` = attached node's id).
 @derive(Eq, Show, Copy)
-pub struct KeyBind { key: ui.KeyIn, mods: ui.Mods, msg: u32, id: ui.Id, scope: ui.Id, owner: ui.Id = ui.Id.none() }
+pub struct KeyBind { key: ui.KeyIn, mods: ui.Mods, msg: u32, id: ui.Id, scope: ui.Id, owner: ui.Id = ui.Id.none(), once: bool = false }
 
 namespace ui
 
@@ -2231,6 +2231,11 @@ priv fn begin_key_or_defer_clipboard<Msg: std.Clone>(
     mut scene: ui.Scene<Msg>,
     event: ui.Input,
 ) -> Pump<Msg> {
+    if driver.input_meta.repeat && event is .Key { key, mods }
+        && ui.bound_key_slot(scene, key, mods) is .Some((_, _, true)) {
+        scene.key_handled = true
+        return .Done
+    }
     if scene.host_clip is .Deferred && event is .Key { key, mods }
         && !ui.needs_key_refresh(scene, key, mods) {
         scene.input_stashed = .Some(clone_input(event))
@@ -4148,7 +4153,7 @@ priv fn shown_prop_pose(shown: ui.engine.Shown, id: ui.Id, prop: ui.Prop) -> mot
 }
 
 @budget(max_heap_allocs: 0)
-fn bound_owned_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32)> {
+fn bound_owned_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32, bool)> {
     let .Some(b) = w.routing.displayed.block else { return .None }
     let top_modal = w.routing.displayed.top_modal
     let layers = w.routing.displayed.keys
@@ -4167,21 +4172,21 @@ fn bound_owned_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u
         if k.binding.owner.is_none() { continue }
         if k.binding.owner != focus || focus_occluded || layer.node == ui.NO_NODE || behind { continue }
         let p = ui.authority.Pick { stamp, target }
-        if ui.authority.admit(w.authority, p) is .Some(_) { return .Some((b, k.binding.msg)) }
+        if ui.authority.admit(w.authority, p) is .Some(_) { return .Some((b, k.binding.msg, k.binding.once)) }
     }
     .None
 }
 
 @budget(max_heap_allocs: 0)
-priv fn bound_scope_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32)> {
+priv fn bound_scope_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32, bool)> {
     let .Some(b) = w.routing.displayed.block else { return .None }
     let top_modal = w.routing.displayed.top_modal
     let layers = w.routing.displayed.keys
     let entries = w.bindings[b].keys
     if layers.len() != entries.len() { return .None }
     let stamp = w.latch.routes().stamp
-    let best_ov: Option<(u32, u32)> = .None
-    let best_base: Option<u32> = .None
+    let best_ov: Option<(u32, u32, bool)> = .None
+    let best_base: Option<(u32, bool)> = .None
     for i in 0..entries.len() {
         let k = entries[i]
         if k.binding.key != key || k.binding.mods != mods { continue }
@@ -4196,19 +4201,19 @@ priv fn bound_scope_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Opti
         if layer.overlay && layer.node != ui.NO_NODE {
             let take = match best_ov {
                 .None => true
-                .Some((prev_ix, _)) => layer.node > prev_ix
+                .Some((prev_ix, _, _)) => layer.node > prev_ix
             }
-            if take { best_ov = .Some((layer.node, k.binding.msg)) }
+            if take { best_ov = .Some((layer.node, k.binding.msg, k.binding.once)) }
         } else if best_base is .None {
-            best_base = .Some(k.binding.msg)
+            best_base = .Some((k.binding.msg, k.binding.once))
         }
     }
     match best_ov {
-        .Some((_, msg)) => return .Some((b, msg))
+        .Some((_, msg, once)) => return .Some((b, msg, once))
         .None => ()
     }
     match best_base {
-        .Some(msg) => return .Some((b, msg))
+        .Some((msg, once)) => return .Some((b, msg, once))
         .None => ()
     }
     .None
@@ -4265,7 +4270,7 @@ priv fn plain_field_key(key: ui.KeyIn, mods: ui.Mods) -> bool {
 
 namespace ui
 
-fn bound_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32)> {
+fn bound_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32, bool)> {
     if bound_owned_key_slot(w, key, mods) is .Some(slot) { return .Some(slot) }
     let slot = bound_scope_key_slot(w, key, mods)?
     if ui.engine.focused_field_claims_key(w, key, mods) { return .None }
@@ -5076,7 +5081,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
                     action: .Refresh { event: .Key { key, mods } },
                 }
             }
-            let (kn, act): (ui.engine.FrameKind, InputAction<Msg>) = if bound_key_slot(w, key, mods) is .Some((b, i)) {
+            let (kn, act): (ui.engine.FrameKind, InputAction<Msg>) = if bound_key_slot(w, key, mods) is .Some((b, i, _)) {
                 (.Idle, .Send { msg: w.bindings[b].msgs[i.to_u64()].clone() })
             } else {
                 own_key(mut w, key, mods)

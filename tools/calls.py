@@ -7,7 +7,8 @@ see and hear, and what bludcord shows.
 Discord is tools/fake_discord.py, its voice servers are helpers/av/test/server.py. The microphone, the speakers, the camera and
 the screen are made up: nothing of this computer's is touched. FOLDER keeps the pictures.
 """
-import json, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.request, zlib
+import json, os, shutil, socket, subprocess, sys, tempfile, threading, time, traceback, urllib.request
+from pixels import pixels
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, "..", "helpers", "av", "test"))
@@ -36,35 +37,6 @@ def free_port():
         return s.getsockname()[1]
 
 
-def pixels(path):
-    """A picture bludcord took: width, height, and what gives the colour of a place."""
-    data = open(path, "rb").read()
-    at, idat = 8, b""
-    while at < len(data):
-        n, kind = struct.unpack(">I4s", data[at:at + 8])
-        part = data[at + 8:at + 8 + n]
-        if kind == b"IHDR":
-            w, h, _, colour = struct.unpack(">IIBB", part[:10])
-        if kind == b"IDAT":
-            idat += part
-        at += 12 + n
-    k = {2: 3, 6: 4}[colour]
-    raw, rows, last = zlib.decompress(idat), [], bytes(w * k)
-    for y in range(h):
-        f, row = raw[y * (w * k + 1)], bytearray(raw[y * (w * k + 1) + 1:(y + 1) * (w * k + 1)])
-        for i in range(w * k):
-            a, b, c = row[i - k] if i >= k else 0, last[i], last[i - k] if i >= k else 0
-            if f == 1: row[i] = (row[i] + a) & 255
-            elif f == 2: row[i] = (row[i] + b) & 255
-            elif f == 3: row[i] = (row[i] + (a + b) // 2) & 255
-            elif f == 4:
-                p = a + b - c
-                row[i] = (row[i] + min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]) & 255
-        rows.append(bytes(row))
-        last = rows[-1]
-    return w, h, lambda x, y: tuple(rows[y][x * k:x * k + 3])
-
-
 def share(path, colour, box=None):
     """How much of a picture, or of a part of it, has about this colour."""
     w, h, at = pixels(path)
@@ -76,7 +48,7 @@ def share(path, colour, box=None):
 class Run:
     """One run of the program with servers of its own. `told` answers what it says to the gateway."""
 
-    def __init__(self, name, play, told=None, media=None, ears=None, dave=1):
+    def __init__(self, name, play, told=None, media=None, ears=None, dave=1, keys=None):
         self.name, self.checks = name, []
         self.port, self.log = free_port(), os.path.join(work.name, f"{name}.log")
         self.home = os.path.join(work.name, name)
@@ -89,6 +61,8 @@ class Run:
         self.heard = os.path.join(self.home, "heard.f32")
         open(self.heard, "wb").close()
         prefs = {"ears": {"input": "tone:440", "output": "raw:" + self.heard, "gate": 1, "clean": False, "echo": False, **(ears or {})}}
+        if keys:
+            prefs["keys"] = keys
         if WINDOWS:
             prefs["notify"] = False
         json.dump(prefs, open(os.path.join(self.home, "config", "bludcord", "prefs.json"), "w"))
@@ -266,7 +240,7 @@ def voice():
         r.weigh("talking")
         a.do("camera", id="c", on=True, device="", w=640, h=360, fps=30)
         r.place(ANA, self_video=True)
-        until(lambda: len([d for d in r.said(4) if d["self_mute"]]) > 0, 15)
+        r.check("the mute shortcut changes the voice state", until(lambda: any(d["self_mute"] for d in r.said(4)), 15), r.said(4))
         time.sleep(0.5)
         try:
             av.hears(a); good = True
@@ -301,7 +275,7 @@ def voice():
         click 785 358
         wait 700
         shot 5.png
-    """, told).go(during)
+    """, told, keys={"mute": {"key": ord("m"), "mods": 9}}).go(during)
     return r
 
 

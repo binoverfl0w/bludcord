@@ -98,7 +98,7 @@ pub enum Event {
     MemberSet { guild: u64, member: Member, person: Option<User> }
     MemberGone { guild: u64, user: u64 }
     Members { guild: u64, members: Vec<Member>, people: Vec<User>, seen: Vec<(u64, Presence)> }
-    Seats { guild: u64, list: str, online: u64, total: u64, moves: Vec<Shuffle>, members: Vec<Member>, people: Vec<User>, seen: Vec<(u64, Presence)> }
+    Seats { guild: u64, list: str, online: u64, total: u64, groups: Vec<(u64, u64)>, moves: Vec<Shuffle>, members: Vec<Member>, people: Vec<User>, seen: Vec<(u64, Presence)> }
     ReadTo { channel: u64, message: u64, pings: u64 }
     /// All that is muted in a server, itself included; 0 stands for private conversations.
     Muted { guild: u64, all: Vec<(u64, Quiet)> }
@@ -221,10 +221,13 @@ pub fn later_of(n: std.json.DocNode) -> Vec<Event> {
     out
 }
 
+priv fn group_role(g: std.json.DocNode) -> u64 {
+    match jstr(g, "id") { "online" => 0, "offline" => 1, _ => jid(g, "id") }
+}
+
 priv fn seat_of(n: std.json.DocNode, mut members: Vec<Member>, mut people: Vec<User>, mut seen: Vec<(u64, Presence)>) -> Option<Seat> {
     if jget(n, "group") is .Some(g) {
-        let role: u64 = match jstr(g, "id") { "online" => 0, "offline" => 1, _ => jid(g, "id") }
-        return .Some(.Head { role, count: jnum(g, "count") })
+        return .Some(.Head { role: group_role(g), count: jnum(g, "count") })
     }
     let .Some(m) = jget(n, "member") else { return .None }
     let one = member_of(m)
@@ -290,7 +293,11 @@ priv fn seats_of(n: std.json.DocNode) -> Event {
             _ => {}
         }
     }
-    .Seats { guild: jid(n, "guild_id"), list: jstr(n, "id"), online: jnum(n, "online_count"), total: jnum(n, "member_count"), moves, members, people, seen }
+    let groups: Vec<(u64, u64)> = []
+    jeach(n, "groups") { g =>
+        if jget(g, "count") is .Some(c) && c.as_u64() is .Some(count) { groups.push((group_role(g), count)) }
+    }
+    .Seats { guild: jid(n, "guild_id"), list: jstr(n, "id"), online: jnum(n, "online_count"), total: jnum(n, "member_count"), groups, moves, members, people, seen }
 }
 
 priv fn react_of(n: std.json.DocNode, add: bool) -> Option<Event> {

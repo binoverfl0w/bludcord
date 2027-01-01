@@ -151,8 +151,8 @@ pub fn draw_wide(a: App, s: Skin, mut v: ui.View<Msg>) {
     }
     let e = a.prefs.ears
     let all: [(Icon, bool, bool, str, Msg); 5] = [
-        (if e.muted || e.deaf { .MicOff } else { .Mic }, e.muted || e.deaf, false, if e.muted { "Speak  $CTRL Shift M" } else { "Mute  $CTRL Shift M" }, .InCall(.Mic))
-        (if e.deaf { .DeafOff } else { .Ear }, e.deaf, false, if e.deaf { "Hear  $CTRL Shift D" } else { "Hear nothing  $CTRL Shift D" }, .InCall(.Ears))
+        (if e.muted || e.deaf { .MicOff } else { .Mic }, e.muted || e.deaf, false, if e.muted { "Speak${a.key_tip(.Mute)}" } else { "Mute${a.key_tip(.Mute)}" }, .InCall(.Mic))
+        (if e.deaf { .DeafOff } else { .Ear }, e.deaf, false, if e.deaf { "Hear${a.key_tip(.Deafen)}" } else { "Hear nothing${a.key_tip(.Deafen)}" }, .InCall(.Ears))
         (.People, false, a.prefs.faces, if a.prefs.faces { "Hide who is speaking  S" } else { "Show who is speaking  S" }, .Wide(.Faces))
         (.Expand, false, a.full, if a.full { "Back to the window  F" } else { "The whole screen  F" }, .Wide(.Full))
         (.HangUp, true, false, "Leave", .InCall(.Hang))

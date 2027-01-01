@@ -140,6 +140,9 @@ pub fn App.nook(a: App) -> Nook {
 
 /// What the mouse does on a channel or category. Only what may be moved is taken hold of; the rest is a button.
 pub fn room_reply(a: App, id: u64, move ev: ui.InputEvent) -> ui.Reply<Msg> {
+    if a.carry is .None && ev.kind is .Down { button: .Left, clicks: 2 } && !a.store.bot && a.can_join(id) {
+        if a.store.channels.get_view(id) is .Some(c) && c.kind is .Voice | .Stage { return .Send(.InCall(.Join(id))) }
+    }
     if a.carry is .Some(_) || a.store.may_shift(id) { if hold_reply(a, .Room(id), ev) is .Some(m) { return .Send(m) } }
     // A category has no menu.
     if a.store.channels.get_view(id) is .Some(c) { if c.kind is .Category { return wheel(.Side, move ev) } }

@@ -6,6 +6,9 @@
 Its settings, cache and saved files go to a temporary folder. SLOW=2 gives it twice the time for everything, for
 machines without a graphics card.
 """
+from concurrent.futures import ThreadPoolExecutor
+from pixels import pixels
+
 import base64, json, os, random, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.request
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -169,7 +172,14 @@ class Run:
         os.makedirs(self.home)
         if before:
             before(self.home)
-        extra = {"page": ["lose-script"], "bot": ["bot"], "keeper": ["keeper"], "voice": ["voice-messages"], "fresh": ["newer"], "asks": ["asks"]}.get(name, [])
+        if "key ctrl+k" in play or "key ctrl+f" in play:
+            # Shortcuts are off until they are turned on.
+            path = os.path.join(self.home, "config", "bludcord", "prefs.json")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            prefs = json.load(open(path)) if os.path.exists(path) else {}
+            prefs["keys"] = {"quick": {"key": ord("k"), "mods": 8}, "search": {"key": ord("f"), "mods": 8}}
+            json.dump(prefs, open(path, "w"))
+        extra = {"page": ["lose-script"], "bot": ["bot"], "keeper": ["keeper"], "voice": ["voice-messages"], "fresh": ["newer"], "asks": ["asks"], "voice-keys": ["calls"]}.get(name, [])
         server = subprocess.Popen([sys.executable, os.path.join(here, "fake_discord.py"), str(self.port), self.log] + extra)
         try:
             for _ in range(100):
@@ -1017,6 +1027,7 @@ def main():
 
     def glass():
         # The demo has a folder with two servers. The smaller window lets its rail scroll.
+        # Each picture waits for the rail to stop, however slowly it is drawn.
         Run("glass", """
             wait 1000
             key ctrl+,
@@ -1027,23 +1038,80 @@ def main():
             wait 500
             click 36 208
             wait 500
-            size 760 480
+            size 760 468
             wait 500
             shot open.png
-            wheel 36 365 350
+            size 760 300
+            move 400 55
             wait 700
-            shot moved.png
+            rest
+            shot top.png
+            wheel 36 287 350
+            move 400 55
+            wait 700
+            rest
+            shot first.png
+            wheel 36 287 350
+            wait 400
+            rest
+            shot second.png
+            wheel 36 287 350
+            wait 400
+            rest
+            shot last.png
+            wheel 36 287 350
+            wait 400
+            rest
+            shot limit.png
+            wheel 36 287 -350
+            wait 400
+            rest
+            shot back.png
+            wheel 36 287 -350
+            wait 200
+            wheel 36 287 -350
+            move 400 55
+            wait 700
+            rest
+            shot home.png
         """, demo=True)
-        there = all(os.path.exists(f"{shots}/glass-{n}.png") for n in ("open", "moved"))
+        names = ("open", "top", "first", "second", "last", "limit", "back", "home")
+        there = all(os.path.exists(f"{shots}/glass-{n}.png") for n in names)
         check("glass: opens and scrolls the demo folder", there)
         if not there:
             return
-        from calls import pixels
-        _, _, opened = pixels(f"{shots}/glass-open.png")
-        _, _, moved = pixels(f"{shots}/glass-moved.png")
-        check("glass: scrolling moves the folder inside the rail", opened(36, 208) != moved(36, 208))
+        opened, top, first, second, last, limit, back, home = (pixels(f"{shots}/glass-{n}.png")[2] for n in names)
+
+        def blood_icon(pixel, y):
+            red, green, blue = pixel(36, y)
+            return red > 160 and green < 65 and blue < 105
+
+        # Compare the icon's opaque center across Glass blur and compositing differences.
+        def icon_center(pixel, y, matches):
+            return sum(matches(*pixel(x, row))
+                       for x in range(28, 45) for row in range(y - 7, y + 8)) >= 204
+
+        def aqua(red, green, blue):
+            return red < 150 and green - red >= 35 and blue - red >= 45
+
+        def pink(red, green, blue):
+            return red - green >= 45 and red - blue >= 40
+
+        # The final server fits just above the rim, even though the gap below its icon does not.
+        check("glass: the bottommost server is visible before scrolling", blood_icon(opened, 426), opened(36, 426))
+        check("glass: the first step clears Home, the DM and the separator",
+              icon_center(top, 35, pink) and icon_center(top, 155, aqua) and icon_center(first, 35, aqua),
+              (top(36, 35), top(36, 155), first(36, 35)))
+        check("glass: subsequent steps are exactly one row",
+              blood_icon(second, 251) and blood_icon(last, 197), (second(36, 251), last(36, 197)))
+        check("glass: the bottom stop stays aligned and one step back restores the previous row",
+              blood_icon(limit, 197) and blood_icon(back, 251))
+        check("glass: scrolling back restores Home and the first server",
+              icon_center(home, 35, pink) and icon_center(home, 155, aqua), (home(36, 35), home(36, 155)))
+        check("glass: the bottom rim stays at the same height on every page",
+              all(min(page(36, 291)) > 145 for page in (top, first, second, last, limit, back, home)))
         check("glass: scrolling does not paint over the upper rail rim",
-              all(opened(x, y) == moved(x, y) for x in range(13, 59) for y in range(0, 8)))
+              all(top(x, y) == first(x, y) for x in range(13, 59) for y in range(0, 8)))
 
     def folders():
         # The same folder in every other look, and Settings in a small window.
@@ -1071,7 +1139,6 @@ def main():
         check("folders: opens the demo folder in every look", there)
         if not there:
             return
-        from calls import pixels
         check("folders: and no two of them are alike", len({open(f"{shots}/folders-{n}.png", "rb").read() for n in looks}) == len(looks))
         for name in looks:
             _, _, at = pixels(f"{shots}/folders-{name}.png")
@@ -1086,12 +1153,13 @@ def main():
         check("folders: and nothing of them under the buttons", len({at(x, y) for x in range(339, 344) for y in range(412, 443)}) == 1)
 
     def keybinds():
-        kept = []
+        kept, keys = [], []
         def remember():
             # Nothing is written before the first change, and that is wrong here, not the end of the run.
             path = os.path.join(work.name, "keybinds", "config", "bludcord", "prefs.json")
             prefs = json.load(open(path)) if os.path.exists(path) else {"ears": {"muted": None}}
-            kept.append((prefs.get("mute_key"), prefs["ears"]["muted"]))
+            kept.append((prefs.get("keys", {}).get("mute"), bool(prefs["ears"]["muted"])))
+            keys.append((prefs.get("keys"), prefs["ears"].get("deaf")))
 
         footer = 630 if WINDOWS else 602
         Run("keybinds", f"""
@@ -1104,9 +1172,9 @@ def main():
             wait 500
             click 710 {footer}
             wait 450
-            click 746 387
+            click 503 269
             wait 300
-            click 420 320
+            click 330 320
             wait 250
             key ctrl+shift+j
             wait 550
@@ -1121,16 +1189,81 @@ def main():
             wait 550
             key ctrl+shift+j
             wait 550
-        """, token="test-token", controls=[(3.4, remember), (5.76, remember), (7.61, remember), (8.22, remember)], again="""
+        """, token="test-token", controls=[(3.4, remember), (5.76, remember), (7.61, remember), (8.22, remember)], again=f"""
             wait 1500
             key ctrl+shift+j
             wait 650
+            key ctrl+,
+            wait 500
+            click 710 {footer}
+            wait 450
+            click 599 349
+            wait 300
+            click 503 309
+            wait 300
+            key ctrl+shift+j
+            wait 400
+            shot page.png
+            type \\
+            wait 400
+            key esc
+            wait 350
+            hold \\
+            wait 650
         """)
         remember()
-        default = {"key": ord("m"), "mods": 9}
+        default = None
         custom = {"key": ord("j"), "mods": 9}
-        check("keybinds: records without toggling, also after a click beside the button, replaces the default in the composer, and works after restart",
-              kept == [(default, True), (custom, True), (custom, True), (custom, False), (custom, True)], kept)
+        check("keybinds: off at first, records without toggling, also after a click beside the button, works in the composer and after restart",
+              kept == [(default, False), (custom, False), (custom, False), (custom, True), (custom, False)], kept)
+        check("keybinds: a switch turns one on, deafen refuses the keys of mute, takes others, and a held one works once",
+              keys[-1] == ({"mute": custom, "camera": {"key": ord("o"), "mods": 9}, "deafen": {"key": ord("\\"), "mods": 0}}, True), keys[-1])
+
+    def voice_keys():
+        def joins(lines):
+            return [l["d"] for l in lines if l.get("gateway") == 4 and l["d"]["channel_id"] == "2004"]
+
+        before_join = []
+        def remember():
+            path = os.path.join(work.name, "voice-keys", "config", "bludcord", "prefs.json")
+            ears = json.load(open(path))["ears"] if os.path.exists(path) else {}
+            log = os.path.join(work.name, "voice-keys.log")
+            lines = [json.loads(l) for l in open(log)]
+            before_join.append((ears.get("muted"), ears.get("deaf"), len(joins(lines))))
+
+        def key_on(home):
+            folder = os.path.join(home, "config", "bludcord")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "prefs.json"), "w") as f:
+                json.dump({"keys": {"deafen": {"key": ord("d"), "mods": 9}}}, f)
+
+        r = Run("voice-keys", """
+            wait 1600
+            click 40 105
+            wait 950
+            shot before.png
+            click 212 765
+            wait 700
+            key ctrl+shift+d
+            wait 700
+            move 400 680
+            shot deafened.png
+            click 160 180
+            wait 950
+            click 160 180
+            wait 100
+            click 160 180
+            wait 1000
+            shot joined.png
+        """, token="test-token", before=key_on, controls=[(3.25, remember), (5.1, remember)])
+        check("voice keys: the account mute button works before joining, and the deafen key also works there",
+              before_join == [(True, False, 0), (True, True, 0)], before_join)
+        calls = joins(r.lines)
+        if sys.platform == "darwin":
+            check("voice keys: macOS keeps unsupported voice calls disconnected", not calls, calls)
+        else:
+            check("voice keys: a single click previews and a double click joins once, muted and deafened",
+                  len(calls) == 1 and calls[0]["self_mute"] and calls[0]["self_deaf"], calls)
 
     def shift():
         # In a server of one's own a channel goes under another category, where the rights are others, and takes them over. Then the
@@ -1284,13 +1417,15 @@ def main():
             shot 5.png
         """, token="test-token", controls=[(1.2, {"say": "please answer", "in": "3101", "with": {"author": {"id": "1000003", "username": "ben"}}})])
 
-    all_ = [threading.Thread(target=f) for f in (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, glass, folders, keybinds, queue, shift, fresh, dress, preview, asks)]
-    if only: all_ = [threading.Thread(target=locals()[n]) for n in only]
+    all_ = (shaky, day, acts, files, phone, page, left, quits, wrong, bot, gone, plays, pictures, bots, apps, keeper, stickers, names, chain, rail, glass, folders, keybinds, voice_keys, queue, shift, fresh, dress, preview, asks)
+    if only:
+        cases = locals()
+        all_ = [cases[name] for name in only]
     # A slow machine is not given everything at once.
     few = len(all_) if SLOW == 1 else 2
-    for i in range(0, len(all_), few):
-        for t in all_[i:i + few]: t.start()
-        for t in all_[i:i + few]: t.join()
+    with ThreadPoolExecutor(max_workers=few) as pool:
+        for i in range(0, len(all_), few):
+            list(pool.map(lambda run: run(), all_[i:i + few]))
 
     if "day" in out:
         d = out["day"]
@@ -1584,7 +1719,6 @@ def main():
         got = [l["cdn"] for l in t.lines if "cdn" in l and "/stickers/" in l["cdn"]]
         check("stickers: fetches each kind as what it is", bool(os.environ.get("FAKE_KINDS")) or {"/cdn/stickers/803.json", "/cdn/stickers/802.png", "/cdn/stickers/801.png"} <= set(got), got)
         if not os.environ.get("FAKE_KINDS"):
-            from calls import pixels
             for n in (1, 2):
                 w, h, at = pixels(f"{shots}/stickers-{n}.png")
                 seen = {at(x, y)[:3] for x in range(320, 1000, 5) for y in range(100, 720, 5)}
@@ -1600,7 +1734,6 @@ def main():
 
     if "shift" in out:
         c = out["shift"]
-        from calls import pixels
         sent = [l["body"] for l in c.rest("PATCH", "/guilds/6000/channels")]
         check("shift: a channel that is pulled under another category goes there, and takes over the rights only once that is said",
               sent[:2] == [[{"id": "6011", "position": 4, "parent_id": "6020"}], [{"id": "6011", "position": 4, "parent_id": "6020", "lock_permissions": True}]], sent)
@@ -1613,7 +1746,6 @@ def main():
         check("shift: the emoji of the open channel is as black as its name", yellow[0] > 40 and yellow[1] == 0, yellow)
 
     if "dress" in out:
-        from calls import pixels
         kept = json.load(open(f"{out['dress'].home}/config/bludcord/prefs.json"))
         check("dress: the colours are kept, and the letters stay as they were", kept["colours"] == 100 and [(o["name"], o["inks"].split()[0]) for o in kept["own"]] == [("Moss", "#10180f")] and kept["font"]["words"] == "No Such Font", kept)
         seen = []

@@ -131,6 +131,23 @@ test "the member list follows its edits" {
     assert own.seats[0] == .Head { role: 101, count: 1 }
 }
 
+test "group totals update independently of the member list rows" {
+    let s = ready()
+    let first = "{\"guild_id\":\"100\",\"id\":\"everyone\",\"groups\":[{\"id\":\"online\",\"count\":40},{\"id\":\"101\",\"count\":3},{\"id\":\"offline\",\"count\":62}],\"ops\":[{\"op\":\"SYNC\",\"range\":[0,99],\"items\":[{\"group\":{\"id\":\"online\"}},{\"member\":{\"user\":{\"id\":\"2\"}}},{\"group\":{\"id\":\"101\"}},{\"member\":{\"user\":{\"id\":\"3\"}}},{\"group\":{\"id\":\"offline\"}},{\"member\":{\"user\":{\"id\":\"4\"}}}]}]}"
+    let _ = s.apply(ev("GUILD_MEMBER_LIST_UPDATE", first, 1), 0)
+    assert s.roll.seats[0] == .Head { role: 0, count: 40 }
+    assert s.roll.seats[2] == .Head { role: 101, count: 3 }
+    assert s.roll.seats[4] == .Head { role: 1, count: 62 }
+    let next = "{\"guild_id\":\"100\",\"id\":\"everyone\",\"groups\":[{\"id\":\"online\",\"count\":37},{\"id\":\"offline\",\"count\":64}],\"ops\":[]}"
+    let _ = s.apply(ev("GUILD_MEMBER_LIST_UPDATE", next, 1), 0)
+    assert s.roll.seats[0] == .Head { role: 0, count: 37 }
+    assert s.roll.seats[2] == .Head { role: 101, count: 3 }
+    assert s.roll.seats[4] == .Head { role: 1, count: 64 }
+    s.roll.seats = [.Head { role: 0, count: 0 }, .One { user: 2 }, .Gap, .One { user: 4 }]
+    let a = App { store: s }
+    assert a.seated()[0] == .Head { role: 0, count: 1 }
+}
+
 test "permissions" {
     let g = Guild { id: 1, owner: 5, mine: [2], roles: [Role { id: 1, perms: VIEW | SEND }, Role { id: 2, perms: ATTACH }] }
     assert channel_perms(g, [], 7) == VIEW | SEND | ATTACH

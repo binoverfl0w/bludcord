@@ -851,6 +851,11 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
         if (linux_is_chord_scalar(ch)) {
             push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = (int32_t)ch, .t_ns = ts });
         }
+    } else if ((mods & MOD_ALT) != 0 && ((text_ch >= 'a' && text_ch <= 'z')
+            || (text_ch >= 'A' && text_ch <= 'Z') || (text_ch >= '0' && text_ch <= '9'))) {
+        // Alt with an ASCII letter or digit is a shortcut. Leave other text, including AltGr, alone.
+        uint32_t ch = text_ch >= 'A' && text_ch <= 'Z' ? text_ch + 32u : text_ch;
+        push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = (int32_t)ch, .t_ns = ts });
     } else {
         // The character with Shift and Alt applied; a key that types nothing is not text.
         push_text(s, text_ch, ev_mods, ts);

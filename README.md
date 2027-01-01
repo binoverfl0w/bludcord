@@ -157,7 +157,8 @@ Calls have been used with Discord's own servers on Linux, and on one computer wi
 `BLUDCORD_AV_LOG=1 bludcord` says why in the terminal.
 
 Good to know: looking for GIFs loads their previews from the services Discord uses (Tenor, Klipy), which see your
-address. A click on a voice channel only opens it; you are in the call after **Join**. There is no push-to-talk.
+address. Click a voice channel to preview it, then choose **Join** or double-click the channel to join. Mute and Deafen
+beside your name carry into your next call. There is no push-to-talk.
 
 ## Chains
 
@@ -172,17 +173,29 @@ else speaks meanwhile. The bell says whether they are pinged. Escape closes the 
 
 ## Keys
 
+Turn on the shortcuts below in **Settings → Keybinds**, individually or all at once. You can give them other keys there,
+including a backslash on its own. Use Cmd in place of Ctrl on macOS. They work while bludcord is focused. On Windows,
+those for calls, from mute to decline, also work while another program is in front.
+
 | | |
 |---|---|
 | Ctrl+K | go to a server, channel or person |
 | Ctrl+F | search |
 | Ctrl+G, Ctrl+S, Ctrl+E | GIFs, stickers, emoji; what you looked for in one goes along to the next |
-| Shift+click | in there: take one and keep it open for more; Enter then sends (a GIF or a sticker goes at once) |
 | Ctrl+L | put the list of channels away, or back |
+| Ctrl+Shift+M, Ctrl+Shift+D | mute; hear nothing |
+| Ctrl+Shift+O, Ctrl+Shift+E, Ctrl+Shift+H | in a call: the camera; share a screen; leave |
+| Ctrl+Shift+A, Ctrl+Shift+N | when someone calls: answer; decline |
+| Ctrl+Shift+L, Ctrl+P | the list of members; pinned messages |
+
+These always work.
+
+| | |
+|---|---|
+| Shift+click | among GIFs, stickers and emoji: take one and keep it open for more; Enter then sends (a GIF or a sticker goes at once) |
 | Alt+Up, Alt+Down | next channel; with Shift, the next unread one |
 | Up | edit your last message |
 | Shift+Enter | new line |
-| Ctrl+Shift+M, Ctrl+Shift+D | in a call: mute; hear nothing. Settings, Keybinds has another key for mute, or none |
 | F, S, Left, Right | over a shared screen or a camera that was clicked: the whole screen; who is speaking; the next one |
 | Space, Left, Right | in a film: pause, five seconds back or on |
 | Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined; Ctrl+U in an empty box picks files, as does a double click on the plus |

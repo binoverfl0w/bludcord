@@ -181,7 +181,7 @@ pub enum Over {
     Card { user: u64, x: f32, y: f32 }
     View { shots: Vec<Still>, at: u64 }
     Settings
-    Keybinds { recording: bool }
+    Keybinds { recording: Option<Shortcut> }
     Ask { title: str, text: str, yes: str, then: Vec<Deed> }
     Form
     Shelf
@@ -195,9 +195,13 @@ pub enum Over {
 
 pub enum Msg {
     Keybinds
-    RecordMute
-    MuteKey { key: ui.KeyIn, mods: ui.Mods }
-    SetMuteKey(Option<ui.KeyChord>)
+    /// A shortcut of the page, pressed while the box for writing does not have the keys.
+    PressKey(Shortcut)
+    RecordKey(Shortcut)
+    KeyGiven { key: ui.KeyIn, mods: ui.Mods }
+    FlipKey(Shortcut)
+    FlipKeys(bool)
+    ResetKeys
     /// The mouse takes hold of the drop, or lets it go.
     Pet(PetDo)
     Info(ui.WindowInfo)
@@ -399,7 +403,8 @@ pub struct Prefs {
     pub wall: u64 = 100
     pub people: bool = true
     pub notify: bool = true
-    pub mute_key: Option<ui.KeyChord> = .Some(DEFAULT_MUTE_KEY)
+    /// The shortcuts that are not as they were at first.
+    pub keys: Vec<KeySet> = []
     pub calm: bool = false
     /// What was last on screen is kept on disk, to be there at once the next time.
     pub past: bool = true
@@ -465,6 +470,7 @@ pub struct App {
     pub site: Site = Site {}
     pub token: str = ""
     pub signed: bool = false
+    pub system_shortcuts: bool = false
     /// What is shown is from the last time: Discord has not answered yet.
     pub cold: bool = false
     /// The account shown is made up and nothing leaves the program.
@@ -679,6 +685,7 @@ pub struct App {
     pub slides: [f32; 12] = [0.0; 12]
     pub slide_most: [f32; 12] = [0.0; 12]
     pub coast: Coast = Coast {}
+    pub rail_wheel: f32 = 0.0
     pub list: Vec<Line> = []
     pub tab: Tab = .Online
     pub friend_name: str = ""
@@ -752,7 +759,21 @@ pub fn App.head_note(a: App) -> str {
 }
 
 /// Who stands beside the messages: a thread has only its own people.
-pub fn App.seated(a: App) -> Vec<Seat> { if a.thread() != 0 { a.crowd.seats.clone() } else { a.store.roll.seats.clone() } }
+pub fn App.seated(a: App) -> Vec<Seat> {
+    if a.thread() != 0 { return a.crowd.seats.clone() }
+    let seats = a.store.roll.seats.clone()
+    let first: Option<(u64, u64)> = .None
+    let known: u64 = 0
+    // A header can arrive without a count. Count the loaded members up to the next header or gap.
+    for i in 0..seats.len() {
+        if seats[i] is .One { .. } { known += 1; continue }
+        if first is .Some((at, role)) && known > 0 { seats[at] = .Head { role, count: known } }
+        first = if seats[i] is .Head { role, count: 0 } { .Some((i, role)) } else { .None }
+        known = 0
+    }
+    if first is .Some((at, role)) && known > 0 { seats[at] = .Head { role, count: known } }
+    seats
+}
 
 /// The server the open channel belongs to, 0 for private ones.
 pub fn App.guild(a: App) -> u64 { if a.store.channels.get_view(a.open) is .Some(c) { c.guild } else { 0 } }
@@ -810,6 +831,8 @@ pub fn App.side_w(a: App) -> f32 { if a.office() { std.num.min(std.num.max(std.f
 /// How far down in the rail the first face is, and the first server.
 pub fn App.face_first(a: App) -> f32 { 66.0 }
 pub fn App.rail_inset(a: App) -> f32 { if a.glassy() { RIM } else { 0.0 } }
+pub fn App.rail_room(a: App) -> f32 { a.h - a.rail_inset() * 2.0 }
+pub fn App.rail_add(a: App) -> bool { a.store.ready && !a.store.bot }
 
 pub fn App.rail_first(a: App) -> f32 { (if a.office() { 66.0 } else { 78.0 }) + a.faces.len().to_f32() * RUNG }
 pub fn App.bar(a: App) -> f32 { if a.office() && !a.bare && !(a.over is .Wide) { OFFICE_BAR } else { 0.0 } }
@@ -1140,7 +1163,10 @@ priv fn App.arrange_slides(mut a: App) {
     let side: f32 = 16.0
     if a.place == 0 { side += a.store.talks().len().to_f32() * a.talk_h() + a.asks_h() + 92.0 } else { side += a.side_lead(); for l in a.list { side += line_h(l) } }
     a.carry_scroll()
-    a.limit(.Rail, 80.0 + a.faces.len().to_f32() * RUNG + a.rail.len().to_f32() * 54.0 + 54.0 + 20.0, a.h - 8.0 - a.rail_inset())
+    if a.glassy() { a.arrange_glass_rail() } else {
+        a.rail_wheel = 0.0
+        a.limit(.Rail, 80.0 + a.faces.len().to_f32() * RUNG + a.rail.len().to_f32() * RUNG + RUNG + 20.0, a.h - 8.0)
+    }
     if a.over is .Shelf { a.limit(.Shelf, a.shelf.tall, a.shelf_room()) }
     a.limit(.Side, side, a.side_room())
     let right: f32 = 24.0

@@ -400,7 +400,7 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             if was && !a.focused { a.left_at = a.now }
         }
         // A click beside the button takes the keys from it while it waits for one.
-        .Frame => if a.over is .Keybinds { recording: true } { a.wish(.FocusField) }
+        .Frame => if a.over is .Keybinds { recording: .Some(_) } { a.wish(.FocusField) }
         .Tick => {
             let now = a.now
             a.store.unhush(now)
@@ -501,13 +501,13 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         }
         .MenuAt { what, x, y } => a.menu_for(what, x, y)
         .Card { user, x, y } => a.show_card(user, x, y)
-        .Keybinds => a.over = .Keybinds { recording: false }
-        .RecordMute => { a.over = .Keybinds { recording: true }; a.wish(.FocusField) }
-        .MuteKey { key, mods } => if a.over is .Keybinds { recording: true } {
-            if mute_key_of(key, mods) is .Some(chord) { a.set_mute_key(.Some(chord)) }
-            else { a.fail("Choose an unused shortcut with Ctrl, Command, or Alt, or a function key.") }
-        }
-        .SetMuteKey(chord) => a.set_mute_key(chord)
+        .Keybinds => a.over = .Keybinds { recording: .None }
+        .PressKey(what) => if what is .Emoji | .Gifs | .Stickers { if !a.chain.desk.on { a.chain.last = false }; a.press_key(what) } else { a.press_key(what) }
+        .RecordKey(what) => { a.over = .Keybinds { recording: .Some(what) }; a.wish(.FocusField) }
+        .KeyGiven { key, mods } => if a.over is .Keybinds { recording: .Some(what) } { a.record_key(what, key, mods) }
+        .FlipKey(what) => a.flip_key(what)
+        .FlipKeys(on) => a.flip_keys(on)
+        .ResetKeys => { a.prefs.keys.clear(); a.over = .Keybinds { recording: .None }; a.wish(.Save) }
         .Settings => { a.over = if a.over is .Settings { Over.None } else { Over.Settings }; a.slides[Pane.Settings.ix()] = 0.0 }
         .Fold => a.fold()
         .Status(s) => { a.store.status = s.clone(); a.wish(.Say(status_json(s, a.own_status)))
@@ -587,7 +587,7 @@ pub fn App.browse(mut a: App, url: str) { if is_web(url) { a.wish(.Browse(url.cl
 
 priv fn App.close_top(mut a: App) {
     if a.over is .Keybinds { recording } {
-        a.over = if recording { Over.Keybinds { recording: false } } else { Over.Settings }
+        a.over = if recording is .Some(_) { Over.Keybinds { recording: .None } } else { Over.Settings }
         return
     }
     if a.carry is .Some(_) { a.carry = .None; return }
@@ -617,7 +617,7 @@ pub fn App.to_bottom(mut a: App) {
     if whole { a.read_here() } else if a.open != 0 { a.load(a.open, .Latest) }
 }
 
-priv fn App.toggle_panel(mut a: App, p: Panel) {
+pub fn App.toggle_panel(mut a: App, p: Panel) {
     if a.panel is .Chain {
         a.close_chain()
         if p is .Chain | .People { if p is .People { a.prefs.people = true; a.wish(.Save) }; a.wish(.FocusBox); return }
@@ -762,7 +762,7 @@ pub fn App.talk_to(mut a: App, user: u64) {
 
 // ---- emoji ----
 
-priv fn App.open_quick(mut a: App) {
+pub fn App.open_quick(mut a: App) {
     a.over = .Quick
     a.query = ""
     a.gather_leads()
@@ -968,13 +968,6 @@ priv fn App.global_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool {
         .Up if m.opt => { a.step_channel(-1, m.shift); true }
         .Down if m.opt => { a.step_channel(1, m.shift); true }
         .Char { ch } if m.cmd => match ch {
-            'k' | 'K' => { a.open_quick(); true }
-            'f' | 'F' => { if !(a.panel is .Find) { a.toggle_panel(.Find) }; true }
-            'e' | 'E' => { a.open_tray(.Emoji); true }
-            'g' | 'G' => { a.open_tray(.Gifs); true }
-            's' | 'S' => { a.open_tray(.Stickers); true }
-            'l' | 'L' => { a.fold(); true }
-            'd' | 'D' if m.shift => { a.call_do(.Ears); true }
             ',' => { a.over = .Settings; true }
             _ => false
         }
@@ -983,7 +976,7 @@ priv fn App.global_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool {
 }
 
 /// Puts the list of channels away, or back.
-priv fn App.fold(mut a: App) { a.prefs.folded = !a.prefs.folded; a.wish(.Save); a.wish(.FocusBox) }
+pub fn App.fold(mut a: App) { a.prefs.folded = !a.prefs.folded; a.wish(.Save); a.wish(.FocusBox) }
 
 /// The next channel up or down, or with `news` the next one with something new.
 pub fn App.step_channel(mut a: App, by: i64, news: bool) {
@@ -1025,7 +1018,7 @@ pub fn App.box_input(mut a: App, ev: ui.InputEvent) -> bool needs { Meter } {
         }
         // The space bar comes as a key, unlike all else that types something.
         .Key { key, repeat } => {
-            if repeat && a.is_mute_key(key, ev.mods) { return false }
+            if repeat && a.shortcut_of(key, ev.mods) is .Some(_) { return false }
             if key is .Space && !ev.mods.cmd && !ev.mods.opt { a.edit.draft = ""; a.typed(" ") } else { return a.box_key(key, ev.mods) }
         }
         _ => {}
@@ -1080,7 +1073,11 @@ pub fn App.box_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool needs { Meter } 
             _ => {}
         }
     }
-    if a.is_mute_key(k, m) { a.call_do(.Mic); return false }
+    if a.shortcut_of(k, m) is .Some(what) {
+        // From the box it opens the search, and leaves an open one alone.
+        if !(what is .Search && a.panel is .Find) { a.press_key(what) }
+        return false
+    }
     if a.global_key(k, m) { return false }
     let size = a.hand()
     match k {

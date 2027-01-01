@@ -123,10 +123,11 @@ pub fn App.pull_bar(mut a: App, pane: Pane, what: Pull, y: f32, h: f32) {
 
 /// What a notch of the wheel left a list to go, down is positive.
 @derive(Copy, Eq, Show)
-pub struct Coast { pub pane: Pane = .Side, pub left: f32 = 0.0, pub at: f32 = 0.0 }
+pub struct Coast { pub pane: Pane = .Side, pub left: f32 = 0.0, pub at: f32 = 0.0, pub from: f32 = 0.0 }
 
 /// Turns a list with the wheel: a finger moves it at once, a notch lets it glide there.
 pub fn App.turn_by(mut a: App, pane: Pane, by: f32, at_once: bool) {
+    if pane is .Rail && a.glassy() { a.turn_glass_rail(by, at_once); return }
     let left = if a.coast.pane == pane { a.coast.left } else { 0.0 }
     a.coast = Coast {}
     if at_once || a.prefs.calm || pane is .Log { a.slide_by(pane, by); return }

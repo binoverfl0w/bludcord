@@ -204,9 +204,9 @@ pub fn draw_tools(a: App, s: Skin, mut v: ui.View<Msg>, w: f32, low: f32) {
     for t in all {
         match t {
             .Voice => knob(mut v, s, "voice", .Mic, x, low, 36.0, false, "Voice message", .Do(.Record { channel: a.open }))
-            .Gifs => knob(mut v, s, "gifs", .Gif, x, low, 36.0, now == .Some(.Gifs), "GIFs  $CTRL G", .Tray(.Gifs))
-            .Stickers => knob(mut v, s, "stickers", .Sticker, x, low, 36.0, now == .Some(.Stickers), "Stickers  $CTRL S", .Tray(.Stickers))
-            .Emoji => knob(mut v, s, "emoji", .Smile, x, low, 36.0, now == .Some(.Emoji), "Emoji  $CTRL E", .Tray(.Emoji))
+            .Gifs => knob(mut v, s, "gifs", .Gif, x, low, 36.0, now == .Some(.Gifs), "GIFs${a.key_tip(.Gifs)}", .Tray(.Gifs))
+            .Stickers => knob(mut v, s, "stickers", .Sticker, x, low, 36.0, now == .Some(.Stickers), "Stickers${a.key_tip(.Stickers)}", .Tray(.Stickers))
+            .Emoji => knob(mut v, s, "emoji", .Smile, x, low, 36.0, now == .Some(.Emoji), "Emoji${a.key_tip(.Emoji)}", .Tray(.Emoji))
         }
         x += 36.0
     }
