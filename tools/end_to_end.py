@@ -161,9 +161,9 @@ def script(play, name, slow=SLOW, controls=()):
 class Run:
     """One run of the program with a server of its own."""
 
-    def __init__(self, name, play, token=None, controls=(), before=None, again=None, slow=SLOW):
+    def __init__(self, name, play, token=None, controls=(), before=None, again=None, slow=SLOW, demo=False):
         """`controls` has what the server does (or a function) and when, in seconds from the start of `play`; `again` is played in
-        a second start, when Discord is out of reach."""
+        a second start, when Discord is out of reach; `demo` shows the made-up servers that bludcord brings along."""
         self.port, self.log = free_port(), os.path.join(work.name, f"{name}.log")
         self.home = os.path.join(work.name, name)
         os.makedirs(self.home)
@@ -241,7 +241,7 @@ class Run:
                 watcher.start()
             start = time.time()
             try:
-                p = subprocess.Popen([app, "--play", os.path.join(self.home, "play")], env=env, stdout=subprocess.PIPE, stderr=open(os.path.join(self.home, "said"), "wb"), text=True)
+                p = subprocess.Popen([app, *(["--demo"] if demo else []), "--play", os.path.join(self.home, "play")], env=env, stdout=subprocess.PIPE, stderr=open(os.path.join(self.home, "said"), "wb"), text=True)
                 late = threading.Timer(60 * SLOW, p.kill)
                 late.start()
                 for line in p.stdout:
@@ -979,7 +979,7 @@ def main():
 
     def glass():
         # The demo has a folder with two servers. The smaller window lets its rail scroll.
-        play = script("""
+        Run("glass", """
             wait 1000
             key ctrl+,
             wait 550
@@ -995,13 +995,10 @@ def main():
             wheel 36 365 350
             wait 700
             shot moved.png
-        """, "glass")
-        path = os.path.join(work.name, "glass.play")
-        with open(path, "w") as f:
-            f.write(play)
-        p = subprocess.run([app, "--demo", "--play", path], capture_output=True, text=True, timeout=30 * SLOW)
-        check("glass: opens and scrolls the demo folder", p.returncode == 0, p.stderr[-1500:])
-        if p.returncode != 0:
+        """, demo=True)
+        there = all(os.path.exists(f"{shots}/glass-{n}.png") for n in ("open", "moved"))
+        check("glass: opens and scrolls the demo folder", there)
+        if not there:
             return
         from calls import pixels
         _, _, opened = pixels(f"{shots}/glass-open.png")
@@ -1013,12 +1010,13 @@ def main():
     def keybinds():
         kept = []
         def remember():
-            with open(os.path.join(work.name, "keybinds", "config", "bludcord", "prefs.json")) as f:
-                prefs = json.load(f)
+            # Nothing is written before the first change, and that is wrong here, not the end of the run.
+            path = os.path.join(work.name, "keybinds", "config", "bludcord", "prefs.json")
+            prefs = json.load(open(path)) if os.path.exists(path) else {"ears": {"muted": None}}
             kept.append((prefs.get("mute_key"), prefs["ears"]["muted"]))
 
         footer = 630 if WINDOWS else 602
-        out["keybinds"] = Run("keybinds", f"""
+        Run("keybinds", f"""
             wait 1600
             click 40 105
             wait 1000
@@ -1029,7 +1027,9 @@ def main():
             click 710 {footer}
             wait 450
             click 746 387
-            wait 350
+            wait 300
+            click 420 320
+            wait 250
             key ctrl+shift+j
             wait 550
             key esc
@@ -1043,17 +1043,16 @@ def main():
             wait 550
             key ctrl+shift+j
             wait 550
-        """, token="test-token", controls=[(3.4, remember), (5.5, remember), (7.35, remember), (7.96, remember)], again="""
+        """, token="test-token", controls=[(3.4, remember), (5.76, remember), (7.61, remember), (8.22, remember)], again="""
             wait 1500
             key ctrl+shift+j
             wait 650
         """)
-        prefs = json.load(open(os.path.join(out["keybinds"].home, "config", "bludcord", "prefs.json")))
+        remember()
         default = {"key": ord("m"), "mods": 9}
         custom = {"key": ord("j"), "mods": 9}
-        check("keybinds: records without toggling, replaces the default in the composer, and works after restart",
-              kept == [(default, True), (custom, True), (custom, True), (custom, False)]
-              and prefs.get("mute_key") == custom and prefs["ears"]["muted"], (kept, prefs.get("mute_key"), prefs["ears"]["muted"]))
+        check("keybinds: records without toggling, also after a click beside the button, replaces the default in the composer, and works after restart",
+              kept == [(default, True), (custom, True), (custom, True), (custom, False), (custom, True)], kept)
 
     def shift():
         # In a server of one's own a channel goes under another category, where the rights are others, and takes them over. Then the

@@ -399,7 +399,8 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
             if a.focused && !was { a.read_here() }
             if was && !a.focused { a.left_at = a.now }
         }
-        .Frame => {}
+        // A click beside the button takes the keys from it while it waits for one.
+        .Frame => if a.over is .Keybinds { recording: true } { a.wish(.FocusField) }
         .Tick => {
             let now = a.now
             a.store.unhush(now)

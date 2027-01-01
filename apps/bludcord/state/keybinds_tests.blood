@@ -19,6 +19,9 @@ test "recording leaves the microphone alone and only the selected shortcut toggl
         let key = ui.KeyIn.Char { ch: 'J' }
         let _ = a.update(.Keybinds)
         let _ = a.update(.RecordMute)
+        a.wishes.clear()
+        let _ = a.update(.Frame)
+        assert a.wishes.any { w => w is .FocusField }
         let _ = a.update(.MuteKey { key, mods })
         assert !a.prefs.ears.muted
         assert a.over is .Keybinds { recording: false }

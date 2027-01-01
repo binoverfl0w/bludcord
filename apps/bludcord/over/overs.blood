@@ -427,7 +427,7 @@ priv fn draw_keybinds(a: App, s: Skin, mut v: ui.View<Msg>, recording: bool) {
         say(mut v, s.head("Keybinds"), 24.0, 14.0, 300.0, 36.0, Pen { size: s.head_size(28.0), face: FACE_TALL, color: s.text })
         say(mut v, "Toggle microphone mute", 24.0, 65.0, 250.0, 26.0, Pen { size: 15.0, face: ui.FACE_SEMIBOLD, color: s.text })
         say(mut v, mute_key_label(a.prefs.mute_key), 24.0, 92.0, 245.0, 23.0, Pen { size: 13.5, color: s.dim })
-        say(mut v, if recording { "Press a shortcut. Esc cancels." } else { "Works while Bludcord is focused." }, 24.0, 123.0, 400.0, 22.0, Pen { size: 13.0, color: s.dim })
+        say(mut v, if recording { "Press a shortcut. Esc cancels." } else { "Works while bludcord is focused." }, 24.0, 123.0, 400.0, 22.0, Pen { size: 13.0, color: s.dim })
 
         let row = v.open_stack_at("record", 0, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 276.0, top: 74.0 } })
         let st = v.style(ui.Style { radius: 10.0, bg: .Some(if recording { fade(s.iris, 0.24) } else { s.raise }), hover_bg: .Some(mix(s.raise, s.text, 0.16)) })
