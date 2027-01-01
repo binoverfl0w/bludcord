@@ -48,6 +48,7 @@ log_file = None
 sockets = []          # open gateway connections
 channels = {}         # id -> messages, oldest first
 limited = set()
+slow = {}             # channel -> [seconds of slow mode, when the next message may come]
 retry_at = {}
 counter = [0]
 
@@ -546,6 +547,8 @@ class Handler(BaseHTTPRequestHandler):
                 tell_all("MESSAGE_CREATE", m)
             if "event" in o:
                 tell_all(o["event"], o["d"])
+            if o.get("do") == "slow":
+                slow[o["in"]] = [o["for"], 0]
             if o.get("do") == "revoke":
                 revoked.set()
             if o.get("do") == "scan":
@@ -699,6 +702,12 @@ class Handler(BaseHTTPRequestHandler):
                 if o is None:
                     o = json.loads(raw.split(b'name="payload_json"')[1].split(b"\r\n\r\n", 1)[1].split(b"\r\n--")[0])
                 o.setdefault("content", "")
+                if p[1] in slow:
+                    every, free = slow[p[1]]
+                    left = free - time.monotonic()
+                    if left > 0:
+                        return self.answer(429, {"message": "This action cannot be performed due to slowmode rate limit", "code": 20016, "global": False, "retry_after": round(left, 3)}, Retry_After=str(int(left) + 1))
+                    slow[p[1]][1] = time.monotonic() + every
                 if o["content"] == "wait for it":
                     now = time.monotonic()
                     until = retry_at.setdefault(p[1], now + 1)

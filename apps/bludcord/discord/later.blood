@@ -1,0 +1,70 @@
+/// What has been asked for and has to wait: a request that Discord puts off steps aside, and the others go on.
+namespace bludcord
+
+/// A request on its way, from when it is taken until it is answered.
+pub struct Later {
+    pub job: Job
+    pub route: str
+    /// What has to be done in the order it was asked for shares a lane. Empty for what may overtake.
+    pub lane: str
+    /// Which sign-in it belongs to.
+    pub turn: u64
+    /// When it may be asked at the earliest, apart from what the gauge says.
+    pub due: u64 = 0
+    pub tries: u64 = 0
+    /// It is slow mode that it waits for.
+    pub slow: bool = false
+}
+
+/// What a worker does next.
+@derive(Copy, Eq, Show)
+pub enum Pick {
+    Ask(u64)
+    /// It would have to wait for so long that whoever asked is told instead.
+    Give { at: u64, left: u64 }
+    /// Nothing can be asked for this long.
+    Rest(u64)
+}
+
+/// How long somebody waits for an answer before they are told, and how long what nobody waits for is kept.
+const PATIENT: u64 = 60 * SECOND
+const KEPT: u64 = 3600 * SECOND
+
+pub fn queued(move job: Job, turn: u64) -> Later {
+    let route = route_of(job.verb, job.path)
+    let lane = lane_of(job.verb, job.path, route)
+    Later { job: move job, route: move route, lane: move lane, turn }
+}
+
+/// Messages to one channel keep their order, and so does everything else that is changed in one place: a reaction that is
+/// put and taken back must not arrive the other way round. But no message holds back what is not one.
+fn lane_of(verb: Verb, path: str, route: str) -> str {
+    if verb is .Get { return "" }
+    let parts = path.split("?")[0].split("/")
+    if verb is .Post && parts.len() == 4 && parts[1] == "channels" && parts[3] == "messages" { return route.clone() }
+    if parts.len() > 2 { "/${parts[1]}/${parts[2]}" } else { path.clone() }
+}
+
+/// The first of `all` that can be asked at `now`, with nothing before it in its lane.
+fn next_pick(all: Vec<Later>, g: Gauge, now: u64) -> Pick {
+    let nap = SECOND
+    let shut: Vec<str> = []
+    for i in 0..all.len() {
+        if all[i].lane != "" && shut.contains(all[i].lane) { continue }
+        let at = std.num.max(all[i].due, g.deadline(all[i].route))
+        if at <= now { return .Ask(i) }
+        let most = if all[i].job.tag is .Hush | .Note { .. } { KEPT } else { PATIENT }
+        if at - now > most { return .Give { at: i, left: at - now } }
+        nap = std.num.min(nap, at - now)
+        if all[i].lane != "" { shut.push(all[i].lane.clone()) }
+    }
+    .Rest(nap)
+}
+
+/// What is said of a wait that is too long to sit through.
+fn put_off(slow: bool, left: u64) -> str {
+    let s = (left + SECOND - 1) / SECOND
+    let m = (s + 30) / 60
+    let long = if s < 120 { "$s s" } else if m < 60 { "$m min" } else if m % 60 == 0 { "${m / 60} h" } else { "${m / 60} h ${m % 60} min" }
+    if slow { "Slow mode: the next message can go in $long" } else { "Discord wants this to wait for $long" }
+}
