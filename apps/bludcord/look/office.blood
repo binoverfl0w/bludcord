@@ -153,7 +153,7 @@ pub fn draw_office_bar(a: App, s: Skin, mut v: ui.View<Msg>) {
         let word = match a.link { .Up => if a.store.ready { "" } else { "Loading…" }, .Joining => "Connecting…", .Down(_) => "Reconnecting…", .Refused { .. } | .Barred(_) => "Not connected" }
         say(mut v, word, x - 180.0, 0.0, 126.0, OFFICE_BAR, Pen { size: 12.0, color: s.faint, end: true })
         // What wants all attention darkens this too.
-        if a.under || a.over is .Settings | .Screens | .Ask { .. } | .Form { put(mut v, "veil", 0, 0.0, 0.0, a.w, OFFICE_BAR, ui.Style { bg: .Some(fade(hue(0x000000), 0.4)), overlay: true, fade_enter: true }) { mut _ => } }
+        if a.under || a.over is .Settings | .Keybinds { .. } | .Screens | .Ask { .. } | .Form { put(mut v, "veil", 0, 0.0, 0.0, a.w, OFFICE_BAR, ui.Style { bg: .Some(fade(hue(0x000000), 0.4)), overlay: true, fade_enter: true }) { mut _ => } }
     }
 }
 
@@ -209,7 +209,7 @@ pub fn office_rail(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) -> (u64, str, f
         if y > up - 60.0 && y < up + h {
             match k {
                 .Guild { id, inside } => {
-                    if inside { plate(mut v, 10.0, y - 2.0, RAIL - 20.0, 54.0, 4.0, s.fade(s.text, 0.04)) }
+                    if inside { folder_row(mut v, n, 10.0, y - 2.0, RAIL - 20.0, 4.0, n < 2 || a.rail[n - 2] is .Folder { .. }, a.folder_ends(n), s.fade(s.text, 0.04)) }
                     if a.store.guilds.get_view(id) is .Some(g) {
                         let (news, pings) = a.store.guild_news(id)
                         let art = g.icon.clone()

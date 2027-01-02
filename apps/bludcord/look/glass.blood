@@ -43,11 +43,24 @@ pub fn glass_fill(s: Skin, f: Fill) -> ui.Color {
 
 /// How far the panes keep from the window's edge.
 pub const RIM: f32 = 8.0
+pub const GLASS_RAIL_EDGE: f32 = 6.0
+pub const GLASS_RAIL_RADIUS: f32 = 30.0
+/// Whether a system blurs what is behind a pane: Linux does it for all, the Mac for those on a layer of their own (`over`),
+/// Windows for none.
+pub fn blurs(os: std.os.Os, over: bool) -> bool { match os { .Windows => false, .MacOs => over, _ => true } }
 
-/// A pane of glass. `held` is how dense it is at least, for what has to be read over anything.
-pub fn pane(s: Skin, radius: f32, held: f32) -> ui.Style {
+/// How dense a pane is: as much as it is `held`, and more where what is behind it stays sharp. Light letters show through a
+/// dark pane sooner than dark ones through a light pane.
+pub fn density(dark: bool, held: f32, blurred: bool) -> f32 {
+    let least = std.num.max(if dark { 0.38 } else { 0.42 }, held)
+    if blurred { least } else { std.num.max(least, if dark { 0.96 } else { 0.93 }) }
+}
+
+/// A pane of glass. `held` is how dense it is at least, for what has to be read over anything; `over` is whether it lies on
+/// a layer of its own.
+pub fn pane(s: Skin, radius: f32, held: f32, over: bool = false) -> ui.Style {
     let white = hue(0xffffff)
-    let thick = std.num.max(if s.dark { 0.38 } else { 0.42 }, held)
+    let thick = density(s.dark, held, blurs(std.os.target(), over))
     ui.Style { radius, squircle: false, blocks_input: false
         bg: .Some(if s.dark { fade(mix(s.ground, white, 0.11), thick) } else { fade(mix(s.ground, white, 0.8), thick) })
         glass: .Surface, frost: 1.0, border: .Some(fade(white, if s.dark { 0.75 } else { 1.0 }))
@@ -92,7 +105,7 @@ pub fn draw_panes(a: App, s: Skin, mut v: ui.View<Msg>) {
         put(mut v, "hazetop", 0, 0.0, 0.0, a.w, HEAD + 26.0, ui.Style { gradient: .Some(ui.Gradient { from: near, to: fade(near, 0.0), vertical: true }), frost: 1.0, blocks_input: false }) { mut _ => }
         if a.store.can_send(a.open) || !a.is_forum() { put(mut v, "hazelow", 0, 0.0, a.h - 74.0, a.w, 74.0, ui.Style { gradient: .Some(ui.Gradient { from: fade(near, 0.0), to: near, vertical: true }), frost: 1.0, blocks_input: false }) { mut _ => } }
     }
-    lay(mut v, "railpane", 6.0, RIM + a.rail_head(), 60.0, a.h - RIM * 2.0 - a.rail_head(), pane(s, 30.0, 0.0))
+    lay(mut v, "railpane", GLASS_RAIL_EDGE, a.rail_inset(), RAIL - GLASS_RAIL_EDGE * 2.0, a.h - a.rail_inset() - RIM, pane(s, GLASS_RAIL_RADIUS, 0.0))
     if !a.prefs.folded { lay(mut v, "sidepane", RAIL + 2.0, RIM, a.side_w() - 1.0, a.h - RIM * 2.0, pane(s, 26.0, 0.0)) }
     if a.store.ready && a.open == 0 && a.place == 0 && !a.store.bot {
         lay(mut v, "namepane", x + 6.0, 12.0, tabs_end(mut v) + 4.0, 44.0, pane(s, 22.0, 0.0))

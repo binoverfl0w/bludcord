@@ -187,7 +187,7 @@ else speaks meanwhile. The bell says whether they are pinged. Escape closes the 
 | Alt+Up, Alt+Down | next channel; with Shift, the next unread one |
 | Up | edit your last message |
 | Shift+Enter | new line |
-| Ctrl+Shift+M, Ctrl+Shift+D | in a call: mute; hear nothing |
+| Ctrl+Shift+M, Ctrl+Shift+D | in a call: mute; hear nothing. Settings, Keybinds has another key for mute, or none |
 | F, S, Left, Right | over a shared screen or a camera that was clicked: the whole screen; who is speaking; the next one |
 | Space, Left, Right | in a film: pause, five seconds back or on |
 | Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined; Ctrl+U in an empty box picks files, as does a double click on the plus |

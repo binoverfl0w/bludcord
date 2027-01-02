@@ -18,6 +18,7 @@ pub fn Home.find() -> Home needs { std.sys.Env, std.sys.Fs, desk.Native } {
 }
 
 pub fn prefs_json(p: Prefs) -> str {
+    let mute = if p.mute_key is .Some(k) { "{\"key\":${k.key_code},\"mods\":${k.mods}}" } else { "false" }
     let last = ""
     p.last.for_each { k, x => last.push("${if last == "" { "" } else { "," }}\"$k\":\"$x\"") }
     let unfolded = std.text.join(["\"$x\"" for x in p.unfolded], ",")
@@ -25,7 +26,7 @@ pub fn prefs_json(p: Prefs) -> str {
     let handy = std.text.join(["{\"id\":\"${e.id}\",\"name\":${quoted(e.name)},\"animated\":${e.animated}}" for e in p.handy], ",")
     let stickers = std.text.join(["{\"id\":\"${k.id}\",\"name\":${quoted(k.name)},\"format_type\":${k.format}}" for k in p.handy_stickers], ",")
     let own = std.text.join(["{\"id\":${o.id},\"name\":${quoted(o.name)},\"inks\":\"${std.text.join([hex_of(c) for c in o.inks], " ")}\"}" for o in p.own], ",")
-    "{\"look\":${p.look},\"colours\":${p.colours},\"own\":[$own],\"font\":{\"words\":${quoted(p.letters.words)},\"heads\":${quoted(p.letters.heads)},\"code\":${quoted(p.letters.code)},\"size\":${p.letters.size}},\"wall\":${p.wall},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"keep\":${p.keep},\"keep_told\":${p.keep_told},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"ears\":${ears_json(p.ears)}}\n"
+    "{\"look\":${p.look},\"colours\":${p.colours},\"own\":[$own],\"font\":{\"words\":${quoted(p.letters.words)},\"heads\":${quoted(p.letters.heads)},\"code\":${quoted(p.letters.code)},\"size\":${p.letters.size}},\"wall\":${p.wall},\"people\":${p.people},\"notify\":${p.notify},\"calm\":${p.calm},\"past\":${p.past},\"fresh\":${p.fresh},\"asked\":${p.asked},\"newest\":${quoted(p.newest)},\"passed\":${quoted(p.passed)},\"blood\":${quoted(p.blood)},\"keep\":${p.keep},\"keep_told\":${p.keep_told},\"folded\":${p.folded},\"place\":\"${p.place}\",\"shut\":[$shut],\"unfolded\":[$unfolded],\"last\":{$last},\"handy\":[$handy],\"handy_stickers\":[$stickers],\"faces\":${p.faces},\"mute_key\":$mute,\"ears\":${ears_json(p.ears)}}\n"
 }
 
 priv fn ears_json(e: Ears) -> str {
@@ -97,6 +98,17 @@ pub fn prefs_of(text: str) -> Prefs {
     p.unfolded = jids(n, "unfolded")
     jeach(n, "handy") { e => if p.handy.len() < HANDY { p.handy.push(emoji_of(e)) } }
     jeach(n, "handy_stickers") { k => if p.handy_stickers.len() < HANDY_STICKERS { p.handy_stickers.push(sticker_of(k)) } }
+    if jget(n, "mute_key") is .Some(k) {
+        if k.as_bool() is .Some(false) { p.mute_key = .None }
+        else {
+            let code = jnum(k, "key")
+            let mods = jnum(k, "mods")
+            if code <= 0x10ffff && mods <= 15 {
+                let chord = ui.KeyChord { key_code: code.to_u32(), mods: mods.to_u16() }
+                if mute_key_of(mute_key_in(chord), mute_mods(chord)) is .Some(valid) { p.mute_key = .Some(valid) }
+            }
+        }
+    }
     if jget(n, "ears") is .Some(e) { p.ears = ears_of(e) }
     if jget(n, "last") is .Some(m) {
         let it = m.fields()
