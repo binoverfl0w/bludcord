@@ -1158,7 +1158,8 @@ pub fn App.send(mut a: App) {
         let kept = a.find_message(id)
         let old = kept.text.clone()
         a.stop_edit()
-        if wire == "" { a.deed(.Erase { id }); return }
+        // Removing a caption leaves any attached files intact.
+        if wire == "" && kept.files.len() == 0 { a.deed(.Erase { id }); return }
         if wire == old { return }
         a.wish(.Mail(Job { tag: .Fix { what: "The message could not be changed", fix: .Text { channel: a.open, id, was: old, now: wire.clone(), edited: kept.edited } }, verb: .Patch, path: "/channels/${a.open}/messages/$id", body: "{\"content\":${quoted(wire)}}" }))
         let _ = a.store.touch(a.open, id) { mut m => m.text = wire.clone(); m.edited = true }
