@@ -16,6 +16,16 @@ WebSockets, libsystemd, webrtc-audio-processing 1, rnnoise. Discord's libdave (M
 with its checksum checked, into `third_party/`; its licences are in `third_party/libdave/licenses` and
 must go along with `libdave.so`. `third_party/` and `.build/` can be deleted at any time.
 
+On Apple Silicon, macOS 26 or newer (the minimum for Discord's prebuilt libdave):
+
+    ./build-macos.sh OUTDIR
+    python3 test/check.py OUTDIR/bludcord-av OUTDIR/av-test film_plays recording call_encrypted camera screen_share
+
+The build needs `meson`, `ninja`, `pkgconf` and Xcode Command Line Tools. The tests use Homebrew’s
+FFmpeg and OpenSSL. Run `./build.sh --app` at the repository root to put the helper and its libraries
+in a signed app with the microphone and camera usage descriptions. Core Audio handles input and output,
+AVFoundation the camera, and ScreenCaptureKit the picker, screen and app audio.
+
 For Windows 10 1903 or newer, cross-built on Linux with llvm-mingw 20261215 (UCRT, x86-64):
 
     tools/release/windows-libs.sh        # builds the static libraries into .libs/windows/out and fetches libdave

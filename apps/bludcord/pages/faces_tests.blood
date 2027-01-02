@@ -10,7 +10,7 @@ test "who wrote to the user stands above the servers until it is read" {
             a.store.reads.insert(id, Read { last: if pings > 0 { 1 } else { last }, pings })
         }
         a.arrange()
-        let bare = 78.0f32
+        let bare = 78.0f32 + a.rail_head()
         assert a.faces == [13, 11] && a.rail_first() == bare + 2.0 * RUNG
         // What a face tells is not counted a second time.
         assert a.home_calls() == 0

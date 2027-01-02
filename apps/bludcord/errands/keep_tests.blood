@@ -4,6 +4,7 @@ namespace bludcord
 layer NoSecrets: desk.Desk {
     fn browse(_: str) -> bool { false }
     fn notify(_: str, _: str, _: str) {}
+    fn dock_mentions(_: u64) { assert false }
     fn pick_files(_: str) -> Vec<str> fails { desk.Error } { fail desk.Error.Cannot("none") }
     fn picture_held() -> Option<Vec<u8>> { .None }
     fn files_held() -> Vec<str> { [] }

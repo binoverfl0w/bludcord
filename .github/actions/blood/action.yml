@@ -6,10 +6,10 @@ runs:
     - shell: bash
       run: |
         set -euo pipefail
-        version=0.0.28
+        version=0.0.30
         case "$RUNNER_OS-$RUNNER_ARCH" in
-          Linux-X64) kind=linux-x86_64 sum=6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b ;;
-          macOS-ARM64) kind=macos-arm64 sum=67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1 ;;
+          Linux-X64) kind=linux-x86_64 sum=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab ;;
+          macOS-ARM64) kind=macos-arm64 sum=302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed ;;
           *) echo "::error::no Blood for $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
         esac
         to="$RUNNER_TEMP/blood"

@@ -4,7 +4,7 @@
 
 A Discord client for Linux, macOS and Windows, written in [Blood](https://github.com/anomalyco/blood): gateway, REST and
 window, one 16 MB program without a browser in it. Calls, films and voice messages are handled by a small C++ program beside it,
-`bludcord-av`, which runs only while it is needed (on Linux and Windows; see [Systems](#systems)), and vector stickers are drawn by an even smaller one, `bludcord-sticker`.
+`bludcord-av`, which runs only while it is needed, and vector stickers are drawn by an even smaller one, `bludcord-sticker`.
 
 ![A channel, in the look called Vein](site/img/messages.webp)
 ![One window in its five looks: Vein, Glass, Clear, Blood and Teams](site/img/looks.webp)
@@ -17,13 +17,18 @@ bludcord is not affiliated with Discord.
 | | Linux | macOS 15+, Apple's processors | Windows 10 1903+ |
 |---|---|---|---|
 | messages, servers, pictures, stickers | yes | yes | yes |
-| calls, screen sharing, voice messages | yes | not yet | yes |
-| films and sounds | in the window | in the browser | in the window |
+| calls, screen sharing, voice messages | yes | experimental, macOS 26+ | yes |
+| films and sounds | in the window | in the window on macOS 26+, otherwise in the browser | in the window |
 | the token is kept in | the keyring, through `secret-tool` | the Keychain | the Credential Manager |
 
 Linux is where it is written and used. The other two are built and drawn once by a machine for each release, and have not
 been used for a day by anyone. The Linux and Windows builds need an x86-64 processor with AVX2; Windows needs version 1903
 or newer.
+
+On macOS, the drop in the menu bar reopens the window, mutes the microphone, leaves a call or quits.
+Turn off **Keep running when closed** to quit when closing the window. Allow microphone, camera and
+screen access in **System Settings → Privacy & Security** for the features you use. When sharing a
+window with sound, macOS includes the sound of the whole app, not just that window.
 
 On Windows, closing the window leaves bludcord running beside the clock with the red drop. Its icon brings the window back
 with a click, and a right click opens the window, mutes or unmutes, leaves a call or quits. **Keep running when closed** in
@@ -187,14 +192,19 @@ else speaks meanwhile. The bell says whether they are pinged. Escape closes the 
 | Space, Left, Right | in a film: pause, five seconds back or on |
 | Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined; Ctrl+U in an empty box picks files, as does a double click on the plus |
 
-On a Mac it is Cmd instead of Ctrl.
+On a Mac use Cmd instead of Ctrl and Option instead of Alt. Cmd+V attaches files copied in Finder.
+The Dock icon counts unread mentions and clears when you read the last one.
 
 ## Building
 
     ./build.sh            # makes build/bludcord and what belongs beside it
+    ./build.sh --app      # on macOS, also makes dist/bludcord.app
     ./build.sh --install  # and, on Linux, links it into ~/.local/bin and adds it to the menu
 
-It takes Blood 0.0.28 (any `blood` that is installed offers to get it) and `clang` 19 or newer (`BLOOD_CC=clang-20`
+On Apple Silicon, install Xcode Command Line Tools, `meson`, `ninja` and `pkgconf`. The first build
+fetches and builds the media libraries in `.libs/macos`. Run the app bundle for the Mac permission prompts.
+
+It takes Blood 0.0.30 (any `blood` that is installed offers to get it) and `clang` 19 or newer (`BLOOD_CC=clang-20`
 where it has a number); on Linux also the headers of Wayland, xkbcommon, xcb, FreeType, HarfBuzz and fontconfig. At run
 time a browser signs you in. On Linux `zenity` chooses files, `wl-copy` copies pictures (under X11 `xclip` does, and
 pastes them as well), `notify-send` notifies.

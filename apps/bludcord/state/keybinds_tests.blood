@@ -43,3 +43,11 @@ test "recording leaves the microphone alone and only the selected shortcut toggl
         assert !a.prefs.ears.muted
     }
 }
+
+test "Mac window shortcuts stay available without blocking the default mute key" {
+    if !std.os.macos() { return }
+    let reserved: Vec<u32> = ['h', 'm', 'w']
+    for ch in reserved { assert mute_key_of(.Char { ch }, ui.Mods { cmd: true }) is .None }
+    assert mute_key_of(.Char { ch: 'h' }, ui.Mods { cmd: true, opt: true }) is .None
+    assert mute_key_of(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }) == .Some(DEFAULT_MUTE_KEY)
+}

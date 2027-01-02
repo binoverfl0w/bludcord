@@ -182,6 +182,9 @@ class Helper:
             raise Fail(f"{self.name} ended with {code}")
 
     def memory(self):
+        if sys.platform == "darwin":
+            usage = self._usage()
+            return {"Rss:": usage[6] // 1024, "Private_Dirty:": usage[7] // 1024}
         if WINDOWS:
             m = _ProcessMemoryCountersEx()
             m.cb = ctypes.sizeof(m)
@@ -191,7 +194,17 @@ class Helper:
         with open(f"/proc/{self.p.pid}/smaps_rollup") as f:
             return {k: int(v) for k, v in (l.split()[:2] for l in f if l.startswith(("Pss:", "Rss:", "Private_Dirty:")))}
 
+    def _usage(self):
+        # rusage_info_v0: UUID, user/system nanoseconds, wakeups, faults, wired, resident, footprint.
+        import ctypes
+        data = (ctypes.c_uint64 * 12)()
+        if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(self.p.pid, 0, ctypes.byref(data)):
+            raise OSError("cannot read helper usage")
+        return data[2:]
+
     def cpu(self):
+        if sys.platform == "darwin":
+            return sum(self._usage()[:2]) / 1e9
         if WINDOWS:
             c, e, k, u = (wintypes.FILETIME() for _ in range(4))
             if not _k32.GetProcessTimes(int(self.p._handle), ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)):

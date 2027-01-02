@@ -36,6 +36,21 @@ test "channels are listed in order, without the hidden ones" {
     assert s.lines(100, [200], 0) == [.Item { id: 204, deep: false }, .Group { id: 200, shut: true }, .Item { id: 201, deep: false }]
 }
 
+test "desktop count follows reads, request changes, and disappearing channels" {
+    let s = Store.new()
+    let _ = s.apply(.ReadTo { channel: 9, message: 1, pings: 3 }, 0)
+    assert s.all_pings() == 0
+    let _ = s.apply(.ChannelSet { channel: Channel { id: 9, kind: .Dm, request: true }, people: [] }, 0)
+    assert s.all_pings() == 0
+    let _ = s.apply(.ChannelSet { channel: Channel { id: 9, kind: .Dm, last: 22 }, people: [] }, 0)
+    assert s.all_pings() == 3
+    assert s.mark_read(9) && s.all_pings() == 0
+    let _ = s.apply(.ReadTo { channel: 9, message: 12, pings: 2 }, 0)
+    assert s.all_pings() == 2
+    let _ = s.apply(.ChannelGone { id: 9 }, 0)
+    assert s.all_pings() == 0
+}
+
 test "unread and pings" {
     let s = ready()
     assert s.unread(201)

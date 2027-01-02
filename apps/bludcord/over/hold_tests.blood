@@ -103,6 +103,25 @@ test "the messages follow their bar up and back down" {
     }
 }
 
+test "the messages follow each step of a trackpad once" {
+    provide { Meter.Fixed } {
+        let a = reader()
+        let i = Pane.Log.ix()
+        let end = a.slides[i]
+        let step = ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 0.0, precise: true }, x: 200.0, y: 100.0, rect: ui.Rect.new(0.0, 0.0, a.log_w, a.log_h), mods: ui.Mods {}, time_ns: 0 }
+        a.glide = 120.0
+        for dy in [-20.25f32, -11.5, 0.0] { let _ = a.update(.Log(ui.InputEvent { kind: .Wheel { dx: 0.0, dy, precise: true }, ..step })) }
+        for _ in 0..2 {
+            a.arrange()
+            assert (a.slides[i] - (end - 31.75)).abs() < 0.01 && a.glide == 0.0
+        }
+        // Over the box as well, and back at the end the newest stay in sight.
+        let _ = a.box_input(ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 40.0, precise: true }, ..step })
+        a.arrange()
+        assert a.at_bottom()
+    }
+}
+
 test "the search suggests filters and what they take" {
     provide { Meter.Fixed } {
         let a = App { now: NOW }

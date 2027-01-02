@@ -89,7 +89,7 @@ class Run:
         self.heard = os.path.join(self.home, "heard.f32")
         open(self.heard, "wb").close()
         prefs = {"ears": {"input": "tone:440", "output": "raw:" + self.heard, "gate": 1, "clean": False, "echo": False, **(ears or {})}}
-        if WINDOWS:
+        if WINDOWS or sys.platform == "darwin":
             prefs["notify"] = False
         json.dump(prefs, open(os.path.join(self.home, "config", "bludcord", "prefs.json"), "w"))
         open(os.path.join(self.home, "play"), "w").write("\n".join(l.strip().replace("shot ", f"shot {os.path.join(shots, name)}-") for l in play.strip().split("\n")))
@@ -163,6 +163,12 @@ class Run:
 
     def weigh(self, when):
         """Says how much memory the program and its helper take, each with its part of what they share."""
+        if sys.platform == "darwin":
+            kids = subprocess.run(["pgrep", "-P", str(self.p.pid)], capture_output=True, text=True).stdout.split()
+            def rss(pid):
+                return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)])) / 1024
+            self.checks.append(f"      {self.name}: {when}: bludcord {rss(self.p.pid):.0f} MB RSS, children {sum(map(rss, kids)):.0f} MB RSS")
+            return
         if WINDOWS:
             self.checks.append(f"skip  {self.name}: memory {when} (Windows has no /proc; not measured)")
             return
@@ -204,6 +210,8 @@ class Run:
             env = {k: v for k, v in os.environ.items() if k not in ("BLUDCORD_TOKEN", "DISPLAY", "WAYLAND_DISPLAY", "PULSE_SERVER", "PIPEWIRE_REMOTE")}
             env.update(PATH=f"{tools}:{env['PATH']}", XDG_RUNTIME_DIR=run_dir, DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",
                        XDG_CONFIG_HOME=os.path.join(self.home, "config"), XDG_CACHE_HOME=os.path.join(self.home, "cache"))
+            if sys.platform == "darwin":
+                env.update(HOME=self.home, TMPDIR=run_dir)
         env.update(BLUDCORD_TEST_SERVER=f"127.0.0.1:{self.port}", BLUDCORD_TOKEN="test-token", BLUDCORD_AV=helper, BLUDCORD_AV_TEST="1", BLUDCORD_AV_LOG="1", TZ="Asia/Kolkata")
         if self.window:
             env["BLUDCORD_AV_TEST_WINDOW"] = ",".join(str(w.hwnd) for w in (self.window, self.other) if w)

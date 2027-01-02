@@ -4,7 +4,7 @@
 # With --fetch, only gets what `blood test .` needs. With --install, also links it into ~/.local/bin and adds it to the desktop's menu.
 set -eu
 cd "$(dirname "$0")"
-PATH="$HOME/.blood/bin:$PATH"
+PATH="$PATH:$HOME/.blood/bin"
 out=build
 os=$(uname -s)
 
@@ -26,8 +26,9 @@ mkdir -p "$out/licenses"
 blood build --release bludcord.main -o "$out/.bludcord.new" && mv -f "$out/.bludcord.new" "$out/bludcord"
 rm -rf "$out/fonts" && cp -R assets/fonts "$out/fonts"
 
-# On Linux alone so far. Without it everything but sound and moving pictures works, so what it lacks is said and no more.
-if [ "$os" != Linux ]; then :
+if [ "$os" = Darwin ]; then
+    helpers/av/build-macos.sh "$out"
+elif [ "$os" != Linux ]; then :
 elif helpers/av/build.sh "$out"; then
     cp -f helpers/av/third_party/libdave/licenses/* "$out/licenses/"
 else
@@ -48,4 +49,6 @@ if [ "$os" = Linux ]; then
     cp -f tools/install.sh assets/icon/bludcord.png "$out/"
     cp -f pkg/ui/linux/third_party/WGPU-LICENSE "$out/licenses/wgpu-native"
     [ "${1:-}" != --install ] || "$out/install.sh"
+elif [ "$os" = Darwin ] && [ "${1:-}" = --app ]; then
+    tools/release/macos.sh "$("$out/bludcord" --version | awk '{print $NF}')"
 fi

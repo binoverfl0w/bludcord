@@ -152,7 +152,8 @@ priv fn draw_rail(a: App, s: Skin, mut v: ui.View<Msg>) {
     let inset = a.rail_inset()
     let left = rail_edge(s)
     let w = RAIL - left * 2.0
-    let h = a.h - inset * 2.0
+    // What is scrolled goes away below the window's buttons on a Mac.
+    let h = a.h - inset - if s.glass { RIM } else { 0.0 }
     // Letters are cut for the ground they know of: on none they would be cut for a dark one.
     let clip = v.style(ui.Style {
         clip_children: true,
@@ -190,7 +191,7 @@ priv fn rail_rows(a: App, s: Skin, mut v: ui.View<Msg>, h: f32) -> (u64, str, f3
     let named: u64 = 0
     let beside: f32 = 0.0
     let shut = ""
-    let y: f32 = 12.0
+    let y = a.rail_head() + 12.0
     // Home, the program's own face.
     let at_home = a.place == 0
     let over = on(mut v, "home", 0)

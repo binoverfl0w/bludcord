@@ -29,6 +29,8 @@ pub fn mute_key_of(key: ui.KeyIn, mods: ui.Mods) -> Option<ui.KeyChord> {
             if mods.cmd && match lower {
                 'a' | 'b' | 'c' | 'e' | 'f' | 'g' | 'i' | 'k' | 'l' | 'q' | 's' | 'u' | 'v' | 'x' | 'y' | 'z' => true
                 'd' => mods.shift
+                'h' => std.os.macos() && !mods.shift && !mods.ctrl
+                'm' | 'w' => std.os.macos() && !mods.shift && !mods.ctrl && !mods.opt
                 _ => false
             } { return .None }
             ui.KeyIn.Char { ch: lower }

@@ -20,11 +20,12 @@ pub shareable service Desk {
     /// A note beside the clock. The words may come from strangers: they are never read as options or markup.
     /// On Linux it carries the picture `app`.png that lies beside the program.
     fn notify(app: str, title: str, body: str)
+    fn dock_mentions(count: u64)
     /// Lets the user choose files; none of them when they thought better of it. Fails where that can not be asked.
     fn pick_files(title: str) -> Vec<str> fails { Error }
     /// The picture on the clipboard, as a PNG. Fails where nothing can look for one.
     fn picture_held() -> Option<Vec<u8>> fails { Error }
-    /// The files that were copied, on Windows.
+    /// Files copied in Finder or Windows Explorer.
     fn files_held() -> Vec<str>
     /// Puts a PNG on the clipboard. Fails where that can not be done.
     fn hold_picture(png: [u8]) fails { Error }
@@ -53,6 +54,10 @@ pub layer Desk.Live: Desk needs { std.sys.Process, std.sys.Fs, Native, ui.deskto
             .MacOs => ui.desktop.notify(ui.desktop.Notification { title: title.clone(), body: body.clone() }) catch { _ => {} }
             _ => { let _ = ran(["notify-send", "--app-name=$app", "--icon=${icon_of(app)}", "--hint=string:desktop-entry:$app", "--", bare(title), bare(body)]) }
         }
+    }
+
+    fn dock_mentions(count: u64) {
+        ui.desktop.set_dock_badge(if count == 0 { .None } else { .Some("$count") }) catch { _ => {} }
     }
 
     fn pick_files(title: str) -> Vec<str> fails { Error } {
@@ -99,7 +104,7 @@ pub layer Desk.Live: Desk needs { std.sys.Process, std.sys.Fs, Native, ui.deskto
     }
 
     fn files_held() -> Vec<str> {
-        match std.os.target() { .Windows => ui.desktop.clipboard_read_files() catch { _ => [] }, _ => [] }
+        match std.os.target() { .MacOs | .Windows => ui.desktop.clipboard_read_files() catch { _ => [] }, _ => [] }
     }
 
     fn hold_picture(png: [u8]) fails { Error } {
@@ -184,15 +189,18 @@ pub fn bare(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").
 
 // ---- the notification area ----
 
-/// Whether closing the window only hides it: on Windows, with the setting on, and where an icon
-/// beside the clock is there for this run.
-pub fn closes_to_tray(keep: bool, os: std.os.Os, tray: bool) -> bool { tray && keep && os is .Windows }
+/// Whether closing the window only hides it: on Windows and macOS, with the setting on, and where an
+/// icon beside the clock is there for this run.
+pub fn closes_to_tray(keep: bool, os: std.os.Os, tray: bool) -> bool { tray && keep && (os is .Windows | .MacOs) }
 
-/// Whether this run has an icon in the notification area: on Windows, and never for the demo, a
-/// script, or a test server, unless `BLUDCORD_TEST_TRAY` gives the test a tray of its own.
+/// Whether this run has an icon in the notification area or the Mac's menu bar: never on Linux, for the
+/// demo, a script, or a test server, unless `BLUDCORD_TEST_TRAY` gives the test a tray of its own.
 pub fn tray_mode(os: std.os.Os, demo: bool, script: bool, near: bool, named: bool) -> bool {
-    os is .Windows && !demo && !script && (!near || named)
+    (os is .Windows | .MacOs) && !demo && !script && (!near || named)
 }
+
+/// Where that icon is, in words.
+pub fn tray_place(os: std.os.Os) -> str { if os is .MacOs { "in the menu bar" } else { "beside the clock" } }
 
 /// What the tip beside the clock says: the name, and the number of mentions when there are any.
 pub fn tray_tip(mentions: u64) -> str { if mentions == 0 { "bludcord" } else { "bludcord ($mentions)" } }
@@ -208,7 +216,7 @@ pub fn tray_menu(in_call: bool, muted: bool) -> Vec<str> {
     out
 }
 
-/// The same lines as `win.c` takes them: one on each line.
+/// The same lines as `win.c` and `tray_mac.m` take them: one on each line.
 pub fn tray_menu_text(in_call: bool, muted: bool) -> str { std.text.join(tray_menu(in_call, muted), "\n") }
 
 /// What `tray_take` answers.
@@ -216,6 +224,8 @@ pub const TRAY_SHOW: u64 = 1
 pub const TRAY_MUTE: u64 = 2
 pub const TRAY_LEAVE: u64 = 3
 pub const TRAY_QUIT: u64 = 4
+/// On macOS: a window has come back from the whole screen.
+pub const TRAY_SMALL: u64 = 5
 
 /// Puts the icon beside the clock: its tip and the lines of its menu. False where there is none.
 pub fn tray_start(tip: str, menu: str) -> bool needs { Native } { Native.tray_start(std.bytes.of_str(tip), std.bytes.of_str(menu)) != 0 }

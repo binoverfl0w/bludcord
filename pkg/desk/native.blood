@@ -50,8 +50,8 @@ pub shareable extern service Native {
     @target(os = "windows")
     priv fn picture_take(mut out: [u8]) -> u64 = "desk_picture_take"
 
-    /// The icon beside the clock: its tip and its menu (one line each), the click since the last
-    /// time, and the one copy of the program for this user.
+    /// The icon beside the clock, or in the Mac's menu bar: its tip and its menu (one line each), the
+    /// click since the last time, and the one copy of the program for this user.
     fn tray_start(tip: [u8], menu: [u8]) -> u64 = "desk_tray_start"
     fn tray_set(tip: [u8], menu: [u8]) -> u64 = "desk_tray_set"
     fn tray_take() -> u64 = "desk_tray_take"

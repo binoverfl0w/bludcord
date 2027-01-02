@@ -561,15 +561,21 @@ pub fn App.update(mut a: App, move m: Msg) -> bool needs { Meter } {
         .Versions { x, y } => a.show_versions(x, y)
         .Toastless { n } => { let _ = (try a.toasts.remove(n)).ok() }
         .Stop => {
-            if desk.closes_to_tray(a.prefs.keep, std.os.target(), a.tray) { a.hide_to_tray() } else { quit = true }
+            if !desk.closes_to_tray(a.prefs.keep, std.os.target(), a.tray) { quit = true } else if std.os.macos() && a.full {
+                // Hidden while it has the whole screen, a Mac window would leave that screen black.
+                a.parting = true
+                a.wide.own = false
+                a.wish(.Full)
+            } else { a.hide_to_tray() }
         }
         .Quit => quit = true
     }
     quit
 }
 
-/// Closing the window hides it beside the clock, the first time saying where it went.
+/// Closing the window leaves only the icon beside the clock, the first time saying where it went.
 pub fn App.hide_to_tray(mut a: App) {
+    a.parting = false
     if a.hidden { return }
     a.hidden = true
     a.focused = false
@@ -578,7 +584,7 @@ pub fn App.hide_to_tray(mut a: App) {
     if !a.prefs.keep_told {
         a.prefs.keep_told = true
         a.wish(.Save)
-        a.wish(.Notify { title: "bludcord", body: "bludcord is still running. Quit it from its icon beside the clock." })
+        a.wish(.Notify { title: "bludcord", body: "bludcord is still running. Quit it from its icon ${desk.tray_place(std.os.target())}." })
     }
 }
 
@@ -852,12 +858,17 @@ priv fn App.vote(mut a: App, id: u64, answer: u64) {
     a.wish(.Mail(Job { tag: .Fix { what: "The vote was not counted", fix: .Vote { channel: a.open, id, was } }, verb: .Put, path: "/channels/${a.open}/polls/$id/answers/@me", body: "{\"answer_ids\":[$list]}" }))
 }
 
+/// A trackpad's steps are smooth and go on by themselves: they are followed as they are. Those of a wheel are glided over.
+priv fn App.wheel_log(mut a: App, dy: f32, precise: bool) {
+    if precise { a.glide = 0.0; a.slide_by(.Log, dy); return }
+    a.glide = std.num.min(std.num.max(a.glide - dy, -4_000.0), 4_000.0)
+    if dy < 0.0 { let _ = a.holds.modify(a.open) { mut h => h.stick = false } }
+}
+
 priv fn App.log_input(mut a: App, ev: ui.InputEvent) needs { Meter } {
     match ev.kind {
         .Wheel { dy, precise, .. } => {
-            if precise { a.glide = 0.0 - dy; if a.glide == 0.0 { a.glide = 0.0 } } else { a.glide -= dy }
-            a.glide = std.num.min(std.num.max(a.glide, -4_000.0), 4_000.0)
-            if dy < 0.0 { let _ = a.holds.modify(a.open) { mut h => h.stick = false } }
+            a.wheel_log(dy, precise)
             a.mouse_x = ev.x
             a.mouse_y = ev.y
         }
@@ -1006,10 +1017,7 @@ pub fn App.box_input(mut a: App, ev: ui.InputEvent) -> bool needs { Meter } {
         .Blur => { a.box_on = false; a.edit.draft = "" }
         .Text { text } => { a.edit.draft = ""; if text >= " " { a.typed(text) } }
         .Composing { text, .. } => { a.edit.draft = text.clone(); a.caret_at = a.tick }
-        .Wheel { dy, .. } => {
-            let _ = a.holds.modify(a.open) { mut h => if dy < 0.0 { h.stick = false } }
-            a.glide -= dy
-        }
+        .Wheel { dy, precise, .. } => a.wheel_log(dy, precise)
         .Down { button, clicks } => {
             a.caret_at = a.tick
             if button is .Middle { a.wish(.Paste); return false }
@@ -1083,16 +1091,11 @@ pub fn App.box_key(mut a: App, k: ui.KeyIn, m: ui.Mods) -> bool needs { Meter } 
     if a.is_mute_key(k, m) { a.call_do(.Mic); return false }
     if a.global_key(k, m) { return false }
     let size = a.hand()
+    if a.edit.navigate(a.lines, ui.edit_key(k, m)) { a.suggest(); return false }
     match k {
         .Enter => if m.shift || m.opt { a.typed("\n") } else { a.send() }
-        .Backspace => { a.edit.erase(false, m.cmd); a.suggest() }
-        .Delete => { a.edit.erase(true, m.cmd); a.suggest() }
-        .Left => { a.edit.left(m.cmd, m.shift); a.suggest() }
-        .Right => { a.edit.right(m.cmd, m.shift); a.suggest() }
         .Up => if a.edit.text == "" && !m.shift { if !a.side { a.edit_last() } } else if !a.edit.climb(mut a.widths, a.lines, -1, size, m.shift) { a.edit.at = 0; if !m.shift { a.edit.mark = 0 } }
         .Down => if !a.edit.climb(mut a.widths, a.lines, 1, size, m.shift) { a.edit.at = a.edit.text.len(); if !m.shift { a.edit.mark = a.edit.at } }
-        .Home => a.edit.edge(a.lines, false, m.shift)
-        .End => a.edit.edge(a.lines, true, m.shift)
         .Char { ch } if m.cmd => match ch {
             'a' | 'A' => a.edit.all()
             'c' | 'C' => {
@@ -1607,7 +1610,7 @@ pub fn App.deed(mut a: App, d: Deed) {
         .CopyLink { id } => { a.wish(.Clip("https://discord.com/channels/${if guild == 0 { "@me" } else { "$guild" }}/$here/$id")); a.say("Copied", false) }
         .Unread { id } => {
             a.mark = just_under(id)
-            a.store.reads.insert(here, Read { last: just_under(id) })
+            a.store.set_read(here, Read { last: just_under(id) })
             if !a.store.bot { a.wish(.Ask(Job { tag: .Hush, verb: .Post, path: "/channels/$here/messages/${just_under(id)}/ack", body: "{\"manual\":true,\"mention_count\":0}" })) }
         }
         .Thread { id } => a.open_form(.Thread { channel: here, message: id })

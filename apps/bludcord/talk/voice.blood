@@ -2,15 +2,11 @@
 /// and the moving pictures; `av/PROTOCOL.md` says how the two talk.
 namespace bludcord
 
-/// Whether this system has a helper to start.
-pub fn has_helper(os: std.os.Os) -> bool { !(os is .MacOs) }
-
 /// Why something can not be had without the helper, on `os`.
 pub fn no_av(os: std.os.Os, what: str) -> str {
     match os {
-        .Linux => "$what need bludcord-av, which is missing beside bludcord or does not start"
         .Windows => "$what need bludcord-av.exe, which is missing beside bludcord or does not start"
-        _ => "$what work only on Linux and Windows so far"
+        _ => "$what need bludcord-av, which is missing beside bludcord or does not start"
     }
 }
 
@@ -502,7 +498,7 @@ pub fn App.call_do(mut a: App, what: CallDo) {
             if a.share_of(me) is .Some(_) { a.drop_share(me, true); return }
             if a.call.guild != 0 && !a.store.can(a.call.channel, STREAM) { a.fail("You may not show anything in this call"); return }
             // On Linux the desktop asks what to show, once the stream stands.
-            if std.os.target() is .Windows || a.demo { a.open_screens() } else { a.start_share() }
+            if std.os.target() is .Windows | .MacOs || a.demo { a.open_screens() } else { a.start_share() }
         }
         .Big => a.stage_big = !a.stage_big
         .Watch(user) => a.watch_screen(user)

@@ -49,8 +49,7 @@ std::string new_path()
     }
     return "Local\\bludcord-av-" + std::to_string(process_id()) + "-" + std::to_string(++count) + "-" + tail;
 #else
-    const char* dir = getenv("XDG_RUNTIME_DIR");
-    return std::string(dir && *dir ? dir : "/tmp") + "/bludcord-av-" + std::to_string(process_id()) + "-" + std::to_string(++count) + ".film";
+    return runtime_dir() + "/bludcord-av-" + std::to_string(process_id()) + "-" + std::to_string(++count) + ".film";
 #endif
 }
 
@@ -108,6 +107,20 @@ HANDLE make_mapping(const std::string& path, size_t size)
     }
     CloseHandle(token);
     return mapping;
+}
+#else
+// Gives the file its size with all of it reserved, for a full disk would otherwise end us on the first write.
+bool reserve(int fd, off_t size)
+{
+#ifdef __APPLE__
+    fstore_t want{};
+    want.fst_flags = F_ALLOCATEALL;
+    want.fst_posmode = F_PEOFPOSMODE;
+    want.fst_length = size;
+    return fcntl(fd, F_PREALLOCATE, &want) == 0 && ftruncate(fd, size) == 0;
+#else
+    return posix_fallocate(fd, 0, size) == 0;
+#endif
 }
 #endif
 } // namespace
@@ -233,8 +246,7 @@ bool Film::grow(size_t bytes)
 #else
     int fd = open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return false;
-    // Reserved now, for a full disk would otherwise end us on the first write.
-    void* p = posix_fallocate(fd, 0, off_t(size)) == 0 ? mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    void* p = reserve(fd, off_t(size)) ? mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
     ::close(fd);
     if (p == MAP_FAILED) {
         unlink(path.c_str());

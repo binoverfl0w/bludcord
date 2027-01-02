@@ -45,7 +45,7 @@ test "closing to the icon beside the clock hides once and says so once" {
     let notes: u64 = 0
     for w in a.wishes {
         if w is .Notify { body } {
-            assert body == "bludcord is still running. Quit it from its icon beside the clock."
+            assert body == "bludcord is still running. Quit it from its icon ${desk.tray_place(std.os.target())}."
             notes += 1
         }
     }
@@ -53,13 +53,30 @@ test "closing to the icon beside the clock hides once and says so once" {
     a.wishes.clear()
     a.hide_to_tray()
     assert a.wishes.len() == 0
-    // On a system with no notification area closing still ends the program.
+    // Without such an icon closing still ends the program.
     let b = App {}
     let ended = provide { Meter.Fixed } { b.update(.Stop) }
     assert ended && !b.hidden
     let c = App {}
     let now = provide { Meter.Fixed } { c.update(.Quit) }
     assert now && !c.hidden
+}
+
+test "a Mac window that has the whole screen leaves it before it hides" {
+    if !std.os.macos() { return }
+    let a = App { tray: true, full: true }
+    let ended = provide { Meter.Fixed } { a.update(.Stop) }
+    let small: u64 = 0
+    for w in a.wishes { if w is .Full { small += 1 } }
+    assert !ended && !a.hidden && a.parting && small == 1
+    a.full = false
+    a.hide_to_tray()
+    assert a.hidden && !a.parting
+    // With the setting off, closing ends the program.
+    let b = App { tray: true, full: true }
+    b.prefs.keep = false
+    let over = provide { Meter.Fixed } { b.update(.Stop) }
+    assert over && !b.parting
 }
 
 test "powers modulo a number" {

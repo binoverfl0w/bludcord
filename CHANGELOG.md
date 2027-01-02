@@ -13,6 +13,13 @@ What people who use bludcord will notice, newest first.
 - Slow mode in one channel no longer holds back messages in all others. Up to a minute is waited for and the message goes by
   itself; of a longer wait you are told at once, with how long it takes.
 - A limit from Discord of an hour or more is no longer ignored.
+- On macOS 26 and later, films and sounds play in the window. Calls, camera, screen sharing and voice messages are
+  experimental there.
+- On a Mac, the window's buttons stand above Home without a bar of their own. The drop in the menu bar keeps calls going
+  after the window is closed, the Dock counts unread mentions, and a click on a notification brings the window back.
+- Option with the arrows moves by word on a Mac and Cmd to the ends of the line, a held key's accent replaces its letter,
+  and Cmd+V attaches files copied in Finder.
+- Messages follow a trackpad exactly, with the system's own momentum.
 
 ## 0.3.3
 
