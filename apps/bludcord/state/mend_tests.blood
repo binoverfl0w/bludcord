@@ -741,3 +741,42 @@ test "a request is answered as Discord wants it, and is a conversation once Disc
     a.hear(.Event(ev("CHANNEL_DELETE", "{\"id\":\"311\",\"type\":1}", 1)))
     assert a.store.asks().len() == 0 && a.asks_h() == 0.0
 }
+
+test "empty edit keeps the attached file and sends only a content patch" {
+    let a = signed_in()
+    let file = File { id: 5, name: "fixture.txt", size: 12 }
+    let _ = a.store.touch(201, 6000) { mut m => m.files = [file.clone()] }
+    a.edit = Edit.of("unfinished draft")
+    a.start_edit(6000)
+    a.edit = Edit.of("  ")
+    a.wishes.clear()
+    a.send()
+    assert a.editing == 0 && a.edit.text == "unfinished draft"
+    assert !(a.over is .Ask { .. })
+    assert last_job(a) is .Some(j) && j.verb is .Patch && j.path == "/channels/201/messages/6000"
+    assert last_job(a) is .Some(j) && j.body == "{\"content\":\"\"}"
+    assert a.find_message(6000).text == "" && a.find_message(6000).files == [file.clone()]
+    if last_job(a) is .Some(k) { a.hear(.Reply(.Failed { tag: k.tag.clone(), status: 403, why: "no" })) }
+    assert a.find_message(6000).text == "first" && a.find_message(6000).files == [file]
+    assert !a.find_message(6000).edited
+}
+
+test "empty edit of text only still asks before deleting" {
+    let a = signed_in()
+    a.start_edit(6000)
+    a.edit = Edit.of("")
+    a.wishes.clear()
+    a.send()
+    assert a.over is .Ask { .. }
+    assert last_job(a).is_none() && a.find_message(6000).text == "first"
+}
+
+test "empty edit of an already captionless file is unchanged" {
+    let a = signed_in()
+    let _ = a.store.touch(201, 6000) { mut m => m.text = ""; m.files = [File { id: 5, name: "fixture.txt" }] }
+    a.start_edit(6000)
+    a.wishes.clear()
+    a.send()
+    assert !(a.over is .Ask { .. })
+    assert last_job(a).is_none() && a.find_message(6000).files.len() == 1
+}
